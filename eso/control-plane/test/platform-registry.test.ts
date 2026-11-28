@@ -168,3 +168,55 @@ describe('L1.1 — platform registry', () => {
         }
     });
 });
+
+/**
+ * ESO-642 — the two stores must agree on what `createSchema` does for an ALREADY-EXISTING schema.
+ *
+ * The port documents idempotency as the CALLER's job (`schemaExists()` first); `createSchema` itself
+ * must report the collision, because `RegistryService.createConsumer` calls it outside any exists-check
+ * inside a transaction. `CREATE SCHEMA IF NOT EXISTS` used to swallow it on Postgres, so a duplicate
+ * consumer was "recreated" silently on Postgres and rejected in memory.
+ */
+describe('ESO-642 — createSchema parity on a duplicate', () => {
+    test('memory store throws SCHEMA_EXISTS', async () => {
+        const store = new MemoryPlatformStore();
+        await store.createSchema('parity');
+        await assert.rejects(
+            () => store.createSchema('parity'),
+            /SCHEMA_EXISTS/,
+        );
+    });
+
+    qcTest('Postgres store throws SCHEMA_EXISTS too (not a silent no-op)', async () => {
+        const sql = new (globalThis as any).Bun.SQL(process.env.ESO_TEST_DB_URL);
+        try {
+            const store = new BunSqlPlatformStore(sql);
+            const id = 'p642';
+            const first = await store.createSchema(id);
+            assert.equal(first, `c_${id}`);
+            await assert.rejects(
+                () => store.createSchema(id),
+                /SCHEMA_EXISTS/,
+                'a duplicate CREATE SCHEMA must reject, exactly as the memory store does',
+            );
+        } finally {
+            await sql.unsafe('DROP SCHEMA IF EXISTS "c_p642" CASCADE');
+            await sql.close();
+        }
+    });
+
+    qcTest('a non-collision error still propagates (the guard must not swallow it)', async () => {
+        const sql = new (globalThis as any).Bun.SQL(process.env.ESO_TEST_DB_URL);
+        try {
+            const store = new BunSqlPlatformStore(sql);
+            // An invalid identifier surfaces as a different SQLSTATE; the helper must not treat it as
+            // a duplicate. `assertConsumerId` normally blocks this, so call the store path directly.
+            await assert.rejects(
+                () => store.createSchema('bad id!!'),
+                (error: any) => !/SCHEMA_EXISTS/.test(String(error?.message)),
+            );
+        } finally {
+            await sql.close();
+        }
+    });
+});

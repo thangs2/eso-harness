@@ -418,11 +418,16 @@ export class VerdictService {
             traceId: trace,
             consumerId: id,
             ...result,
-            // The level is the hybrid's; the basis/actor/ruleRefs stay the claim's own. Score is
-            // re-derived from the gaps the stored row carries, so it never disagrees with them.
+            // The level is the hybrid's; the basis/actor/ruleRefs stay the claim's own — but when the
+            // hybrid changed the outcome, the claim's `basis` alone would mislead a reader: a refuted
+            // deny would still read `claim=deny: …` beside a gap saying the deny is unsupported (G-20).
+            // Append the hybrid's reason rather than replacing the claim's, so both halves are visible.
+            basis: hybrid.changed
+                ? `${result.basis} | hybrid: ${hybrid.reason}`
+                : result.basis,
             level: hybrid.level,
             gaps: hybrid.gaps,
-            score: Math.max(0, 100 - 25 * hybrid.gaps.length),
+            score: scoreFor(hybrid.gaps),
             // INV-HY-8: written ONLY when primitives were consulted. Absent is not `'claim'`.
             ...(decidedBy ? { decidedBy } : {}),
             receiptId: null,

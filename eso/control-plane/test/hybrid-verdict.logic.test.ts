@@ -628,3 +628,24 @@ describe('M2.2 S3 — the safety invariants hold over EVERY claim × record × w
         assert.equal(statedUnknown.reason, 'CLAIM_LEVEL_KEPT');
     });
 });
+
+// G-19: `appendGaps` de-duplicates by code. No *reachable* adjudicate output can collide with a hybrid
+// code today, so this was unpinned — meaning a future adjudicate change could double-count a gap and
+// silently drop the score (each gap is -25). Pin the invariant at the unit level instead of deleting it.
+describe('M2.2 G-19 — a hybrid gap is never double-counted', () => {
+    test('a claim gap that already carries a hybrid code is not appended twice', () => {
+        const preexisting: TurnVerdictGap = {
+            code: 'PRIMITIVES_REFUTE_DENY',
+            what: 'already said',
+            consequence: 'already known',
+        } as TurnVerdictGap;
+        const claim: HybridClaimInput = { level: 'deny', gaps: [preexisting] };
+        const result = hybridize(claim, records().verified, { degraded: false, consulted: true });
+
+        // The verdict stays deny (INV-HY-2) and the code appears exactly once.
+        assert.equal(result.level, 'deny');
+        assert.equal(result.gaps.filter((gap) => gap.code === 'PRIMITIVES_REFUTE_DENY').length, 1);
+        // Its original wording wins: the hybrid did not overwrite the claim's own explanation.
+        assert.equal(result.gaps.find((gap) => gap.code === 'PRIMITIVES_REFUTE_DENY')?.what, 'already said');
+    });
+});

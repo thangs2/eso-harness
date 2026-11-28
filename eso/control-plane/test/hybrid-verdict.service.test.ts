@@ -688,8 +688,14 @@ describe('M2.2 S3 — wiring: the hybrid reaches the stored row (or provably doe
         assert.deepEqual(report.verdict.gaps.map((gap) => gap.code), ['PRIMITIVES_REFUTE_DENY']);
         assert.deepEqual(report.verdict.gaps[0], VERDICT_GAPS.PRIMITIVES_REFUTE_DENY);
         assert.equal(report.verdict.decidedBy, 'claim');
-        // The deny's own basis is the claim's: primitives never rewrite the stated reason.
-        assert.equal(report.verdict.basis, claimOnly.verdict.basis);
+        // G-20: the deny's stated reason is PRESERVED, not replaced — primitives never rewrite it.
+        // But the contradiction is appended, because a basis reading `claim=deny: …` beside a gap
+        // saying the deny is unsupported is a false clear for whoever reads the row.
+        assert.equal(
+            report.verdict.basis,
+            `${claimOnly.verdict.basis} | hybrid: CLAIM_DENY_REFUTED`,
+        );
+        assert.ok(report.verdict.basis.startsWith(String(claimOnly.verdict.basis)));
 
         // The STORE, not just the return value, holds deny.
         const stored = await wired.getTurnVerdict(consumerId, TRACE);
@@ -848,9 +854,11 @@ describe('M2.2 S3 — the wiring helper accepts the real S2 collector structural
             if (JSON.stringify(left[key]) !== JSON.stringify(right[key])) differing.push(key);
         }
         // Only the decision the hybrid owns moves: the level, its gaps, the score derived from them,
-        // and the new fact that primitives were consulted. The claim's basis/actor/refs do not.
-        assert.deepEqual(differing.sort(), ['decidedBy', 'gaps', 'level', 'score'].sort());
-        assert.equal(left.basis, right.basis);
+        // the new fact that primitives were consulted, and — G-20 — the basis, which must not keep
+        // claiming the claim's own rationale beside a gap that contradicts it. actor/refs do not move.
+        assert.deepEqual(differing.sort(), ['basis', 'decidedBy', 'gaps', 'level', 'score'].sort());
+        assert.match(String(right.basis), /^.* \| hybrid: /, 'the hybrid reason is appended to the claim basis');
+        assert.match(String(right.basis), new RegExp(`^${String(left.basis).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
         assert.deepEqual(left.actor, right.actor);
         assert.deepEqual(left.ruleRefs, right.ruleRefs);
     });

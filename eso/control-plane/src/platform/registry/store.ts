@@ -1027,6 +1027,19 @@ function pgTextArray(values: string[]): string {
     return `{${(values || []).map((value) => `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(',')}}`;
 }
 
+/**
+ * ESO-642 — is this the `CREATE SCHEMA` collision rather than a real failure?
+ *
+ * Matched on the SQLSTATE `42P06` (`duplicate_schema`) instead of the message text, because the text is
+ * localised and driver-versioned. Bun surfaces it as `errno`/`code` on the thrown object; both spellings
+ * are checked so the guard does not depend on which field the driver populates.
+ */
+function isDuplicateSchemaError(error: unknown): boolean {
+    if (!error || typeof error !== 'object') return false;
+    const candidate = error as { errno?: unknown; code?: unknown };
+    return candidate.errno === '42P06' || candidate.code === '42P06';
+}
+
 /** Normalize a Postgres text[] value (JS array or `{a,b}` literal) to string[]. */
 function normalizeTextArray(value: unknown): string[] {
     if (Array.isArray(value)) return value.map((item) => String(item));
@@ -1311,7 +1324,27 @@ export class BunSqlPlatformStore implements PlatformStore {
 
     async createSchema(consumerId: string): Promise<string> {
         const schema = schemaNameFor(consumerId);
-        await this.sql.unsafe(`CREATE SCHEMA IF NOT EXISTS ${quoteSchema(schema)}`);
+        // ESO-642 — store parity. `MemoryPlatformStore.createSchema` throws `SCHEMA_EXISTS` when the
+        // schema is already there, and that is the contract the port documents: idempotency belongs to
+        // the caller, which guards with `schemaExists()` first (`schema-provisioning.service.ts:81`).
+        // `CREATE SCHEMA IF NOT EXISTS` used to swallow the collision, so `RegistryService.createConsumer`
+        // — which calls this OUTSIDE an exists-check, inside a transaction — silently "recreated" an
+        // existing schema on Postgres while rejecting it in memory.
+        //
+        // Plain `CREATE SCHEMA` (no `IF NOT EXISTS`) is what makes the two stores agree: Postgres raises
+        // unique violation `42P06` for a duplicate schema, which is translated to the same `SCHEMA_EXISTS`
+        // error the memory store throws. Any other error propagates unchanged — this must not turn a real
+        // failure (permissions, disk) into a quiet "already exists".
+        const created = await this.sql.unsafe(
+            `CREATE SCHEMA ${quoteSchema(schema)}`,
+        ).then(
+            () => true,
+            (error: unknown) => {
+                if (isDuplicateSchemaError(error)) return false;
+                throw error;
+            },
+        );
+        if (!created) throw new Error(`SCHEMA_EXISTS:${schema}`);
         await this.ensureKnowledgeSchema(consumerId);
         return schema;
     }

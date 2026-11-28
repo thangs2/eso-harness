@@ -696,14 +696,21 @@ describe('S3 — INV-EVCO-25: the collector is OFF by default', () => {
         // Apart from the decision the hybrid owns, the two rows are the same turn on the same bytes.
         const stored = await withCollector.store.getTurnVerdict(withCollector.consumerId, TRACE);
         expect(Object.keys(stored as object).sort()).toEqual(verdictKeys(true));
-        const owned = new Set(['level', 'gaps', 'score', 'decidedBy']);
+        // G-20: `basis` joins the set the hybrid owns — when it changes the outcome it appends its
+        // reason to the claim's basis, so the claim's rationale is preserved and the contradiction
+        // is stated rather than hidden.
+        const owned = new Set(['level', 'gaps', 'score', 'decidedBy', 'basis']);
         for (const key of Object.keys(plainReport.verdict) as Array<keyof TurnVerdict>) {
             if (owned.has(key) || key === 'computedAt') continue;
             expect(JSON.stringify((stored as TurnVerdict)[key])).toBe(JSON.stringify(plainReport.verdict[key]));
         }
-        for (const key of ['basis', 'actor', 'ruleRefs', 'receiptId'] as const) {
+        // `actor` / `ruleRefs` / `receiptId` are the claim's and must not move. `basis` is NOT in this
+        // list since G-20: when the hybrid changes the outcome it appends its reason, so the stored
+        // basis starts with the claim's but is not equal to it.
+        for (const key of ['actor', 'ruleRefs', 'receiptId'] as const) {
             expect(JSON.stringify((stored as TurnVerdict)[key])).toBe(JSON.stringify(plainReport.verdict[key]));
         }
+        expect(String((stored as TurnVerdict).basis)).toMatch(/ \| hybrid: [A-Z_]+$/);
     });
 });
 

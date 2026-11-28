@@ -52,7 +52,23 @@ ticket deliberately did **not** close; the corresponding test pins today's measu
 | G-15 | The `allow` row predicates on the derived level only and does **not** consult the comparator's disagreements. A non-raising jev beside a verified packet stays `allow`, even where `compareToClaim` would flag the claim. Not a safety hole (no upgrade, no deny overturn) — a completeness gap | wiring disagreements into the row changes which live turns become `partial`; that is a semantics change that must land separately from the mechanism | live rollout | unassigned |
 | G-16 | `HybridOutcome.degraded` is **caller-supplied** and not cross-checked against the collector's own `observationWindow.degraded`. Two derivations of the same fact; a wrapper that forgets the pass-through silently changes the result | no live caller yet (see G-13) | live rollout | unassigned |
 | G-17 | INV-HY-7 ("no collector ⇒ byte-identical") is proven by runtime equivalence against base (407 fixtures, 0 diffs) that lives only in a gate's /tmp, not as a repo test | needs a golden-digest fixture of the pre-M2.2 row | regression safety | unassigned |
-| G-18 | The score formula is re-spelled in `verdict.service.ts` (`100 - 25 * gaps.length`) instead of calling `scoreFor()` | small; fold into a cleanup | — | unassigned |
-| G-19 | `appendGaps` de-duplicates codes, but no reachable claim gap can carry a hybrid code, so the de-dupe is unreachable (mutation removal is not caught by any test) | needs a crafted claim or the branch should be dropped | — | unassigned |
-| G-20 | On a hybrid change the stored `basis` is left as adjudicate's (e.g. `claim=deny: …`) beside a gap saying the deny is unsupported. A reader sees the claim's rationale, not the hybrid's | needs a `hybrid: <reason>` suffix or a separate field | operator readability (P4/G-M) | unassigned |
+| ~~G-18~~ **CLOSED** | ~~Score formula re-spelled instead of calling `scoreFor()`~~ — now calls `scoreFor(hybrid.gaps)`; one statement of the formula | — | — | fixed |
+| ~~G-19~~ **CLOSED** | ~~de-dupe unreachable / unpinned~~ — kept (it is a real invariant: each gap is -25) and pinned by a unit test with a claim that already carries the hybrid code; mutation proves it | — | — | fixed |
+| ~~G-20~~ **CLOSED** | ~~`basis` kept adjudicate's beside a contradicting gap~~ — when the hybrid changes the outcome the stored basis is `<claim basis> \| hybrid: <REASON>`. The claim's rationale is preserved, the contradiction is stated. Three tests pin it | — | — | fixed |
 | G-21 | `decidedBy` is **not exposed on any API surface**: no UI/route reads it, so nobody can see *which source* decided a turn | UI surface work (out of scope here) | P4/G-M "why was this allowed" | unassigned |
+
+## ESO-642 (store parity) — CLOSED 2026-11-28
+
+`BunSqlPlatformStore.createSchema` issued `CREATE SCHEMA IF NOT EXISTS`, so a duplicate never rejected on Postgres while
+`MemoryPlatformStore` threw `SCHEMA_EXISTS`. `RegistryService.createConsumer` calls `createSchema` **outside** any
+exists-check inside its transaction, so a re-registration silently "succeeded" on Postgres and failed in memory.
+
+Fixed by dropping `IF NOT EXISTS` and translating Postgres `42P06` (`duplicate_schema`, matched on SQLSTATE not message
+text) into the memory store's `SCHEMA_EXISTS` error. Idempotency stays the caller's job — `schema-provisioning.service.ts`
+already guards with `schemaExists()`, which is why onboarding remains idempotent (26/26 provisioning tests pass).
+
+Pinned by three tests (`createSchema parity on a duplicate`): memory throws, Postgres throws, and a non-collision error
+still propagates so the guard cannot swallow a real failure.
+
+Consequence: the suite is green **with** a real database for the first time — `589 pass / 0 fail`.
+The deeper gap remains: CI does not run the DB-backed suite (AC-4 of ESO-642), so this class of defect can still hide.
