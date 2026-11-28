@@ -40,6 +40,10 @@ function run(label, command, commandArgs, cwd = root, env = process.env) {
 
 run('host trees', 'node', ['scripts/build-host-trees.mjs', '--check']);
 run('dual harness', 'node', ['scripts/check-dual-harness.mjs'], root);
+// D-12: the SDLC + artifact-contract gates belong to the SAME command. They used to be invoked only by a
+// provider pipeline file (.github/workflows/ci.yml); with no CI provider configured, leaving them out would
+// mean a green `verify` says nothing about P8 or the chain matrix. Both are cheap and read-only.
+run('sdlc gates', 'node', ['scripts/check-sdlc-gate.mjs'], root);
 
 if (load) run('load smoke', 'node', ['scripts/ci/load-test.mjs']);
 if (stress) run('stress smoke', 'node', ['scripts/ci/load-test.mjs'], root, { ...process.env, ESO_LOAD_CONCURRENCY: '100', ESO_LOAD_REQUESTS: '1000', ESO_LOAD_P95_MS: '1000' });

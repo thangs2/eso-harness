@@ -71,4 +71,8 @@ Pinned by three tests (`createSchema parity on a duplicate`): memory throws, Pos
 still propagates so the guard cannot swallow a real failure.
 
 Consequence: the suite is green **with** a real database for the first time — `589 pass / 0 fail`.
-The deeper gap remains: CI does not run the DB-backed suite (AC-4 of ESO-642), so this class of defect can still hide.
+**Scope correction (operator, 2026-11-28):** the repo has a GitHub remote and `.github/workflows/ci.yml` exists, but the
+operator does not use GitHub CI/CD. Whether CI runs the DB suite is a **deployment choice**, not an acceptance criterion
+of a bug fix — the Lead had wrongly written it as AC-4. Revised AC-4 = "runnable and green when a database is provided,
+and the repo states plainly that CI does not gate it" — **met**. No Postgres service was added to the workflow: that
+would change what runs on the operator's account without being asked.
