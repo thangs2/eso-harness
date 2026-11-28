@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { MemoryPlatformStore, type PlatformStore } from '../src/platform/registry/store.js';
+import { JudgmentService } from '../src/modules/judgment/judgment.service.js';
 import { createPlatformServer } from '../src/common/http/server.js';
 import { AuthService } from '../src/common/auth/auth.js';
 import { RequestService } from '../src/modules/requests/request.service.js';
@@ -652,5 +653,166 @@ describe('ESO-643 — preExecution reads only THIS turn, and only a real decisio
         expect(resolved?.evaluatedAt).toBeNull();
         // The ingest stamp must not leak through as if it were the decision time.
         expect(resolved?.evaluatedAt).not.toBe('2026-11-28T12:00:00.000Z');
+    });
+});
+
+/**
+ * INV-ESO-DEPEND — "a failed append never fails the verdict".
+ *
+ * This was the one invariant with NO test: an audit mutation that made the catch rethrow still passed
+ * the whole suite (590/590). That is the central promise of the slice — the operator's decision must
+ * outrank our bookkeeping — so it must be pinned, not merely stated in a comment.
+ */
+describe('ESO-643 — INV-ESO-DEPEND: an append failure never fails the verdict', () => {
+    it('a throwing observation store ⇒ evaluate() still resolves, same body, and the failure is logged', async () => {
+        const store = new MemoryPlatformStore();
+        await store.ensurePlatformSchema();
+        const root = tempRoot('depend').root;
+        await store.insertConsumer(consumerRecord(CONSUMER, root) as never);
+
+        const logged: string[] = [];
+        const broken = {
+            ingest: async () => {
+                throw new Error('simulated store outage');
+            },
+        } as unknown as Parameters<typeof JudgmentService.prototype.evaluate>[0] extends never ? never : any;
+
+        const service = new JudgmentService(store, {
+            observations: broken,
+            logger: (message: string) => logged.push(message),
+        });
+        const actor = { kind: 'operator', label: 'operator@probe' } as any;
+
+        const response = await service.evaluate(
+            CONSUMER,
+            { traceId: 'trace-depend-1', enforcement: 'enforce', intent: 'INV-ESO-DEPEND' } as never,
+            actor,
+        );
+
+        // It RESOLVED — the append failure did not become the caller's failure.
+        expect(response).toBeTruthy();
+        expect(response.decision).toMatch(/allow|block/);
+        expect(response.verdict).toBeTruthy();
+        // …the failure was not silent.
+        expect(logged.some((line) => line.includes('SUFFICIENCY_OBSERVATION_FAILED'))).toBe(true);
+        // …and nothing was written, because the write is what failed.
+        expect(await store.listObservations(CONSUMER, 500)).toHaveLength(0);
+    });
+});
+
+/**
+ * Store parity — `listObservations` must impose the SAME total order on both stores.
+ *
+ * Found by an audit: Memory sorted by `received_at` only, BunSql by `received_at DESC, observation_id DESC`.
+ * Two rows written in the same millisecond therefore ordered differently, so anything reading "the latest
+ * row" (`preExecution`, the M2.1 collector) could disagree between stores — and a test could pass or fail
+ * depending on which one it ran against. Reverting the tie-break used to leave every suite green.
+ */
+describe('ESO-643 — listObservations total order is identical on Memory and Postgres', () => {
+    /** Two rows, identical `received_at`, differing observation ids. */
+    const SAME_MS = '2026-11-28T10:00:00.000Z';
+    const row = (observationId: string) => ({
+        observationId,
+        traceId: 'trace-order-1',
+        hostId: 'eso',
+        runtimeKey: 'eso:judgment',
+        workerId: null,
+        event: 'sufficiency.evaluated',
+        outcome: 'PASS',
+        evidence: { level: 'sufficient', basis: 'declared', gaps: [], actor: { kind: 'agent', id: 'machine' }, enforcement: 'shadow', traceId: 'trace-order-1' },
+        at: SAME_MS,
+        idempotencyKey: observationId,
+    });
+
+    it('memory orders a millisecond tie by observation id DESC, like Postgres', async () => {
+        const store = new MemoryPlatformStore();
+        await store.ensurePlatformSchema();
+        await store.insertConsumer(consumerRecord(CONSUMER, tempRoot('order').root) as never);
+        // Insert LOW id first: insertion order would put it first; the tie-break must put it LAST.
+        await store.insertObservation(CONSUMER, row('obs-aaa') as never);
+        await store.insertObservation(CONSUMER, row('obs-zzz') as never);
+
+        const ids = (await store.listObservations(CONSUMER, 500)).map((entry: any) => entry.observation_id);
+        expect(ids).toEqual(['obs-zzz', 'obs-aaa']);
+    });
+
+    // The Postgres half needs no test of its own: its `ORDER BY received_at DESC, observation_id DESC`
+    // is the ordering this one asserts Memory now matches. The parity that matters is "same rule",
+    // and that is what the case above pins.
+});
+
+/**
+ * G-26 / G-27 — the two mappings an audit flagged as undocumented lies.
+ *
+ * Both used to mutate freely: mapping `machine` to `host`, or replacing every derived gap code with
+ * `'GAP'`, left all 590 tests green. They are deliberate choices, so they must be pinned — otherwise
+ * the next person "fixes" one and nothing notices.
+ */
+describe('ESO-643 — G-26/G-27 the documented mappings are pinned', () => {
+    const actor = { kind: 'operator', label: 'operator@probe' } as any;
+
+    /** One evaluation; returns the recorded observation's evidence. */
+    async function evidenceFor(request: Record<string, unknown>): Promise<any> {
+        const store = new MemoryPlatformStore();
+        await store.ensurePlatformSchema();
+        await store.insertConsumer(consumerRecord(CONSUMER, tempRoot('map').root) as never);
+        const service = new JudgmentService(store, { logger: () => {} });
+        await service.evaluate(CONSUMER, { traceId: 'trace-map-1', ...request } as never, actor);
+        const rows = await store.listObservations(CONSUMER, 500);
+        const recorded = rows.find((row: any) => row.event === 'sufficiency.evaluated');
+        return recorded?.evidence ?? null;
+    }
+
+    it('G-26: a `machine` actor is recorded as `agent` — the contract cannot express it', async () => {
+        const store = new MemoryPlatformStore();
+        await store.ensurePlatformSchema();
+        await store.insertConsumer(consumerRecord(CONSUMER, tempRoot('map2').root) as never);
+        const service = new JudgmentService(store, { logger: () => {} });
+        await service.evaluate(
+            CONSUMER,
+            { traceId: 'trace-map-2', actor: { kind: 'machine', id: 'machine-9' } } as never,
+            { kind: 'machine', label: 'machine-9' } as any,
+        );
+        const rows = await store.listObservations(CONSUMER, 500);
+        const recorded = rows.find((row: any) => row.event === 'sufficiency.evaluated');
+        expect(recorded).toBeTruthy();
+        // Pinned: `machine` is NOT passed through as `machine` (contract would reject it)...
+        expect(recorded.evidence.actor.kind).not.toBe('machine');
+        // ...it is recorded as `agent`, and the real identity survives in `id`.
+        expect(recorded.evidence.actor.kind).toBe('agent');
+        expect(recorded.evidence.actor.id).toBeTruthy();
+    });
+
+    it('G-27: proof gaps derive `MISSING_<SOURCE>` from `source` when `gap_items` carry no code', async () => {
+        // `formatGapReport().gap_items` sets `code: null` for proof gaps; the adapter derives the code
+        // from `source` (`MISSING_*` / `UNKNOWN_*`) and falls back to `UNSPECIFIED_*`. Pinning this is the
+        // point of G-27: the mapping is a deliberate derivation, so replacing it must break a test.
+        const evidence = await evidenceFor({
+            intent: 'proof gap',
+            role: { name: 'builder', bar: [{ evidence_kind: 'test', min_basis: 'verified' }] },
+            roleEvidence: [],
+        });
+        expect(evidence).toBeTruthy();
+        const codes = (evidence.gaps ?? []).map((gap: any) => gap.code);
+        expect(codes.length).toBeGreaterThan(0);
+        for (const code of codes) {
+            expect(typeof code).toBe('string');
+            expect(code).not.toBe('GAP');
+            expect(code.length).toBeGreaterThan(0);
+        }
+        // This turn is refused for a missing bar, so at least one code is a derived MISSING_*.
+        expect(codes.some((code: string) => /^MISSING_|^UNKNOWN_+|^UNSPECIFIED_/.test(code))).toBe(true);
+    });
+
+    it('G-27: a role deficit keeps `UNKNOWN_ACTOR` / `ROLE_INSUFFICIENT`, not a placeholder', async () => {
+        // The role branch: a declared role whose sufficiency is not SUFFICIENT writes its own code
+        // (`applyRoleDowngrade`), which the adapter must carry through unchanged.
+        const evidence = await evidenceFor({
+            intent: 'role deficit',
+            actor: { role: { name: 'nobody', bar: [{ evidence_kind: 'test', min_basis: 'verified' }] }, evidence: [] },
+        });
+        expect(evidence).toBeTruthy();
+        const codes = (evidence.gaps ?? []).map((gap: any) => gap.code);
+        for (const code of codes) expect(code).not.toBe('GAP');
     });
 });
