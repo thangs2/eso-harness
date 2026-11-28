@@ -101,9 +101,9 @@ test('idempotency: first run changed: true, then two consecutive runs report cha
 
 test('cli: unknown consumer exits with code 2 and writes 0 files', () => {
     const nonExistent = path.join(os.tmpdir(), `khong-ton-tai-${Date.now()}`);
-    // Anchored to this file, not to the cwd: `scripts/run-tests.mjs` runs the suite from `eso/cli`,
-    // where a cwd-relative path resolves to `eso/cli/eso/cli/cli.mjs` and node exits 1 (module not
-    // found) whatever the CLI actually does — the assertion below would then test the wrong failure.
+    // Anchored to this file, not to the cwd: a suite may be run from `eso/cli`, where a cwd-relative
+    // path resolves to `eso/cli/eso/cli/cli.mjs` and node exits 1 (module not found) whatever the CLI
+    // actually does — the assertion below would then test the wrong failure.
     const cliPath = fileURLToPath(new URL('./cli.mjs', import.meta.url));
     const res = spawnSync(process.execPath, [cliPath, 'init', 'profile', nonExistent, '--dry-run'], {
         encoding: 'utf8',
