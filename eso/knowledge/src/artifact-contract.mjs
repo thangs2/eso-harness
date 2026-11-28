@@ -18,6 +18,8 @@
  *   - an agent body that contains its human body (normalized, >= COPY_MIN_CHARS) is a copy
  *     → `DOC_CONTRACT_VIOLATION` + `COPIED_BODY`
  *   - indexed hash differs from the current file → `STALE_PROJECTION`
+ *   - a mandatory human kind with no agent projection pointing at it → `ORPHAN_HUMAN_DOC`
+ *     — OPT-IN: only manifests that declare a non-empty `mandatory_kinds` are checked
  *
  * A missing manifest is reported as `manifestPresent: false`, not as a finding: the service has
  * always treated it as "nothing indexed", and the CI gate prints the same fact without changing the
@@ -41,6 +43,7 @@ export const FINDING_CODES = Object.freeze({
     DOC_CONTRACT_VIOLATION: 'DOC_CONTRACT_VIOLATION',
     COPIED_BODY: 'COPIED_BODY',
     STALE_PROJECTION: 'STALE_PROJECTION',
+    ORPHAN_HUMAN_DOC: 'ORPHAN_HUMAN_DOC',
 });
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
@@ -91,6 +94,43 @@ export function readManifest(root) {
     }
 }
 
+/**
+ * `mandatory_kinds` from the manifest: the opt-in switch for `ORPHAN_HUMAN_DOC`.
+ * Absent / empty / malformed ⇒ `[]` ⇒ no orphan findings at all.
+ * @returns {string[]} lowercased, trimmed, non-empty, de-duplicated kinds
+ */
+export function mandatoryKinds(manifest) {
+    const declared = manifest?.mandatory_kinds;
+    if (!Array.isArray(declared)) return [];
+    const kinds = [];
+    for (const entry of declared) {
+        if (typeof entry !== 'string') continue;
+        const kind = entry.trim().toLowerCase();
+        if (kind && !kinds.includes(kind)) kinds.push(kind);
+    }
+    return kinds;
+}
+
+/**
+ * A document's declared kind, raw (un-normalised).
+ *
+ * Source precedence is part of the approved contract (`P8-ORPHAN-1`, §3.1 of
+ * `22.knowledge-manifest-and-index.md`): the frontmatter `type` (or its `kind` alias) is authored and
+ * wins; the manifest row's `type` is the fallback for documents whose frontmatter declares no kind.
+ *
+ * The fallback is ADVISORY ONLY and is currently unreachable, honestly stated: the indexer writes
+ * `(header.type || 'doc')`, so a frontmatter-typeless document's row type is the literal string
+ * `'doc'`, which can never be a user-declared mandatory kind. It is kept for forward compatibility
+ * (a future indexer that records `kind`) and so a hand-authored manifest is not silently ignored.
+ *
+ * Known split, deliberately tolerated: the indexer reads `header.type` only, while this function also
+ * honours the `kind` alias. A document declaring `kind: brd` is therefore seen as `brd` here but
+ * recorded as `doc` in its row. Deleting either side is tracked as `G-6` in `qc/GAPS.md`.
+ */
+function documentType(rowType, header) {
+    return header.type || header.kind || (typeof rowType === 'string' && rowType.trim() ? rowType : null);
+}
+
 function walk(dir, out) {
     if (!existsSync(dir)) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -119,12 +159,18 @@ export function summarize(docs) {
  *
  * @param {string} root
  * @param {{ documents?: any[] }} [manifest] defaults to the consumer's manifest
+ * @returns {{ docs: Array<{ path: string, status: string, representation: string, humanSot: string | null, sourceOfTruth: string | null, type: string | null, currentHash: string, indexedHash: string | null, freshness: string }>, summary: object, manifestPresent: boolean }}
+ *   `type` is the document's kind (frontmatter `type`/`kind`, else the manifest row's `type`) — never written into `findings[]`.
  */
 export function collectDocuments(root, manifest) {
     const loaded = manifest === undefined ? readManifest(root) : { manifest, present: true };
     const indexed = new Map();
+    const manifestRows = new Map();
     for (const doc of Array.isArray(loaded.manifest.documents) ? loaded.manifest.documents : []) {
         if (doc?.path && doc?.content_hash) indexed.set(String(doc.path), String(doc.content_hash));
+        // Retained for the returned doc (`type`), independent of `content_hash`: a row without a hash
+        // still describes the document's declared kind.
+        if (doc?.path && !manifestRows.has(String(doc.path))) manifestRows.set(String(doc.path), doc);
     }
 
     const absolutePaths = [];
@@ -138,12 +184,14 @@ export function collectDocuments(root, manifest) {
         const indexedHash = indexed.get(path) ?? null;
         const freshness = !indexedHash ? 'unindexed' : indexedHash === currentHash ? 'fresh' : 'stale';
         const freshnessStatus = freshness === 'fresh' ? 'current' : freshness === 'stale' ? 'stale' : 'unknown';
+        const row = manifestRows.get(path);
         return {
             path,
             status: freshnessStatus,
             representation,
             humanSot: header.human_sot || null,
             sourceOfTruth: header.source_of_truth || null,
+            type: documentType(row?.type, header),
             currentHash,
             indexedHash,
             freshness,
@@ -167,10 +215,33 @@ export function createBodyReader(root) {
 }
 
 /**
+ * Resolve a `human_sot` pointer to a repo-relative document path — the legacy path spelling only.
+ *
+ * Must stay byte-identical in behaviour to the indexer's `pointer()` normalisation
+ * (`knowledge-index.service.ts`, `value.replace(/^\.\//, '').split('#')[0]`), because `22` §2.4 declares
+ * `relative/path.md` and `relative/path.md#section` canonical. Without this, a document that IS correctly
+ * referenced via `./docs/x.md` or `docs/x.md#overview` was reported as both dangling and orphaned — a
+ * false red on valid input. `doc:<id>` pointers stay unresolved here by design: this rulebook only has
+ * paths, so an id pointer is reported as unresolved rather than guessed.
+ *
+ * Every other spelling (`../`, absolute, backslash, case difference, surrounding whitespace) is intentionally
+ * NOT normalised — the indexer does not trim either — so it keeps failing exactly as it did before. The fix is
+ * additive and cannot mask a genuinely bad pointer.
+ */
+function resolveHumanSotPath(pointer) {
+    if (typeof pointer !== 'string' || !pointer) return null;
+    return pointer.replace(/^\.\//, '').split('#')[0];
+}
+
+/**
  * Apply the rulebook to already-collected documents.
+ * @param {object} input
+ * @param {Array<any>} input.docs
+ * @param {(path: string) => string} input.bodyOf
+ * @param {string[]} [input.mandatoryKinds] manifest `mandatory_kinds`; empty ⇒ no `ORPHAN_HUMAN_DOC`
  * @returns {{ status: 'pass' | 'warn' | 'fail', findings: Array<{ code: string, severity: 'error' | 'warning', path: string, detail: string }>, counts: { errors: number, warnings: number } }}
  */
-export function evaluateArtifactContract({ docs, bodyOf }) {
+export function evaluateArtifactContract({ docs, bodyOf, mandatoryKinds: kinds = [] }) {
     const byPath = new Map(docs.map((doc) => [doc.path, doc]));
     const findings = [];
 
@@ -180,7 +251,7 @@ export function evaluateArtifactContract({ docs, bodyOf }) {
             continue;
         }
         if (!doc.humanSot) continue;
-        const human = byPath.get(doc.humanSot);
+        const human = byPath.get(resolveHumanSotPath(doc.humanSot));
         if (!human) {
             findings.push({ code: FINDING_CODES.UNRESOLVED_HUMAN_SOT, severity: 'error', path: doc.path, detail: `human_sot does not resolve: ${doc.humanSot}` });
             continue;
@@ -199,6 +270,27 @@ export function evaluateArtifactContract({ docs, bodyOf }) {
         }
     }
 
+    // P8-ORPHAN-1 — the reverse direction: a mandatory human kind must have an agent projection.
+    // Opt-in: an absent/empty `mandatory_kinds` emits nothing, so existing consumers are unaffected.
+    if (kinds.length > 0) {
+        const projected = new Set();
+        for (const doc of docs) {
+            const target = resolveHumanSotPath(doc.humanSot);
+            if (doc.representation === 'agent' && target && byPath.has(target)) projected.add(target);
+        }
+        for (const doc of docs) {
+            if (doc.representation !== 'human' || projected.has(doc.path)) continue;
+            const kind = typeof doc.type === 'string' ? doc.type.trim().toLowerCase() : '';
+            if (!kind || !kinds.includes(kind)) continue;
+            findings.push({
+                code: FINDING_CODES.ORPHAN_HUMAN_DOC,
+                severity: 'error',
+                path: doc.path,
+                detail: `mandatory kind '${kind}' has no agent projection (human_sot) pointing at this document`,
+            });
+        }
+    }
+
     const errors = findings.filter((finding) => finding.severity === 'error').length;
     return {
         status: errors > 0 ? 'fail' : findings.length > 0 ? 'warn' : 'pass',
@@ -211,8 +303,8 @@ export function evaluateArtifactContract({ docs, bodyOf }) {
  * The report shape shared by the HTTP checker and the CI gate.
  * @returns {{ consumerId: string, status: 'pass' | 'warn' | 'fail', checked: object, findings: any[], counts: { errors: number, warnings: number } }}
  */
-export function buildContractReport({ consumerId, docs, summary, bodyOf }) {
-    const evaluation = evaluateArtifactContract({ docs, bodyOf });
+export function buildContractReport({ consumerId, docs, summary, bodyOf, mandatoryKinds: kinds = [] }) {
+    const evaluation = evaluateArtifactContract({ docs, bodyOf, mandatoryKinds: kinds });
     return {
         consumerId,
         status: evaluation.status,

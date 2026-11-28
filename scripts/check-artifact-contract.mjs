@@ -21,7 +21,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildContractReport, collectDocuments, createBodyReader } from '../eso/knowledge/src/artifact-contract.mjs';
+import { buildContractReport, collectDocuments, createBodyReader, mandatoryKinds, readManifest } from '../eso/knowledge/src/artifact-contract.mjs';
 
 const GATE = 'artifact-contract';
 const VERSION = 1;
@@ -89,11 +89,13 @@ export function verify(root) {
     }
 
     const { docs, summary, manifestPresent } = collectDocuments(resolved);
+    const { manifest } = readManifest(resolved);
     const report = buildContractReport({
         consumerId: basename(resolved) || resolved,
         docs,
         summary,
         bodyOf: createBodyReader(resolved),
+        mandatoryKinds: mandatoryKinds(manifest),
     });
 
     return {
