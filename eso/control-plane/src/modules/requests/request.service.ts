@@ -647,7 +647,17 @@ function buildRequest(consumerId: string, events: RequestEvent[]): RequestDetail
         if (!byWorker.has(key)) byWorker.set(key, []);
         byWorker.get(key)!.push(event);
     }
-    const pipeline: RequestPipelineStage[] = PIPELINE.map(([workerId, label]) => {
+    const isSlp = events.some((e) => {
+        const w = String(e.workerId || '');
+        const winner = String((e.evidence as Record<string, unknown> | undefined)?.['winner'] || '');
+        const basis = String((e.evidence as Record<string, unknown> | undefined)?.['basis'] || '');
+        return (w && w !== 'worker-lead' && w.startsWith('worker-')) || PIPELINE.some(([id]) => id === w || id === `worker-${winner}`) || basis.includes('.slp');
+    });
+    const pipelineDefs = isSlp
+        ? PIPELINE
+        : [[prompt.workerId || 'worker-lead', 'Lead']] as const;
+
+    const pipeline: RequestPipelineStage[] = pipelineDefs.map(([workerId, label]) => {
         const rows = byWorker.get(workerId) || [];
         const last = rows[rows.length - 1];
         const first = rows[0];

@@ -297,7 +297,7 @@ export class RequestDetailPage implements OnInit {
         const detail = this.detail();
         if (!detail) return 0;
         if (tab === 'waterfall') return this.traceEvents().length;
-        if (tab === 'topology') return detail.pipeline.filter((stage) => stage.status !== 'PENDING').length;
+        if (tab === 'topology') return 3;
         if (tab === 'decisions') return detail.checks.length;
         if (tab === 'rules') return 1;
         return detail.telemetry.llmCalls.length;
