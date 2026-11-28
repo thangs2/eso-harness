@@ -54,6 +54,11 @@ without asking again.
 6. If codegraph/docgraph is missing, say so and fall back; **never** claim success.
 7. `.cursor/**`, `.agents/**`, `AGENTS.local.md` are **generated artifacts** — no worker writes them; the Lead runs the generator.
 8. Guardrails from `core.slp.mdc` §4.1 apply: scope · status · contract · evidence.
+9. **A gate observes, it does not disturb** (`core.slp.mdc` §4 rule 10) — `verify`/`audit`/`qc` never run
+   `git checkout`/`stash`/`reset`/`restore`/`clean` against the tree they grade, and never run DDL/DML against a
+   shared database. Base versions come from `git show <sha>:<path>` into `/tmp/slp/<worker>/`; DB checks use a
+   throwaway database, not a shared schema (a pinned `search_path` is not isolation when the driver pools connections).
+   Put this line in **every** gate prompt — three incidents on 2026-11-28 came from prompts that omitted it (§4.2).
 
 ## 5. Gate order — numbered, no skipping
 

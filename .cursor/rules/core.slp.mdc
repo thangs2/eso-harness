@@ -89,6 +89,13 @@ forwards them verbatim.
 8. **Small tickets** — the Lead may work **inline** (no spawn) but **still** runs verify **and** audit.
 9. **Honesty when tools are missing** — no codegraph/docgraph ⇒ say so and fall back to `grep`/`read`; MCP Brain down ⇒
    `BRAIN_UNAVAILABLE`, stop. **Never** claim success.
+10. **A gate observes, it does not disturb** — `verify`/`audit`/`qc` are **read-only toward everything they grade**.
+    They may write only their own `/tmp/slp/<worker>/`. They **never** run `git checkout` / `git stash` / `git reset` /
+    `git restore` / `git clean` against the worktree under review, and **never** run DDL or DML against a shared
+    database. To see a base version, extract it elsewhere: `git show <sha>:<path>` or
+    `git archive <sha> | tar -x -C /tmp/<worker>/`. For database checks, use a throwaway database (or the repository's
+    `*_TEST_DB_URL`) — **not** a shared schema. Why (§4.2): a gate that mutates what it grades can destroy the very
+    evidence it is reporting on, and its PASS is then unverifiable.
 
 ### 4.1 Guardrails (`g`)
 
@@ -102,6 +109,17 @@ These apply to every `impl … slp g` run. They do not replace audit; they const
 | **G4** | **Evidence** | Report files changed, exact commands run, real results, out-of-scope files, and residual gaps. No commit/push. A green claim without a command log is invalid. |
 
 Guardrail failures are `BLOCKED_SCOPE` or `BLOCKED_CONTRACT`, never a silent PASS.
+
+### 4.2 Why rule 10 exists — three incidents, 2026-11-28
+
+All three happened in one SLP run (ESO-639 → ESO-640 → ESO-641). Every one had a good outcome and every one was avoidable.
+Each was caused by a **missing constraint in the prompt**, not by a worker's competence.
+
+| # | What happened | Damage | Prevention |
+|---|---|---|---|
+| **I-1** | `verify` ran `git checkout -- <file>` on the very `verdict.service.ts` it was grading, to compare against base, then rebuilt the edit by hand. | The file was rebuilt faithfully (blob hash matched on re-check), but the verdict was no longer trustworthy without a second audit. | Rule 10: extract base with `git show <sha>:<path>` into `/tmp`. |
+| **I-2** | `qc` pinned `search_path` to a throwaway schema, but **Bun's pooled connections do not honour a per-session `search_path`**, so an `ALTER TABLE … DROP COLUMN decided_by` and several inserts landed on the canonical `platform` schema. The worker disclosed it unprompted and repaired it; the Lead then verified independently (column present/nullable/no default, both indexes restored, no user-authored row existed to lose). | No in-domain data loss, but the shared database was mutated by a gate and there was no pre-incident snapshot to prove nothing else moved. | Rule 10: throwaway **database**, not a throwaway schema. |
+| **I-3** | The **Lead** tried to split two coupled tickets into two commits with `git stash push --keep-index` over untracked pathspecs. Git printed an error **and still created a partial stash**, removing a milestone's work from the tree. | Recovered with `git stash pop`; suite re-verified at 571/14/0. | When two tickets are coupled in the same file, commit them **together** naming both keys, rather than manufacture an intermediate state that never ran through the suite. A "tidy" history built from untested code is a fake green. |
 
 ## 5. Gates — numbered
 
