@@ -121,6 +121,17 @@ export const TURN_VERDICT_CONSUMER_INDEX_DDL = `CREATE INDEX IF NOT EXISTS idx_t
     ON platform.turn_verdict (consumer_id, computed_at desc)`;
 
 /**
+ * M2.2 (ESO-641) — which source decided the level: `claim`, `primitives` or `both`.
+ *
+ * Idempotent column add for databases created before the hybrid existed. `CREATE TABLE IF NOT
+ * EXISTS` above does NOT alter an existing table, so a deployed database would keep the 10-column
+ * shape and the field would be silently dropped on insert. NULL is the stored form of "absent":
+ * a verdict whose turn consulted no primitives binds NULL and NEVER the literal `'claim'`
+ * (INV-HY-8 — absent is not "the claim was consulted and agreed").
+ */
+export const TURN_VERDICT_DECIDED_BY_DDL = `ALTER TABLE platform.turn_verdict ADD COLUMN IF NOT EXISTS decided_by text`;
+
+/**
  * P4 — sealed evidence receipt. One row per trace, hash-chained per consumer
  * (`prev_hash` = hash of the consumer's previous receipt, or `GENESIS`). Append-only: the store
  * exposes insert/get/list only, never update/delete. `payload` is the canonical sealed body, kept
@@ -276,6 +287,7 @@ export const PLATFORM_DDL: readonly string[] = [
     UI_EVENT_CONSUMER_INDEX_DDL,
     TURN_VERDICT_DDL,
     TURN_VERDICT_CONSUMER_INDEX_DDL,
+    TURN_VERDICT_DECIDED_BY_DDL,
     EVIDENCE_RECEIPT_DDL,
     EVIDENCE_RECEIPT_CONSUMER_INDEX_DDL,
     SCOPE_DECISION_DDL,

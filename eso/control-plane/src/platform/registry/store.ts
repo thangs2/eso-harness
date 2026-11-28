@@ -505,6 +505,8 @@ export class MemoryPlatformStore implements PlatformStore {
     async insertTurnVerdict(verdict: TurnVerdict): Promise<TurnVerdict> {
         const existing = this.turnVerdicts.get(verdict.traceId);
         if (existing) return clone(existing);
+        // M2.2 (ESO-641): `decidedBy` is carried only because the caller put it there — this store
+        // has no default for it, so a verdict without it round-trips without the key (INV-HY-8).
         const stored = clone(verdict);
         this.turnVerdicts.set(stored.traceId, stored);
         return clone(stored);
@@ -1504,10 +1506,13 @@ export class BunSqlPlatformStore implements PlatformStore {
     }
 
     async insertTurnVerdict(verdict: TurnVerdict): Promise<TurnVerdict> {
+        // M2.2 (ESO-641): `decided_by` is appended as the 11th column and bound as NULL when the
+        // verdict consulted no primitives. Absent is NOT `'claim'` (INV-HY-8); with no collector every
+        // value in this row but this NULL is what it was before, and the hydrated row grows no key.
         const rows = await this.sql.unsafe(
             `INSERT INTO platform.turn_verdict
-             (trace_id, consumer_id, level, basis, actor, gaps, score, rule_refs, receipt_id, computed_at)
-             VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9,COALESCE($10::timestamptz, now()))
+             (trace_id, consumer_id, level, basis, actor, gaps, score, rule_refs, receipt_id, computed_at, decided_by)
+             VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9,COALESCE($10::timestamptz, now()),$11)
              ON CONFLICT (trace_id) DO NOTHING
              RETURNING *`,
             [
@@ -1521,6 +1526,7 @@ export class BunSqlPlatformStore implements PlatformStore {
                 verdict.ruleRefs ?? [],
                 verdict.receiptId ?? null,
                 verdict.computedAt ?? null,
+                verdict.decidedBy ?? null,
             ]
         );
         if (rows.length) return mapTurnVerdict(rows[0]);
@@ -2718,7 +2724,7 @@ function parseJsonbValue(value: unknown): any {
 }
 
 function mapTurnVerdict(row: any): TurnVerdict {
-    return {
+    const verdict: TurnVerdict = {
         traceId: String(row.trace_id ?? row.traceId ?? ''),
         consumerId: String(row.consumer_id ?? row.consumerId ?? ''),
         level: String(row.level) as TurnVerdict['level'],
@@ -2730,6 +2736,17 @@ function mapTurnVerdict(row: any): TurnVerdict {
         receiptId: (row.receipt_id ?? row.receiptId ?? null) as string | null,
         computedAt: toIso(row.computed_at ?? row.computedAt),
     };
+    // M2.2 (ESO-641): the key is added ONLY when the column carries a known value. NULL (a row
+    // written with no collector) and an unknown value in an already-deployed table both hydrate
+    // WITHOUT the key — an old row must not grow `decidedBy: null`, and absent ≠ 'claim' (INV-HY-8).
+    // `'primitives'` is NOT accepted: it is not a member of `TurnVerdict['decidedBy']` (primitives can
+    // only demote or confirm a claim), so a hand-written row carrying it must not smuggle a value the
+    // type forbids into a hydrated verdict.
+    const decidedBy = row.decided_by ?? row.decidedBy ?? null;
+    if (decidedBy === 'claim' || decidedBy === 'both') {
+        verdict.decidedBy = decidedBy;
+    }
+    return verdict;
 }
 
 /** Q2 — one append-only scope decision row. `actor` is jsonb, so Bun may hand it back as text. */
