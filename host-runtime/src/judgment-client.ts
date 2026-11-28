@@ -14,6 +14,11 @@ export interface JudgmentGateOptions {
     flowId?: string;
     workerId?: string;
     intent?: string;
+    /**
+     * The trace the host is ALREADY inside (the turn's own trace). ESO attaches the sufficiency
+     * judgement to it. Optional: when the host has no trace, the key is omitted rather than invented.
+     */
+    traceId?: string;
 }
 
 export interface JudgmentGateResult {
@@ -57,6 +62,9 @@ export async function evaluateJudgment(input: {
             ...(input.options.flowId ? { flowId: input.options.flowId } : {}),
             ...(input.options.workerId ? { workerId: input.options.workerId } : {}),
             ...(input.options.intent ? { intent: input.options.intent } : {}),
+            ...(input.options.traceId !== undefined && input.options.traceId !== ''
+                ? { traceId: input.options.traceId }
+                : {}),
         }),
     });
     if (!response.ok) throw new JudgmentClientError(`judgment HTTP ${response.status}`);

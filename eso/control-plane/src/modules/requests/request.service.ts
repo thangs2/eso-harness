@@ -887,7 +887,12 @@ export class RequestService {
         const hasConfiguredRecon = configuredReconCalls > 0;
         const hasTelemetryRetrieval = loadedFiles.length > 0 || reconTools.length > 0;
         const reconEvidenced = hasSignalsRecon || hasConfiguredRecon || hasTelemetryRetrieval;
-        const receiptSources = sources ?? receipt?.sources ?? [];
+        // `sources` comes from the sealed receipt PAYLOAD (`sealed.receipt.payload.sources`, see the
+        // systemStages call below), never from `detail.receipt` — that is `RequestReceiptSummary`, which
+        // carries the hash/prefix/chained flags and no evidence sources. Reaching for
+        // `receipt?.sources` here was a type error that failed `tsc`, which in turn made
+        // `scripts/run-tests.mjs` abort before running ANY suite (found in ESO-643 audit).
+        const receiptSources = sources ?? [];
 
         // Q1–Q6: the six V3 audit questions a third party must be able to answer (spec §5b), each
         // data-driven and never a judgement about the turn's quality. Q2 asks WHAT ESO COMMITTED

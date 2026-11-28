@@ -132,6 +132,28 @@ export const TURN_VERDICT_CONSUMER_INDEX_DDL = `CREATE INDEX IF NOT EXISTS idx_t
 export const TURN_VERDICT_DECIDED_BY_DDL = `ALTER TABLE platform.turn_verdict ADD COLUMN IF NOT EXISTS decided_by text`;
 
 /**
+ * M2.3 (ESO-643) AC-4 — the pre-execution sufficiency judgement, stored as one JSON object
+ * `{level, gaps, basis, evaluatedAt}` or NULL when the turn carried no `sufficiency.evaluated`
+ * observation. Same precedent as `decided_by`: an idempotent `ADD COLUMN IF NOT EXISTS` for databases
+ * created before the field existed (the base `CREATE TABLE IF NOT EXISTS` never reshapes a live
+ * table), nullable and with **no default** — nullable because "no judgement" is a real state and must
+ * stay SQL NULL rather than a back-fillable literal, and default-free for the same reason `decided_by`
+ * is (INV-ESO-OPT-ABSENT: null/absent ≠ `{}`/present-but-empty).
+ *
+ * `jsonb` rather than `text`, deliberately. The column is one structured fact the store already
+ * proves it can carry: `actor`, `gaps` and `rule_refs` are all `jsonb` on this very table, and the
+ * mapper reads it through `parseJsonbValue` (Bun may hand jsonb back as text or object). The field
+ * holds strings plus an array of `{code, what, consequence}` string objects, which jsonb stores
+ * without loss — it reorders object KEYS (length, then bytewise: `{level, gaps, basis, evaluatedAt}`
+ * comes back key-sorted) but preserves every key/value pair, so the hydrated object is equal by
+ * FIELDS while its JSON byte order is not the inserted order. Nothing reads this field as bytes: the
+ * mapper and every consumer use the four fields. `text` would avoid that reordering at the price of
+ * a serializer of our own and a hand-written row free to store `partial` as `"partial"`; it is not
+ * worth it for a shape whose contract is its fields, not its byte layout.
+ */
+export const TURN_VERDICT_PRE_EXECUTION_DDL = `ALTER TABLE platform.turn_verdict ADD COLUMN IF NOT EXISTS pre_execution jsonb`;
+
+/**
  * P4 — sealed evidence receipt. One row per trace, hash-chained per consumer
  * (`prev_hash` = hash of the consumer's previous receipt, or `GENESIS`). Append-only: the store
  * exposes insert/get/list only, never update/delete. `payload` is the canonical sealed body, kept
@@ -288,6 +310,7 @@ export const PLATFORM_DDL: readonly string[] = [
     TURN_VERDICT_DDL,
     TURN_VERDICT_CONSUMER_INDEX_DDL,
     TURN_VERDICT_DECIDED_BY_DDL,
+    TURN_VERDICT_PRE_EXECUTION_DDL,
     EVIDENCE_RECEIPT_DDL,
     EVIDENCE_RECEIPT_CONSUMER_INDEX_DDL,
     SCOPE_DECISION_DDL,

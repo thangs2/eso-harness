@@ -735,7 +735,17 @@ export class MemoryPlatformStore implements PlatformStore {
         const cap = Math.max(1, Math.min(Number(limit) || 100, 500));
         return (this.observations.get(consumerId) ?? [])
             .slice()
-            .sort((a, b) => String(b.received_at).localeCompare(String(a.received_at)))
+            // ESO-643 — the same total order as `BunSqlPlatformStore`:
+            //   ORDER BY received_at DESC, observation_id DESC
+            // Without the `observation_id` tie-break two rows written in the same millisecond ordered by
+            // insertion here and by id on Postgres, so anything that reads "the latest row" (INV-ESO-LATEST
+            // for `preExecution`, and the M2.1 collector) could disagree between the two stores — and a
+            // test could pass or fail depending on which one it ran against.
+            .sort((a, b) => {
+                const byTime = String(b.received_at).localeCompare(String(a.received_at));
+                if (byTime !== 0) return byTime;
+                return String(b.observation_id ?? b.observationId ?? '').localeCompare(String(a.observation_id ?? a.observationId ?? ''));
+            })
             .slice(0, cap)
             .map((row) => clone(row));
     }
@@ -1542,10 +1552,14 @@ export class BunSqlPlatformStore implements PlatformStore {
         // M2.2 (ESO-641): `decided_by` is appended as the 11th column and bound as NULL when the
         // verdict consulted no primitives. Absent is NOT `'claim'` (INV-HY-8); with no collector every
         // value in this row but this NULL is what it was before, and the hydrated row grows no key.
+        // M2.3 (ESO-643) AC-4: `pre_execution` is the 12th, bound as NULL when the turn carried no
+        // `sufficiency.evaluated` observation, and read back by `mapTurnVerdict` only when non-NULL
+        // (INV-ESO-OPT-ABSENT). A new `TurnVerdict` field is silently dropped here unless all three
+        // (column, INSERT, mapper) move together — that is what makes this a dual-store invariant.
         const rows = await this.sql.unsafe(
             `INSERT INTO platform.turn_verdict
-             (trace_id, consumer_id, level, basis, actor, gaps, score, rule_refs, receipt_id, computed_at, decided_by)
-             VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9,COALESCE($10::timestamptz, now()),$11)
+             (trace_id, consumer_id, level, basis, actor, gaps, score, rule_refs, receipt_id, computed_at, decided_by, pre_execution)
+             VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb,$9,COALESCE($10::timestamptz, now()),$11,$12::jsonb)
              ON CONFLICT (trace_id) DO NOTHING
              RETURNING *`,
             [
@@ -1560,6 +1574,7 @@ export class BunSqlPlatformStore implements PlatformStore {
                 verdict.receiptId ?? null,
                 verdict.computedAt ?? null,
                 verdict.decidedBy ?? null,
+                verdict.preExecution ?? null,
             ]
         );
         if (rows.length) return mapTurnVerdict(rows[0]);
@@ -2779,7 +2794,41 @@ function mapTurnVerdict(row: any): TurnVerdict {
     if (decidedBy === 'claim' || decidedBy === 'both') {
         verdict.decidedBy = decidedBy;
     }
+    // M2.3 (ESO-643) AC-4: same rule for `pre_execution`. SQL NULL (no judgement recorded) hydrates
+    // WITHOUT the key — never `null`, never `{}` (INV-ESO-OPT-ABSENT). A value that is not a record
+    // (a hand-written row, a JSON null literal, an array) is treated as no judgement at all rather
+    // than smuggled into a field the type forbids: the verdict stays readable.
+    const preExecution = mapTurnVerdictPreExecution(parseJsonbValue(row.pre_execution ?? row.preExecution));
+    if (preExecution) verdict.preExecution = preExecution;
     return verdict;
+}
+
+/**
+ * Defensive hydration of `turn_verdict.pre_execution`. Returns `null` for "no judgement" — the
+ * store never throws for a row it can still read, exactly as a missing gap is a fact and not an error.
+ * Only the four declared fields are kept; anything else a future writer may add is not passed through
+ * to a reader that does not know it.
+ */
+function mapTurnVerdictPreExecution(value: unknown): TurnVerdict['preExecution'] | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const record = value as Record<string, unknown>;
+    const level = typeof record.level === 'string' ? record.level : '';
+    const basis = typeof record.basis === 'string' ? record.basis : '';
+    const gaps = Array.isArray(record.gaps)
+        ? record.gaps
+            .filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object' && !Array.isArray(entry))
+            .map((entry) => ({
+                code: typeof entry.code === 'string' ? entry.code : '',
+                what: typeof entry.what === 'string' ? entry.what : '',
+                consequence: typeof entry.consequence === 'string' ? entry.consequence : '',
+            }))
+            .filter((entry) => entry.code !== '')
+        : [];
+    const evaluatedAt = typeof record.evaluatedAt === 'string' && record.evaluatedAt.trim()
+        ? record.evaluatedAt
+        : null;
+    if (!level || !basis) return null;
+    return { level, gaps, basis, evaluatedAt };
 }
 
 /** Q2 — one append-only scope decision row. `actor` is jsonb, so Bun may hand it back as text. */

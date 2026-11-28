@@ -555,6 +555,9 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
                         flowId: flow.id,
                         workerId: current.worker.id,
                         intent: options.prompt,
+                        // The turn's own trace (established above), so ESO can attach the judgement to it.
+                        // Not re-derivable from options.judgment — that would be a second id for the same turn.
+                        traceId,
                     },
                 });
                 preTurnJudgment = gate;

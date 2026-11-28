@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { runEntrypoint } from '../src/entrypoint';
+import { evaluateJudgment } from '../src/judgment-client';
 import { parseArgs } from '../src/cli';
 
 async function sha256Hex(text: string): Promise<string> {
@@ -77,6 +78,92 @@ describe('host judgment gate', () => {
             gaps: gapItems,
         });
         cleanup();
+    });
+
+    // INV-ESO-HOST-TRACE: the host reports the trace it is ALREADY inside — the same one it stamps on
+    // observations — never a second id minted for the judgment call.
+    it('posts the caller-supplied traceId so ESO can attach the judgement to the turn', async () => {
+        const judgmentRequests: any[] = [];
+        const { options, called, cleanup } = await setup({
+            verdict: { level: 'sufficient', mode: 'do' }, decision: 'allow', wouldBlock: false,
+            enforcement: 'enforce', gaps: { total_gaps: 0 },
+        });
+        const baseFetch = options.fetchImpl;
+        options.fetchImpl = async (url, init) => {
+            if (url.endsWith('/sufficiency') && typeof init?.body === 'string') judgmentRequests.push(JSON.parse(init.body));
+            return baseFetch(url, init);
+        };
+        const report = await runEntrypoint(options as any);
+        expect(called.value).toBe(true);
+        expect(judgmentRequests).toHaveLength(1);
+        expect(judgmentRequests[0].traceId).toBe('trace-judgment');
+        // same trace, not a second one: the judgment call and the turn report agree.
+        expect(report.traceId).toBe(judgmentRequests[0].traceId);
+        cleanup();
+    });
+
+    // INV-ESO-HOST-TRACE / INV-ESO-HOST-OPTIONAL at the entrypoint level: with no traceId option the
+    // host mints one for the turn and reports THAT one — it never posts a traceless judgement body.
+    // Whether the host ever truly has no trace is a question for S3; here the host always has one.
+    it('reports the host-generated turn trace when no traceId option was given', async () => {
+        const judgmentRequests: any[] = [];
+        const { options, called, cleanup } = await setup({
+            verdict: { level: 'sufficient', mode: 'do' }, decision: 'allow', wouldBlock: false,
+            enforcement: 'enforce', gaps: { total_gaps: 0 },
+        });
+        delete (options as any).traceId;
+        options.cacheDir = mkdtempSync(join(tmpdir(), 'hr-judgment-notrace-'));
+        options.bufferDir = join(options.cacheDir, 'observations');
+        const baseFetch = options.fetchImpl;
+        options.fetchImpl = async (url, init) => {
+            if (url.endsWith('/sufficiency') && typeof init?.body === 'string') judgmentRequests.push(JSON.parse(init.body));
+            return baseFetch(url, init);
+        };
+        const report = await runEntrypoint(options as any);
+        expect(called.value).toBe(true);
+        expect(report.traceId.length).toBeGreaterThan(0);
+        expect(judgmentRequests).toHaveLength(1);
+        expect(judgmentRequests[0].traceId).toBe(report.traceId);
+        cleanup();
+        rmSync(options.cacheDir, { recursive: true, force: true });
+    });
+
+    it('omits the traceId key from the posted body when no trace is supplied', async () => {
+        const bodies: any[] = [];
+        const fetchImpl: FetchLike = async (_url, init) => {
+            if (typeof init?.body === 'string') bodies.push(JSON.parse(init.body));
+            return new Response(
+                JSON.stringify({
+                    verdict: { level: 'sufficient', mode: 'do' }, decision: 'allow',
+                    wouldBlock: false, enforcement: 'shadow', gaps: { total_gaps: 0, gap_items: [] },
+                }),
+                { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+        };
+
+        const withoutTrace = await evaluateJudgment({
+            baseUrl: 'http://cp.test', consumer: TEST_CONSUMER, fetchImpl,
+            options: { answers: [], enforcement: 'shadow', flowId: 'that-tinh-tran', workerId: 'worker-build' },
+        });
+        expect(withoutTrace.level).toBe('sufficient');
+        expect('traceId' in bodies[0]).toBe(false);
+        expect(Object.keys(bodies[0])).not.toContain('traceId');
+
+        // An empty string is treated as "no trace", not as a real id.
+        bodies.length = 0;
+        await evaluateJudgment({
+            baseUrl: 'http://cp.test', consumer: TEST_CONSUMER, fetchImpl,
+            options: { answers: [], enforcement: 'shadow', traceId: '' },
+        });
+        expect('traceId' in bodies[0]).toBe(false);
+
+        // And when a trace IS supplied, it travels verbatim.
+        bodies.length = 0;
+        await evaluateJudgment({
+            baseUrl: 'http://cp.test', consumer: TEST_CONSUMER, fetchImpl,
+            options: { answers: [], enforcement: 'shadow', traceId: 'trace-client' },
+        });
+        expect(bodies[0].traceId).toBe('trace-client');
     });
 
     it('runs adapter when verdict is sufficient', async () => {

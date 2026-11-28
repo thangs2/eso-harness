@@ -279,6 +279,82 @@ describe('P1 event contract — evidence.packet', () => {
     });
 });
 
+describe('S2 event contract — sufficiency.evaluated (ESO-643 AC-3)', () => {
+    const validSufficiency = () => ({
+        level: 'partial',
+        gaps: [{ code: 'missing-test', what: 'no unit test for the slice', consequence: 'verify cannot sign' }],
+        basis: 'turn touched two slices with one test file',
+        actor: { kind: 'agent', id: 'w-1' },
+        enforcement: 'shadow',
+        workerId: 'build-m23-s2',
+        flowId: 'F-ESO-643',
+        traceId: 'trace-42',
+    });
+
+    test('accepts the full sufficiency payload and inspects it in place', () => {
+        const evidence = Object.freeze({ ...validSufficiency(), actor: Object.freeze({ kind: 'agent', id: 'w-1' }) });
+        assert.deepEqual(validateObservedEvent('sufficiency.evaluated', evidence), { ok: true });
+        assert.deepEqual(evidence, validSufficiency());
+    });
+
+    test('accepts every level, an empty gaps array and no optional worker/flow ids', () => {
+        for (const level of ['sufficient', 'partial', 'insufficient', 'cannot-judge', 'unsurfaced']) {
+            assert.deepEqual(validateObservedEvent('sufficiency.evaluated', { ...validSufficiency(), level, gaps: [] }), {
+                ok: true,
+            });
+        }
+        const requiredOnly = {
+            level: 'sufficient',
+            basis: 'every gap closed',
+            enforcement: 'enforce',
+            traceId: 'trace-43',
+        };
+        assert.deepEqual(validateObservedEvent('sufficiency.evaluated', requiredOnly), { ok: true });
+        assert.equal('workerId' in requiredOnly, false);
+    });
+
+    test('rejects an unknown level with OBSERVATION_INVALID and names the field', () => {
+        expectInvalid('sufficiency.evaluated', { ...validSufficiency(), level: 'good-enough' }, /level/);
+        expectInvalid('sufficiency.evaluated', { ...validSufficiency(), level: undefined }, /level/);
+    });
+
+    test('rejects a missing basis and names the field', () => {
+        const { basis, ...rest } = validSufficiency();
+        expectInvalid('sufficiency.evaluated', rest, /basis/);
+        expectInvalid('sufficiency.evaluated', { ...validSufficiency(), basis: '   ' }, /basis/);
+    });
+
+    test('rejects a missing traceId and names the field', () => {
+        const { traceId, ...rest } = validSufficiency();
+        expectInvalid('sufficiency.evaluated', rest, /traceId/);
+        expectInvalid('sufficiency.evaluated', { ...validSufficiency(), traceId: 42 }, /traceId/);
+    });
+
+    test('rejects an unknown enforcement and names the field', () => {
+        expectInvalid('sufficiency.evaluated', { ...validSufficiency(), enforcement: 'warn' }, /enforcement/);
+        const { enforcement, ...rest } = validSufficiency();
+        expectInvalid('sufficiency.evaluated', rest, /enforcement/);
+    });
+
+    test('rejects a malformed gap entry and names the field', () => {
+        expectInvalid('sufficiency.evaluated', { ...validSufficiency(), gaps: 'none' }, /gaps/);
+        expectInvalid('sufficiency.evaluated', { ...validSufficiency(), gaps: [{ what: 'no code' }] }, /gaps\[0\]\.code/);
+        expectInvalid('sufficiency.evaluated', { ...validSufficiency(), gaps: [{ code: 'ok' }, 'not-an-object'] }, /gaps\[1\]/);
+        expectInvalid('sufficiency.evaluated', { ...validSufficiency(), gaps: [{ code: 'ok', what: 7 }] }, /gaps\[0\]\.what/);
+    });
+
+    test('keeps the other three contract kinds on their existing verdicts', () => {
+        assert.deepEqual(validateObservedEvent('decision.recorded', validDecision()), { ok: true });
+        assert.deepEqual(validateObservedEvent('action.recorded', { tool: 'read_file', outcome: 'PASS' }), { ok: true });
+        assert.deepEqual(validateObservedEvent('evidence.packet', { hash: 'sha256:abc' }), { ok: true });
+        expectInvalid('decision.recorded', { ...validDecision(), verdict: 'maybe' }, /verdict/);
+        expectInvalid('action.recorded', { tool: 'read_file', outcome: 'MAYBE' }, /outcome/);
+        expectInvalid('evidence.packet', { items: [] }, /items|hash/);
+        // a sufficiency-shaped payload is not a valid decision — the new kind did not widen the old ones
+        expectInvalid('decision.recorded', validSufficiency(), /winner/);
+    });
+});
+
 describe('P1 event contract — envelope', () => {
     test('unknown event kinds pass through untouched', () => {
         assert.deepEqual(validateObservedEvent('worker.build.done', { anything: true }), { ok: true });

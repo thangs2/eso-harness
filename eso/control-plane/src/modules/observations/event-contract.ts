@@ -14,7 +14,7 @@ import { PlatformError } from '../../platform/registry/errors.js';
 
 export const SCHEMA_VERSION = 1;
 
-export const CONTRACT_EVENT_KINDS = ['decision.recorded', 'action.recorded', 'evidence.packet'] as const;
+export const CONTRACT_EVENT_KINDS = ['decision.recorded', 'action.recorded', 'evidence.packet', 'sufficiency.evaluated'] as const;
 export type ContractEventKind = (typeof CONTRACT_EVENT_KINDS)[number];
 
 export const DECISION_VERDICTS = ['allow', 'deny', 'partial', 'unknown'] as const;
@@ -87,6 +87,14 @@ export type ActionOutcome = (typeof ACTION_OUTCOMES)[number];
 
 export const ACTOR_KINDS = ['host', 'operator', 'agent'] as const;
 export type ActorKind = (typeof ACTOR_KINDS)[number];
+
+/** S2 (ESO-643) — how sufficient the evidence was judged to be for the turn. */
+export const SUFFICIENCY_LEVELS = ['sufficient', 'partial', 'insufficient', 'cannot-judge', 'unsurfaced'] as const;
+export type SufficiencyLevel = (typeof SUFFICIENCY_LEVELS)[number];
+
+/** S2 (ESO-643) — whether the judgment was only recorded or also enforced. */
+export const SUFFICIENCY_ENFORCEMENT_MODES = ['shadow', 'enforce'] as const;
+export type SufficiencyEnforcement = (typeof SUFFICIENCY_ENFORCEMENT_MODES)[number];
 
 export interface EvidenceRef {
     kind: string;
@@ -168,6 +176,27 @@ export interface EvidencePacketEvidence {
 
 export interface EventValidationResult {
     ok: true;
+}
+
+/** S2 (ESO-643) — one gap the evaluation reports, with what it blocks and why it matters. */
+export interface SufficiencyGap {
+    code: string;
+    what?: string;
+    consequence?: string;
+}
+
+/** S2 (ESO-643) — `sufficiency.evaluated` payload. */
+export interface SufficiencyEvidence {
+    level: SufficiencyLevel;
+    gaps?: SufficiencyGap[];
+    basis: string;
+    actor?: EvidenceActor;
+    enforcement: SufficiencyEnforcement;
+    workerId?: string;
+    flowId?: string;
+    /** Required — ties the observation to the turn it judges. */
+    traceId: string;
+    schemaVersion?: number;
 }
 
 /**
@@ -414,6 +443,31 @@ function validateEvidencePacket(evidence: UnknownRecord): void {
     }
 }
 
+function validateSufficiencyEvaluated(evidence: UnknownRecord): void {
+    if (typeof evidence.level !== 'string' || !(SUFFICIENCY_LEVELS as readonly string[]).includes(evidence.level)) {
+        invalid(`evidence.level must be one of ${SUFFICIENCY_LEVELS.join('|')}`);
+    }
+    requiredString(evidence, 'basis', 'evidence');
+    requiredString(evidence, 'traceId', 'evidence');
+    if (
+        typeof evidence.enforcement !== 'string' ||
+        !(SUFFICIENCY_ENFORCEMENT_MODES as readonly string[]).includes(evidence.enforcement)
+    ) {
+        invalid(`evidence.enforcement must be one of ${SUFFICIENCY_ENFORCEMENT_MODES.join('|')}`);
+    }
+    if (hasValue(evidence.gaps)) {
+        if (!Array.isArray(evidence.gaps)) invalid('evidence.gaps must be an array');
+        evidence.gaps.forEach((entry, index) => {
+            const gap = asObject(entry, `evidence.gaps[${index}]`);
+            requiredString(gap, 'code', `evidence.gaps[${index}]`);
+            optionalString(gap, 'what', `evidence.gaps[${index}]`);
+            optionalString(gap, 'consequence', `evidence.gaps[${index}]`);
+        });
+    }
+    optionalString(evidence, 'workerId', 'evidence');
+    optionalString(evidence, 'flowId', 'evidence');
+}
+
 /**
  * Validate one observed event against contract v1.
  *
@@ -438,6 +492,9 @@ export function validateObservedEvent(event: unknown, evidence: unknown): EventV
             break;
         case 'evidence.packet':
             validateEvidencePacket(evidence);
+            break;
+        case 'sufficiency.evaluated':
+            validateSufficiencyEvaluated(evidence);
             break;
     }
     return { ok: true };

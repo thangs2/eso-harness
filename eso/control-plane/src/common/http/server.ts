@@ -127,7 +127,9 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     const legacyHarness = new LegacyHarnessService(store);
     const harnessMigration = new HarnessMigrationService(store);
     const boundaries = new BoundaryPolicyService(store);
-    const judgment = new JudgmentService(store);
+    const judgment = new JudgmentService(store, {
+        logger: (message) => console.warn(message),
+    });
     const jev = new JevService(store);
     const graphImpact = new GraphImpactService(store, options.scoped ?? null);
     const knowledgeMapping = new KnowledgeMappingService(store);
@@ -754,6 +756,10 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
         });
     });
 
+    // ESO-643 (AC-2) — the host names the turn in the body's `traceId`; present ⇒ the verdict is
+    // also appended as a `sufficiency.evaluated` observation. Absent ⇒ the response is exactly what
+    // it was. Only the body is consulted: `X-Trace-Id` is the UI's per-request correlation id, not
+    // the host's turn id, and must not be mistaken for one.
     app.post('/api/v1/consumers/:id/sufficiency', { preHandler: requireAuth }, async (request) => {
         return judgment.evaluate((request.params as any).id, (request.body as any) ?? {}, (request as any).actor);
     });

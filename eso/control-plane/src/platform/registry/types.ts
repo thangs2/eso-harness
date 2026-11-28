@@ -179,6 +179,39 @@ export interface TurnVerdict {
      * `HYBRID_DECIDERS` in `hybrid-verdict.logic.ts` is the enforcing copy and a test pins them equal.
      */
     decidedBy?: 'claim' | 'both';
+    /**
+     * M2.3 (ESO-643) AC-4 — the sufficiency judgement made BEFORE the first write, when the turn
+     * carries one (S3's `sufficiency.evaluated` observation). OPTIONAL on purpose, same precedent as
+     * `decidedBy` (INV-ESO-OPT-ABSENT): a turn nobody judged has NO such fact, so the key is ABSENT —
+     * never `null` and never `{}`. "Present but empty" (a judgement that named no gaps) is a
+     * different fact from "no judgement was recorded at all", and the row must keep them apart.
+     *
+     * ★ ADDING A FIELD HERE IS NOT ENOUGH. `platform.turn_verdict` is written by an explicit column
+     * list (`insertTurnVerdict`) and hydrated by an explicit key list (`mapTurnVerdict`), so a field
+     * that is not ALSO in `TURN_VERDICT_PRE_EXECUTION_DDL`, the INSERT and the mapper is silently
+     * dropped on Postgres while still working on the in-memory store (INV-ESO-DUAL-STORE).
+     */
+    preExecution?: TurnVerdictPreExecution;
+}
+
+/**
+ * The pre-execution judgement as the verdict exposes it. A flat, storage-neutral mirror of the
+ * observation's evidence — `platform/registry` must not import the observations module, so the
+ * shape is restated here (as `decidedBy`'s union is) rather than imported.
+ */
+export interface TurnVerdictPreExecution {
+    /** The judged sufficiency level (`sufficient | partial | insufficient | cannot-judge | unsurfaced`). */
+    level: string;
+    /** Every gap the judgement named, in the verdict's own `{code, what, consequence}` vocabulary. */
+    gaps: TurnVerdictGap[];
+    /** Why the judgement reached its level — the evidence's own words, never recomputed here. */
+    basis: string;
+    /**
+     * When the judgement was recorded (`knowledge_observation.at`, the evaluation's own clock).
+     * `null` only when the observation carried no `at`, which the ingest always sets — the union
+     * keeps an unstamped judgement representable without inventing a time for it.
+     */
+    evaluatedAt: string | null;
 }
 
 /**

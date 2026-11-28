@@ -4,6 +4,8 @@
  * ESO computes the sufficiency verdict (control-plane calls the engine); hosts consume it before
  * executing. This is a verdict, not an execution/run control plane.
  */
+import { createHash, randomUUID } from 'node:crypto';
+
 import { judgeSufficiency } from '../../../../core/src/judge.mjs';
 import { deriveRequirements } from '../../../../core/src/derive.mjs';
 import { formatGapReport } from '../../../../core/src/gaps.mjs';
@@ -12,6 +14,14 @@ import { evaluateRoleSufficiency } from '../../../../iam/src/role.mjs';
 import { fail } from '../../platform/registry/errors.js';
 import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
 import type { Actor } from '../../platform/registry/types.js';
+import {
+    CONTRACT_EVENT_KINDS,
+    type ContractEventKind,
+    type EvidenceActor,
+    type SufficiencyEvidence,
+    type SufficiencyGap,
+} from '../observations/event-contract.js';
+import { ObservationService, OBSERVATION_LIMITS } from '../observations/observation.service.js';
 
 export interface VerdictRequest {
     requirements?: unknown[];
@@ -27,6 +37,12 @@ export interface VerdictRequest {
     intent?: string;
     enforcement?: 'shadow' | 'enforce';
     mode?: string;
+    /**
+     * ESO-643 AC-2 — the host's turn id. When present, the verdict is also appended as a
+     * `sufficiency.evaluated` observation so the turn carries evidence of a decision made
+     * before the first write. Absent ⇒ nothing is recorded (the response is unchanged).
+     */
+    traceId?: string;
 }
 
 export interface VerdictResponse {
@@ -249,10 +265,115 @@ async function deriveDefaultRequirements(
     return deriveRequirements({ bar, declared, blast: [] });
 }
 
+/** ESO-643 — `ObservationService.ingest` requires `runtimeKey` = `<hostId>:<runtimeId>`. */
+const ESO_HOST_ID = 'eso';
+const ESO_RUNTIME_KEY = 'eso:judgment';
+
+/** The observation event this service appends. Resolved from the contract so the kind is never re-declared. */
+const SUFFICIENCY_EVENT: ContractEventKind = CONTRACT_EVENT_KINDS[CONTRACT_EVENT_KINDS.indexOf('sufficiency.evaluated')];
+
+/**
+ * ESO-643 (Q5) — one observationId per evaluation, never a stable id.
+ * `ObservationService.ingest` derives `idempotencyKey` from this id, so a trace-stable id would make
+ * the second evaluation on the same turn a silent no-op. Uniqueness = persisted history (bounded
+ * retention, see `ESO_OBSERVATION_RETENTION_DAYS`) ∪ randomUUID, then ≤ 128 chars — the ingest cap.
+ */
+const MINTED_OBSERVATION_IDS = new Set<string>();
+
+function mintSufficiencyObservationId(consumerId: string, traceId: string): string {
+    for (;;) {
+        const digest = createHash('sha256').update(`${consumerId}\u0000${traceId}\u0000${randomUUID()}`).digest('hex').slice(0, 32);
+        const id = `suff-${digest}`;
+        if (MINTED_OBSERVATION_IDS.has(id)) continue;
+        MINTED_OBSERVATION_IDS.add(id);
+        return id;
+    }
+}
+
+/** ESO-643 — `ActorKind` (operator/machine/system) → the contract's `ACTOR_KINDS` (host/operator/agent). */
+const EVIDENCE_ACTOR_KIND: Readonly<Record<string, EvidenceActor['kind']>> = Object.freeze({
+    operator: 'operator',
+    machine: 'agent',
+    system: 'agent',
+    host: 'host',
+    agent: 'agent',
+});
+
+/**
+ * ESO-643 (G-23) — the contract requires `actor.{kind,id}` and restricts `kind` to
+ * `host|operator|agent`; the authenticated `ActorKind` also has `machine`/`system`. Those two are
+ * recorded as `agent` — a non-human caller on whose behalf a turn runs — so the actor cannot be
+ * what makes an otherwise valid observation fail ingest.
+ */
+function evidenceActorFor(actor: Record<string, any>, authenticated: Actor): EvidenceActor | null {
+    const authenticatedKind = textOrNull(authenticated?.kind) ?? textOrNull(actor?.authenticated_kind);
+    const declared = textOrNull(actor?.kind);
+    const kind = EVIDENCE_ACTOR_KIND[authenticatedKind ?? ''] ?? (declared ? EVIDENCE_ACTOR_KIND[declared] : undefined) ?? null;
+    if (!kind) return null;
+    return { kind, id: evidenceActorIdFor(actor, authenticated) };
+}
+
+/** The `id` the contract requires: the actor's declared identity, else its label, else the endpoint. */
+function evidenceActorIdFor(actor: Record<string, any>, authenticated: Actor): string {
+    return textOrNull(actor?.id)
+        ?? textOrNull(actor?.actorId)
+        ?? textOrNull(actor?.workerId)
+        ?? textOrNull(actor?.name)
+        ?? textOrNull(authenticated?.label)
+        ?? textOrNull(actor?.label)
+        ?? 'judgment';
+}
+
+function textOrNull(value: unknown): string | null {
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/**
+ * ESO-643 — one `gap_items` entry as a contract `SufficiencyGap` (`code` is required by the
+ * contract). `formatGapReport` names a gap by `what` and a `where_hint`, not by a code, so the code
+ * is derived from what the entry actually says:
+ *
+ *   - a role deficit keeps the vocabulary `applyRoleDowngrade` already writes on this same entry
+ *     (`UNKNOWN_ACTOR` / `ROLE_INSUFFICIENT`) — read from the entry's own `code`, never guessed;
+ *   - a missing/unknown proof gap is `MISSING_*` / `UNKNOWN_*` by its reported `source`, which is
+ *     the name of the thing that was not proved;
+ *   - anything else falls back to the level, using the codes `verdict.service.ts` already reserves
+ *     for "a level with no nameable gap detail" (`UNSPECIFIED_PARTIAL` / `UNSPECIFIED_UNKNOWN`).
+ *
+ * `consequence` is the entry's `where_hint` — what formatGapReport already says this gap means.
+ */
+function sufficiencyGapFor(item: any, level: string): SufficiencyGap | null {
+    const what = textOrNull(item?.what);
+    if (!what) return null;
+    const reported = textOrNull(item?.code);
+    const source = textOrNull(item?.source);
+    const code = reported
+        ?? (source ? `${item?.status === 'unknown' || item?.exists === 'unknown' ? 'UNKNOWN' : 'MISSING'}_${source.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}` : null)
+        ?? (level === 'cannot-judge' ? 'UNSPECIFIED_UNKNOWN' : 'UNSPECIFIED_PARTIAL');
+    const consequence = textOrNull(item?.consequence) ?? textOrNull(item?.where_hint);
+    return { code, what, ...(consequence ? { consequence } : {}) };
+}
+
+export interface JudgmentServiceOptions {
+    observations?: ObservationService;
+    logger?: (message: string) => void;
+}
+
 export class JudgmentService {
-    constructor(private readonly store: PlatformStore) {}
+    private readonly observations: ObservationService;
+    private readonly log: (message: string) => void;
+
+    constructor(private readonly store: PlatformStore, options: JudgmentServiceOptions = {}) {
+        this.observations = options.observations ?? new ObservationService(store);
+        this.log = options.logger ?? ((message: string) => console.warn(message));
+    }
 
     async evaluate(consumerId: string, request: VerdictRequest, authenticated: Actor): Promise<VerdictResponse> {
+        // ESO-643 — WHEN this judgement was made, not when it was recorded. The observation must carry the
+        // decision instant, otherwise `VerdictService.preExecution.evaluatedAt` falls back to the ingest
+        // clock (`received_at`), which is stamped AFTER the host may already have written — and then
+        // "decided before the first write" becomes unprovable on real turns. Stamped first, before any await.
+        const decidedAt = new Date().toISOString();
         const id = assertConsumerId(consumerId);
         const consumer = await this.store.getConsumer(id);
         if (!consumer || consumer.status === 'purged') fail('CONSUMER_NOT_FOUND');
@@ -309,7 +430,7 @@ export class JudgmentService {
 
         const wouldBlock = verdict.level !== 'sufficient';
         const decision = enforcement === 'enforce' && wouldBlock ? 'block' : 'allow';
-        return {
+        const response: VerdictResponse = {
             consumerId: consumer.id,
             flowId: request.flowId ?? null,
             workerId: request.workerId ?? null,
@@ -321,6 +442,87 @@ export class JudgmentService {
             gaps: gapsFor(verdict),
             wouldBlock,
             decision,
+        };
+        // INV-ESO-DEPEND — recorded only AFTER the verdict exists, and it can never fail the verdict.
+        await this.recordSufficiency(id, response, request, authenticated, decidedAt);
+        return response;
+    }
+
+    /**
+     * ESO-643 AC-2 — append the verdict as a `sufficiency.evaluated` observation.
+     *
+     * Mirrors `ScopeService.recordDecision`: an optional `traceId`, trimmed, and an evaluation that
+     * names no trace records nothing. Two invariants ride on the catch:
+     * - INV-ESO-OPTIONAL-TRACE: absent/blank trace ⇒ return before touching the store, so the
+     *   response and the error surface are exactly what they were.
+     * - INV-ESO-DEPEND: a failed append (store, validation, 32 KiB evidence cap — Q4, gaps are never
+     *   truncated) is logged and swallowed. The operator's verdict outranks our bookkeeping.
+     *
+     * Sidecar only (INV-ESO-SIDECAR): one observation, no run/execution/claim concept.
+     */
+    private async recordSufficiency(
+        consumerId: string,
+        response: VerdictResponse,
+        request: VerdictRequest,
+        authenticated: Actor,
+        decidedAt: string,
+    ): Promise<void> {
+        const traceId = typeof request.traceId === 'string' ? request.traceId.trim() : '';
+        if (!traceId) return;
+        try {
+            if (traceId.length > OBSERVATION_LIMITS.traceIdMax) {
+                throw new Error(`traceId must be at most ${OBSERVATION_LIMITS.traceIdMax} characters`);
+            }
+            const evidence = this.sufficiencyEvidence(response, request, authenticated, traceId);
+            await this.observations.ingest(consumerId, {
+                traceId,
+                hostId: ESO_HOST_ID,
+                runtimeKey: ESO_RUNTIME_KEY,
+                observationId: mintSufficiencyObservationId(consumerId, traceId),
+                // The decision instant, not the write instant (see `evaluate`). Without it the verdict's
+                // `preExecution.evaluatedAt` would fall back to `received_at` and could not prove ordering.
+                at: decidedAt,
+                event: SUFFICIENCY_EVENT,
+                workerId: response.workerId,
+                evidence,
+            });
+        } catch (error) {
+            this.log(`SUFFICIENCY_OBSERVATION_FAILED:${consumerId}:${(error as Error)?.message || String(error)}`);
+        }
+    }
+
+    /**
+     * ESO-643 — the payload. `level`/`basis`/`gaps` are read off the response the caller receives
+     * (`verdict.level`, `verdict.basis`, `gaps.gap_items`), never recomputed here.
+     *
+     * Q4 — no truncation: every gap item is carried. If the payload ever exceeds the ingest cap the
+     * append fails and is swallowed (INV-ESO-DEPEND); shrinking the decision to fit the record would
+     * be the worse trade.
+     */
+    private sufficiencyEvidence(
+        response: VerdictResponse,
+        request: VerdictRequest,
+        authenticated: Actor,
+        traceId: string,
+    ): SufficiencyEvidence {
+        const verdict = response.verdict ?? {};
+        const level = textOrNull(verdict.level);
+        const basis = textOrNull(verdict.basis);
+        if (!level || !basis) throw new Error('verdict is missing level or basis');
+        const gapItems: any[] = Array.isArray(response.gaps?.gap_items) ? response.gaps.gap_items : [];
+        const gaps = gapItems
+            .map((item) => sufficiencyGapFor(item, level))
+            .filter((item): item is SufficiencyGap => item !== null);
+        const actor = evidenceActorFor(response.actor ?? {}, authenticated);
+        return {
+            level: level as SufficiencyEvidence['level'],
+            basis,
+            gaps,
+            ...(actor ? { actor } : {}),
+            enforcement: response.enforcement,
+            traceId,
+            ...(response.workerId ? { workerId: response.workerId } : {}),
+            ...(response.flowId ? { flowId: response.flowId } : {}),
         };
     }
 }

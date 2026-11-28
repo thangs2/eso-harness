@@ -8,12 +8,26 @@ import type {
     TurnVerdictRuleRef,
 } from '../../platform/registry/types.js';
 import {
+    CONTRACT_EVENT_KINDS,
+    SUFFICIENCY_LEVELS,
+    type ContractEventKind,
+} from '../observations/event-contract.js';
+import {
     HYBRID_VERDICT_GAPS,
     hybridize,
     isRecord as isCollectorRecord,
     type HybridDecidedBy,
     type HybridOutcome,
 } from './hybrid-verdict.logic.js';
+
+/**
+ * The observation kind S3 (ESO-643) appends once per judged turn. Resolved through the contract's
+ * own kind list, so this module can never silently keep reading a kind the contract dropped.
+ */
+const SUFFICIENCY_KIND: ContractEventKind | null =
+    (CONTRACT_EVENT_KINDS as ReadonlyArray<string>).includes('sufficiency.evaluated')
+        ? ('sufficiency.evaluated' as ContractEventKind)
+        : null;
 
 /**
  * P2 — verdict & sufficiency core.
@@ -299,6 +313,77 @@ export function adjudicate(consumerId: string, events: ReadonlyArray<VerdictObse
     };
 }
 
+/**
+ * M2.3 (ESO-643) AC-4 — the pre-execution judgement, read off the observations the verdict already
+ * holds. S3 appends one `sufficiency.evaluated` observation per judged turn; this turns the LATEST
+ * of them into the verdict's `preExecution`.
+ *
+ * Never throws and never invents: a row whose evidence does not carry a usable `level`/`basis` is
+ * SKIPPED (the previous valid judgement, if any, still stands), and gap entries are dropped one by
+ * one, so malformed bookkeeping can only make the field smaller — never the request fail. The level
+ * vocabulary is resolved from the contract module rather than restated here, so a level the contract
+ * stops accepting stops being exposed too.
+ */
+export function preExecutionFrom(observations: ReadonlyArray<VerdictObservation>, forTrace?: string): TurnVerdict['preExecution'] | null {
+    const levels = SUFFICIENCY_LEVELS as ReadonlyArray<string>;
+    for (const observation of observations) {
+        if (!observation || typeof observation !== 'object') continue;
+        if (observation.event !== SUFFICIENCY_KIND) continue;
+        const evidence = asRecord(observation.evidence);
+        if (!evidence) continue;
+        // The judgement must be about THIS turn: S3 stamps `traceId` on every evaluation, and a row
+        // that names another turn is not evidence of what happened before this one began.
+        const stamped = typeof evidence.traceId === 'string' ? evidence.traceId.trim() : '';
+        if (!stamped) continue;
+        // …and it must name THIS turn. Without this the reader adopted any sufficiency row that happened
+        // to be newest in the window — a judgement about a different trace would be reported as this
+        // turn's pre-execution decision (found by verify, ESO-643).
+        if (forTrace !== undefined && stamped !== forTrace.trim()) continue;
+        const level = typeof evidence.level === 'string' ? evidence.level.trim() : '';
+        if (!level || !levels.includes(level)) continue;
+        const basis = typeof evidence.basis === 'string' ? evidence.basis.trim() : '';
+        if (!basis) continue;
+
+        const observationRecord = observation as Record<string, unknown>;
+        return {
+            level,
+            gaps: preExecutionGaps(evidence.gaps),
+            basis,
+            // `at` ONLY — never `received_at`. `received_at` is stamped by ingest, AFTER the host may
+            // already have written, so substituting it would make "decided before the first write"
+            // unprovable while still LOOKING like a timestamp. A row without `at` yields `null`, and a
+            // null `evaluatedAt` is the honest answer: "a judgement exists, we do not know when".
+            evaluatedAt: isoOrNull(observationRecord.at),
+        };
+    }
+    return null;
+}
+
+/** `SufficiencyGap.what`/`consequence` are optional in the contract but required on a verdict gap. */
+function preExecutionGaps(value: unknown): TurnVerdictGap[] {
+    if (!Array.isArray(value)) return [];
+    const gaps: TurnVerdictGap[] = [];
+    for (const entry of value) {
+        const record = asRecord(entry);
+        if (!record) continue;
+        const code = typeof record.code === 'string' ? record.code.trim() : '';
+        if (!code) continue;
+        gaps.push({
+            code,
+            what: typeof record.what === 'string' ? record.what.trim() : '',
+            consequence: typeof record.consequence === 'string' ? record.consequence.trim() : '',
+        });
+    }
+    return gaps;
+}
+
+/** The observation's own clock (`at`), normalised; `null` when the row carries no usable stamp. */
+function isoOrNull(value: unknown): string | null {
+    if (!(typeof value === 'string' || value instanceof Date)) return null;
+    const parsed = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
 /** Highest observation limit both stores accept (Memory and BunSql both cap at 500). */
 export const TRACE_OBSERVATION_LIMIT = 500;
 
@@ -403,6 +488,11 @@ export class VerdictService {
 
         const result = adjudicate(id, traceRows.map((row) => ({ event: row?.event, evidence: row?.evidence })));
 
+        // M2.3 (ESO-643) AC-4: the pre-execution judgement, read off the SAME rows, in the SAME
+        // order the store returned them (newest-first, INV-EVCO-24 — never a second read). It is
+        // DESCRIPTIVE: it is carried beside the verdict and never enters `adjudicate`.
+        const preExecution = preExecutionFrom(traceRows, trace);
+
         // M2.2 (ESO-641): the claim verdict is already decided above; the hybrid only reads it, reads
         // the collector's primitives, and applies the pinned table. With no collector — the default —
         // `hybridize` is a pass-through that adds no key, and the insert below is byte-identical.
@@ -430,6 +520,10 @@ export class VerdictService {
             score: scoreFor(hybrid.gaps),
             // INV-HY-8: written ONLY when primitives were consulted. Absent is not `'claim'`.
             ...(decidedBy ? { decidedBy } : {}),
+            // INV-ESO-OPT-ABSENT: written ONLY when this turn was judged. Same rule as `decidedBy`
+            // above — no observation ⇒ no key, never `null`/`{}` — so an unjudged turn's row is
+            // byte-identical to what it was before S4.
+            ...(preExecution ? { preExecution } : {}),
             receiptId: null,
             computedAt: new Date().toISOString(),
         });

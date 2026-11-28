@@ -76,3 +76,23 @@ operator does not use GitHub CI/CD. Whether CI runs the DB suite is a **deployme
 of a bug fix — the Lead had wrongly written it as AC-4. Revised AC-4 = "runnable and green when a database is provided,
 and the repo states plainly that CI does not gate it" — **met**. No Postgres service was added to the workflow: that
 would change what runs on the operator's account without being asked.
+
+## ESO-643 (M2.3 pre-execution sufficiency) — carried forward
+
+| id | gap | why deferred | blocks | owner |
+|---|---|---|---|---|
+| G-22 | `scripts/run-tests.mjs` `SUITES` has **no `host-runtime` entry**, so `host-runtime/test/*` is not in the 573/589 baselines. `eso/cli` was in the same position until 2026-11-05. A host regression would not move those numbers | adding the suite changes the baseline and needs its own review | truthful test baseline for every host-side change | unassigned |
+| G-23 | `INV-ESO-ACTOR-ID`: the approved `sufficiency.evaluated` evidence gains `actor.id` because the shared `validateSchemaVersionAndActor` (event-contract.ts:283) requires it for **every** contract event. That is a superset of what the operator approved, recorded here rather than presented as original | — | — | recorded |
+| G-24 | The host side is **production-dark**: `judgment-client` only sends `traceId` after the host is rebuilt and redeployed. Until then `/sufficiency` calls stay traceless and no `sufficiency.evaluated` observation exists on real turns | deployment, not code | P4 on live turns | unassigned |
+| G-25 | If the `sufficiency.evaluated` payload exceeds `OBSERVATION_LIMITS.evidenceMaxBytes` (32 768) the append is rejected and swallowed (INV-ESO-DEPEND). Gaps are **not** truncated — dropping the reasons P4 exists to surface would be worse than a missing observation; the failure is visible only in the log | needs a size budget or a compact gap encoding | P4 on large turns | unassigned |
+
+## ESO-643 (continued) — contract drifts found while building
+
+| id | gap | why deferred | blocks | owner |
+|---|---|---|---|---|
+| G-26 | **Two `ActorKind` vocabularies disagree.** `platform/registry/types.ts:15` = `operator\|machine\|system`; `observations/event-contract.ts:89` = `host\|operator\|agent`. A `sufficiency.evaluated` observation therefore records `machine`/`system` as `agent` — the record misstates the actor kind. Tolerable only because `actor.id` still names who acted | widening `ACTOR_KINDS` would change validation for `decision.recorded` too; needs its own contract decision | faithful provenance of who decided | unassigned |
+| G-27 | `SufficiencyGap.code` is required by the contract but `formatGapReport().gap_items` carries no code. Codes are **derived** in the adapter (`MISSING_<SOURCE>` / `UNKNOWN_<SOURCE>` / `UNKNOWN_ACTOR` / `ROLE_INSUFFICIENT` / `UNSPECIFIED_*`). A canonical gap-code list belongs to the contract | contract change | stable downstream grouping | unassigned |
+| G-28 | `X-Trace-Id` is the **UI's** per-request correlation id, not a host turn id. Any future code that reads it as a trace would attach browser traces to turn evidence. No code does this today (removed in ESO-643) | — | — | recorded as a hazard |
+| G-29 | **`scripts/run-tests.mjs` runs NO suite.** It builds first, and the build fails two ways: (a) `eso/control-plane` `tsc` error — **fixed in ESO-643**; (b) `build:host-pack` — the repo root has no `package.json`, so the script is missing. With either present the runner prints "build failed — suites not run" and exits, so every "suite green" claim in this repo has come from running `bun test` directly, not from the official runner | (b) is a repo-layout decision (root manifest) and needs its own ticket | any trustworthy aggregate test signal | unassigned |
+| G-30 | `store.ts listObservations` on **Memory** ordered by `received_at DESC` only, while **BunSql** orders `received_at DESC, observation_id DESC`. Two rows in the same millisecond therefore ordered differently between stores, so "the latest row" readers (`preExecution`, the M2.1 collector) could disagree — and a test could pass or fail by whichever store it ran on. **Fixed in ESO-643** (memory gained the tie-break) | — | — | fixed |
+| G-31 | The `at` field added to `sufficiency.evaluated` mid-build (so `evaluatedAt` is the decision instant, not the ingest clock) was **not in the operator-approved contract**. It is a superset, ruled by the Lead, and recorded here rather than presented as original | — | — | recorded |
