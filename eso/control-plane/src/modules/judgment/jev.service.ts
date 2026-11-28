@@ -10,15 +10,21 @@ import { join } from 'node:path';
 import { fail } from '../../platform/registry/errors.js';
 import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
 import type { Actor } from '../../platform/registry/types.js';
-import type { JevBand, JevMode } from '../observations/event-contract.js';
+import {
+    jevDecisionFor,
+    jevDecisionForBand,
+    type JevBand,
+    type JevDecisionKind,
+    type JevMode,
+} from '../observations/event-contract.js';
 
 export interface JevDecision {
     consumerId: string;
-    mode: 'off' | 'shadow' | 'active';
+    mode: JevMode;
     consent: boolean;
     confidence: number;
-    band: 'auto' | 'confirm' | 'open' | null;
-    decision: 'auto' | 'confirm' | 'ask' | 'observe';
+    band: JevBand | null;
+    decision: JevDecisionKind;
     reason: string;
 }
 
@@ -92,8 +98,13 @@ export class JevService {
         const consent = config?.consent === true;
         const confidence = Number(input?.confidence);
         if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) fail('INVALID_STATE', 'confidence must be between 0 and 1');
+        // P8 / M2.1: `off` and `shadow` state a decision WITHOUT consulting a band — the relation
+        // for both lives in `jevDecisionFor` (event-contract.ts), the single statement of it.
         if (mode === 'off') {
-            const decision: JevDecision = { consumerId: consumer.id, mode, consent, confidence, band: null, decision: 'ask', reason: 'JEV mode off' };
+            const decision: JevDecision = {
+                consumerId: consumer.id, mode, consent, confidence, band: null,
+                decision: jevDecisionFor('off', null) ?? 'ask', reason: 'JEV mode off',
+            };
             await this.audit(consumer.id, decision, actor);
             return decision;
         }
@@ -101,12 +112,15 @@ export class JevService {
         const auto = config?.autoThreshold === undefined ? 0.8 : Number(config.autoThreshold);
         const confirm = config?.confirmThreshold === undefined ? 0.5 : Number(config.confirmThreshold);
         const band = confidence >= auto ? 'auto' : confidence >= confirm ? 'confirm' : 'open';
+        // P8 / M2.1: band → decision is ONE relation, stated in `event-contract.ts` beside the
+        // band/decision types. `shadow` never acts, so it always states what it would have done.
         if (mode === 'shadow') {
-            const decision: JevDecision = { consumerId: consumer.id, mode, consent, confidence, band, decision: 'observe', reason: `shadow: would ${band}` };
-            await this.audit(consumer.id, decision, actor);
-            return decision;
+            const decision = jevDecisionFor('shadow', band) ?? 'observe';
+            const result: JevDecision = { consumerId: consumer.id, mode, consent, confidence, band, decision, reason: `shadow: would ${band}` };
+            await this.audit(consumer.id, result, actor);
+            return result;
         }
-        const decision = band === 'auto' ? 'auto' : band === 'confirm' ? 'confirm' : 'ask';
+        const decision: JevDecisionKind = jevDecisionForBand(band);
         const result: JevDecision = { consumerId: consumer.id, mode, consent, confidence, band, decision, reason: `active: ${band}` };
         await this.audit(consumer.id, result, actor);
         return result;

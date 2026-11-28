@@ -10,7 +10,7 @@
  */
 import { fail } from '../../platform/registry/errors.js';
 import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
-import { buildContractReport, createBodyReader } from '../../../../knowledge/src/artifact-contract.mjs';
+import { buildContractReport, createBodyReader, mandatoryKinds, readManifest } from '../../../../knowledge/src/artifact-contract.mjs';
 import { KnowledgeMappingService } from './knowledge-mapping.service.js';
 
 export class KnowledgeMappingCheckService {
@@ -25,11 +25,16 @@ export class KnowledgeMappingCheckService {
         const consumer = await this.store.getConsumer(id);
         if (!consumer || consumer.status === 'purged') fail('CONSUMER_NOT_FOUND');
         const result = await this.mapping.mapping(id);
+        // The opt-in `mandatory_kinds` switch lives in the manifest, exactly as the CI gate reads it, so
+        // `/knowledge/mapping/check` and the gate cannot disagree. `readManifest` already treats a
+        // missing/unreadable manifest as `{}` (⇒ `[]` ⇒ no orphan findings) — read-only, never throws.
+        const { manifest } = readManifest(consumer.root);
         return buildContractReport({
             consumerId: id,
             docs: result.docs,
             summary: result.summary,
             bodyOf: createBodyReader(consumer.root),
+            mandatoryKinds: mandatoryKinds(manifest),
         });
     }
 }

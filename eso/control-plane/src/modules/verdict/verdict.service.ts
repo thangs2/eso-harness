@@ -1,3 +1,4 @@
+import type { CollectorRecord } from '../evidence-collector/evidence-collector.logic.js';
 import { PlatformError } from '../../platform/registry/errors.js';
 import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
 import type {
@@ -6,6 +7,13 @@ import type {
     TurnVerdictLevel,
     TurnVerdictRuleRef,
 } from '../../platform/registry/types.js';
+import {
+    HYBRID_VERDICT_GAPS,
+    hybridize,
+    isRecord as isCollectorRecord,
+    type HybridDecidedBy,
+    type HybridOutcome,
+} from './hybrid-verdict.logic.js';
 
 /**
  * P2 — verdict & sufficiency core.
@@ -80,6 +88,13 @@ export const VERDICT_GAPS: Readonly<Record<string, Readonly<TurnVerdictGap>>> = 
         what: 'host claimed unknown without naming why (decision.recorded.verdict)',
         consequence: 'unknown verdict cannot be resolved without gap detail',
     }),
+    // M2.2 (ESO-641): the three gaps the HYBRID verdict can add, once the collector's observed
+    // primitives are consulted beside the host's claim. They are defined in `hybrid-verdict.logic.ts`
+    // and listed here so the verdict's gap vocabulary stays one list. The collector's own
+    // `CLAIM_UNCHECKABLE` is a DISAGREEMENT code in a different vocabulary and is not reused.
+    PRIMITIVES_REFUTE_DENY: HYBRID_VERDICT_GAPS.PRIMITIVES_REFUTE_DENY,
+    EVIDENCE_CLAIMED_UNPROVEN: HYBRID_VERDICT_GAPS.EVIDENCE_CLAIMED_UNPROVEN,
+    VERDICT_CLAIM_UNCHECKABLE: HYBRID_VERDICT_GAPS.VERDICT_CLAIM_UNCHECKABLE,
 });
 
 interface ObservationView {
@@ -285,16 +300,87 @@ export function adjudicate(consumerId: string, events: ReadonlyArray<VerdictObse
 }
 
 /** Highest observation limit both stores accept (Memory and BunSql both cap at 500). */
-const TRACE_OBSERVATION_LIMIT = 500;
+export const TRACE_OBSERVATION_LIMIT = 500;
+
+/**
+ * M2.1 (ESO-640) S3: the computed row plus whether the observation window was clipped. `degraded`
+ * is a REPORT about the read, never a verdict field, so it is not persisted (INV-EVCO-22).
+ */
+export interface VerdictReport {
+    verdict: TurnVerdict;
+    /** True iff the store returned the whole window (INV-EVCO-21) — absent proofs may be unseen. */
+    degraded: boolean;
+    /** Rows the store returned for the window, counted BEFORE the trace filter. */
+    rowsReturned: number;
+    /**
+     * The very rows this verdict was adjudicated from — the store's return, before the trace filter.
+     * Exposed so an attach site can hand the shadow the window the verdict was COMPUTED from instead
+     * of querying the store again, which would be a second, possibly different, window
+     * (INV-EVCO-24). It is `[]` on the stored short-circuit: no window was read, nothing was
+     * computed, so there is no window to shadow from.
+     */
+    rows: ReadonlyArray<VerdictObservation>;
+}
+
+/**
+ * M2.2 (ESO-641) — what the verdict service needs from the evidence collector to hybridize, and
+ * NOTHING more. Structural on purpose: the collector module never imports the verdict module, so
+ * the dependency stays injectable (and absent) instead of a singleton.
+ *
+ * `collectTurn` is the one entry point; `derivedLevelOf` is handed over rather than imported so the
+ * service reads the collector's DECLARED mapping instead of growing a second copy of it.
+ */
+export interface HybridCollector {
+    collectTurn(
+        consumerId: string,
+        traceId: string,
+        opts: { observations: unknown[]; limit: number },
+    ): Promise<{ record: CollectorRecord; result?: unknown }>;
+}
+
+/**
+ * How the hybrid is wired. Absent (the default) ⇒ the verdict service never imports, reads or calls
+ * the collector, and every rule below is EXACTLY today's (INV-HY-7).
+ */
+export interface VerdictOptions {
+    /** The injected collector. `null`/`undefined` ⇒ the hybrid is OFF. */
+    collector?: HybridCollector | null;
+    /**
+     * Reports a collector failure. The hybrid NEVER rethrows one: a failed collection is a missing
+     * observation, and the claim verdict is persisted unchanged (a failure may not become a demotion).
+     */
+    onHybridError?: (error: unknown) => void;
+}
 
 export class VerdictService {
-    constructor(private readonly store: PlatformStore) {}
+    private readonly collector: HybridCollector | null;
+    private readonly onHybridError: (error: unknown) => void;
+
+    constructor(private readonly store: PlatformStore, options: VerdictOptions = {}) {
+        this.collector = options.collector ?? null;
+        this.onHybridError = options.onHybridError ?? (() => {});
+    }
 
     /**
      * Idempotent: the stored row wins. Otherwise compute from the trace observations, append once,
      * and return the row the store kept (a concurrent writer may have won the insert).
      */
     async ensureVerdict(consumerId: string, traceId: string): Promise<TurnVerdict> {
+        const reported = await this.ensureVerdictWithReport(consumerId, traceId);
+        return reported.verdict;
+    }
+
+    /**
+     * The same verdict, plus the observation window it was read from. Computes and persists through
+     * the single `compute` path `ensureVerdict` uses, so both return the identical row; nothing here
+     * is written beyond `compute`'s own insert (INV-EVCO-20/22).
+     */
+    async ensureVerdictWithReport(consumerId: string, traceId: string): Promise<VerdictReport> {
+        return this.compute(consumerId, traceId);
+    }
+
+    /** The one read + adjudicate + append path. Both public entry points go through it. */
+    private async compute(consumerId: string, traceId: string): Promise<VerdictReport> {
         const id = assertConsumerId(consumerId);
         const trace = typeof traceId === 'string' ? traceId.trim() : '';
         if (!trace) throw new PlatformError('NOT_FOUND', 'Request not found: empty request id');
@@ -303,19 +389,82 @@ export class VerdictService {
         if (!consumer) throw new PlatformError('CONSUMER_NOT_FOUND', `Consumer not found: ${id}`);
 
         const stored = await this.store.getTurnVerdict(id, trace);
-        if (stored) return stored;
+        if (stored) return { verdict: stored, degraded: false, rowsReturned: 0, rows: [] };
 
         const rows = await this.store.listObservations(id, TRACE_OBSERVATION_LIMIT);
+        // The window is returned on the report AS READ — the same objects the filter below cuts, so
+        // the shadow reduces the identical rows this verdict was adjudicated from (INV-EVCO-24).
+        const window: VerdictObservation[] = rows.map((row) => ({ ...row }));
+        // INV-EVCO-21: the window is judged on the FULL return, BEFORE the trace filter cuts it.
+        const rowsReturned = rows.length;
+        const degraded = rowsReturned >= TRACE_OBSERVATION_LIMIT;
         const traceRows = rows.filter((row) => String(row?.trace_id ?? row?.traceId ?? '') === trace);
         if (traceRows.length === 0) throw new PlatformError('NOT_FOUND', `Request not found: ${trace}`);
 
         const result = adjudicate(id, traceRows.map((row) => ({ event: row?.event, evidence: row?.evidence })));
-        return this.store.insertTurnVerdict({
+
+        // M2.2 (ESO-641): the claim verdict is already decided above; the hybrid only reads it, reads
+        // the collector's primitives, and applies the pinned table. With no collector — the default —
+        // `hybridize` is a pass-through that adds no key, and the insert below is byte-identical.
+        const collected = await this.collectForHybrid(id, trace, window);
+        const hybrid = hybridize(
+            result,
+            collected?.record ?? null,
+            { degraded, consulted: collected?.record != null },
+        );
+        const decidedBy: HybridDecidedBy | null = hybrid.decidedBy ?? null;
+
+        const verdict = await this.store.insertTurnVerdict({
             traceId: trace,
             consumerId: id,
             ...result,
+            // The level is the hybrid's; the basis/actor/ruleRefs stay the claim's own. Score is
+            // re-derived from the gaps the stored row carries, so it never disagrees with them.
+            level: hybrid.level,
+            gaps: hybrid.gaps,
+            score: Math.max(0, 100 - 25 * hybrid.gaps.length),
+            // INV-HY-8: written ONLY when primitives were consulted. Absent is not `'claim'`.
+            ...(decidedBy ? { decidedBy } : {}),
             receiptId: null,
             computedAt: new Date().toISOString(),
         });
+        return { verdict, degraded, rowsReturned, rows: window };
+    }
+
+    /**
+     * Collect this turn's primitives from the SAME window the verdict was adjudicated from
+     * (INV-EVCO-24 — no second `listObservations`), so the hybrid cannot be decided on a different
+     * read than the claim. No collector ⇒ `null` and nothing is called.
+     *
+     * A failure is reported and swallowed: the record is `null`, `consulted` is `false`, and the
+     * claim verdict is persisted unchanged. An error is never a demotion and never an upgrade.
+     */
+    private async collectForHybrid(
+        consumerId: string,
+        traceId: string,
+        window: ReadonlyArray<VerdictObservation>,
+    ): Promise<{ record: CollectorRecord } | null> {
+        const collector = this.collector;
+        if (!collector) return null;
+        try {
+            const collected = await collector.collectTurn(consumerId, traceId, {
+                observations: window.map((row) => ({ ...row })),
+                limit: TRACE_OBSERVATION_LIMIT,
+            });
+            const record = collected?.record;
+            // F-1 (QC-2): the service and the policy must agree on what "consulted" means. A bare
+            // `typeof record === 'object'` accepts an ARRAY and shape-valid non-records (e.g.
+            // `{packet:{present:true}}`), which the policy's `isRecord` rejects — so a custom collector
+            // could stamp `decidedBy` and move a level on something that is not a record. Reject those
+            // here too; the shipped collector always returns a full record, so this only tightens a seam.
+            return isCollectorRecord(record) ? { record } : null;
+        } catch (error) {
+            try {
+                this.onHybridError(error);
+            } catch {
+                // The reporter is an observer; a throwing reporter must not fail the request.
+            }
+            return null;
+        }
     }
 }

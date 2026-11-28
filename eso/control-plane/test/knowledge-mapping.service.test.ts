@@ -46,4 +46,18 @@ describe('Phase 3 knowledge mapping/freshness', () => {
         const result = await service.mapping('mapping-consumer');
         assert.equal(result.docs.every((doc) => doc.freshness === 'stale'), true);
     });
+
+    it('docs rows expose the declared `type` in the HTTP response (intentional shape)', async () => {
+        // `/knowledge/mapping` returns `mapping()` verbatim (`server.ts`), so `docs[]` is a public
+        // response shape. `type` is intentionally part of it: ESO-639 added the field to the shared
+        // doc shape in `artifact-contract.mjs` (frontmatter `type`/`kind`, else the manifest row's
+        // `type`) and the gate reads it for `ORPHAN_HUMAN_DOC`. This pin makes any future removal or
+        // rename a deliberate, reviewable change rather than an accidental response-shape drift.
+        const service = await fixture();
+        const result = await service.mapping('mapping-consumer');
+        assert.deepEqual(Object.keys(result.docs[0]).sort(), [
+            'currentHash', 'freshness', 'humanSot', 'indexedHash', 'path',
+            'representation', 'sourceOfTruth', 'status', 'type',
+        ]);
+    });
 });

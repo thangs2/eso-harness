@@ -163,6 +163,22 @@ export interface TurnVerdict {
     ruleRefs: TurnVerdictRuleRef[];
     receiptId: string | null;
     computedAt: string;
+    /**
+     * M2.2 (ESO-641) — how the level was decided. OPTIONAL on purpose: rows written before the
+     * hybrid existed (and rows whose turn had no collector) carry no such fact, and ABSENT is a
+     * different fact from `'claim'` — "primitives were consulted and the claim won" vs "primitives
+     * were never consulted at all" (INV-HY-8). Never default it; never store it as `'claim'`.
+     */
+    /**
+     * Which source decided this verdict — written ONLY when primitives were consulted (INV-HY-8:
+     * an absent field and `'claim'` mean different things: nobody looked vs. looked and the claim won).
+     *
+     * `'primitives'` is deliberately not a member: primitives can only DEMOTE a claim or confirm one
+     * that already decided (INV-HY-3), so a verdict decided by primitives alone cannot occur. The
+     * union lives here as a literal because the platform layer must not import the verdict module;
+     * `HYBRID_DECIDERS` in `hybrid-verdict.logic.ts` is the enforcing copy and a test pins them equal.
+     */
+    decidedBy?: 'claim' | 'both';
 }
 
 /**

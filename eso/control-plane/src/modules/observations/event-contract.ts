@@ -54,6 +54,34 @@ export interface DecisionJev {
     reason?: string;
 }
 
+/**
+ * P8 / M2.1 (ESO-640) — the ONE statement of "which decision a band yields".
+ *
+ * Two modules need it and neither may own it twice: `jev.service.ts` produces the decision a band
+ * yields, and the shadow comparator (`collector-shadow.logic.ts`) rejects a jev whose `decision` a
+ * reported `band` could not have produced. Spelling it in both places let the two drift; the
+ * relation lives here, beside the `JevBand`/`JevDecisionKind` types it relates, and both import it.
+ *
+ * `mode` is the other half of the same rule: `shadow` reports the band it *would* have used and
+ * never acts on it, so every decision it can state is `observe`; `off` states `ask`. Only `active`
+ * consults the band at all.
+ */
+export const JEV_MODE_ALWAYS: Readonly<Partial<Record<JevMode, JevDecisionKind>>> = Object.freeze({
+    off: 'ask',
+    shadow: 'observe',
+});
+
+/** The decision an `active` turn with this band yields. */
+export function jevDecisionForBand(band: JevBand): JevDecisionKind {
+    return band === 'auto' ? 'auto' : band === 'confirm' ? 'confirm' : 'ask';
+}
+
+/** The decision `band` can yield under `mode` — at most `null`, when no band is reported. */
+export function jevDecisionFor(mode: JevMode, band: JevBand | null | undefined): JevDecisionKind | null {
+    if (mode === 'off' || mode === 'shadow') return JEV_MODE_ALWAYS[mode];
+    return band == null ? null : jevDecisionForBand(band);
+}
+
 export const ACTION_OUTCOMES = ['PASS', 'FAIL', 'BLOCKED'] as const;
 export type ActionOutcome = (typeof ACTION_OUTCOMES)[number];
 
