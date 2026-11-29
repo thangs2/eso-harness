@@ -548,13 +548,24 @@ function main() {
         }
 
         // 8. Secret scan on the actual diff.
+        // G-67 — this used to swallow a failing `git diff` into '' and then scan the empty string,
+        // which reports "no secrets" for a diff it never read. When the base resolves but the diff
+        // itself fails (corrupt object, permissions, a shallow clone), the quiet result was a PASS
+        // with the secret gate silently disabled. checkSecrets has exactly one call site, so
+        // swallowing here left no second layer. The empty-diff case is still allowed when the base
+        // is already known-invalid, because :521 has pushed MISSING_BASE_COMMIT and the run fails
+        // anyway — that is why the guard below is `baseValid`, not a bare try/catch.
         let diffText = '';
-        try {
-            diffText = baseValid ? execFileSync('git', ['diff', `${baseRef}..HEAD`], { encoding: 'utf8', cwd: root }) : '';
-        } catch {
-            diffText = '';
+        if (baseValid) {
+            try {
+                diffText = execFileSync('git', ['diff', `${baseRef}..HEAD`], { encoding: 'utf8', cwd: root });
+            } catch (error) {
+                failures.push(`DIFF_UNAVAILABLE:${(error && error.message) || 'git diff failed'}`);
+            }
         }
-        for (const secret of checkSecrets(diffText)) failures.push(`SECRET:${secret}`);
+        if (!failures.some((failure) => String(failure).startsWith('DIFF_UNAVAILABLE:'))) {
+            for (const secret of checkSecrets(diffText)) failures.push(`SECRET:${secret}`);
+        }
     }
 
     // 9. Commands: type/unit/RED→GREEN all come from the pack, never from prose.
