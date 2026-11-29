@@ -108,8 +108,26 @@ function deny(message) {
 
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
+/**
+ * FAIL-CLOSED. This hook's whole job is to decide whether a write may happen, so "I could not read the
+ * request" must never mean "go ahead".
+ *
+ * It used to be `catch { allow(); process.exit(0); }`, which is worse than it looks: the host config
+ * declares `"failClosed": true`, but that only catches a CRASHING hook. Allowing and exiting 0 looks
+ * like a clean success, so a malformed payload silently disabled the gate while every layer above
+ * reported healthy. Unreadable input now DENIES.
+ */
 let data = {};
-try { data = JSON.parse(input); } catch { allow(); process.exit(0); }
+try {
+    data = JSON.parse(input);
+} catch (error) {
+    deny(`Boundaries deny: unreadable hook payload (${error instanceof Error ? error.message : String(error)})`);
+    process.exit(0);
+}
+if (!data || typeof data !== 'object') {
+    deny('Boundaries deny: hook payload was not a JSON object');
+    process.exit(0);
+}
 
 const doc = readJson(POLICY);
 const enforcement = doc?.enforcement === 'enforce' ? 'enforce' : 'audit';
