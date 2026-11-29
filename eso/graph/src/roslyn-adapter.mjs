@@ -16,6 +16,12 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { QUESTION_KIND_MAP } from './completeness.mjs';
 
+// G-69 — the host's spawnProcess caps capture and enforces a kill; this adapter did neither.
+// `dotnet run` compiles before it executes, so a slow first byte is the NORMAL case, not an edge.
+const SIDECAR_TIMEOUT_MS = 10 * 60 * 1000;
+const SIDECAR_MAX_CAPTURE = 8_000_000;   // graph JSON is large; this bounds a runaway, not a real result
+const SIDECAR_KILL_GRACE_MS = 2_000;
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 
@@ -46,14 +52,41 @@ async function runRoslynSidecar({ project, buildId, solutionPath, consumerRoot }
 
         let stdout = '';
         let stderr = '';
+        let settled = false;
+        let timedOut = false;
+        let timer = null;
+        let killTimer = null;
+
+        const finish = (fn, value) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            if (killTimer) clearTimeout(killTimer);
+            fn(value);
+        };
+
+        // Keep the TAIL: the sidecar's result is at the end of its output, and an unbounded string
+        // lets a looping extractor exhaust the heap before anything can be decided.
+        const append = (current, chunk) => {
+            const next = current + chunk;
+            return next.length > SIDECAR_MAX_CAPTURE ? next.slice(-SIDECAR_MAX_CAPTURE) : next;
+        };
 
         child.stdout.on('data', (chunk) => {
-            stdout += chunk.toString();
+            stdout = append(stdout, chunk.toString());
         });
 
         child.stderr.on('data', (chunk) => {
-            stderr += chunk.toString();
+            stderr = append(stderr, chunk.toString());
         });
+
+        timer = setTimeout(() => {
+            timedOut = true;
+            try { child.kill('SIGTERM'); } catch { /* already gone */ }
+            killTimer = setTimeout(() => {
+                try { child.kill('SIGKILL'); } catch { /* already gone */ }
+            }, SIDECAR_KILL_GRACE_MS);
+        }, SIDECAR_TIMEOUT_MS);
 
         child.on('error', (err) => {
             const error = new Error(`TOOLCHAIN_UNAVAILABLE: failed to launch dotnet sidecar: ${err.message}`);
@@ -63,6 +96,16 @@ async function runRoslynSidecar({ project, buildId, solutionPath, consumerRoot }
         });
 
         child.on('close', (code) => {
+            // G-69 — a killed sidecar must report WHY. Without this branch the timeout would leave the
+            // caller parsing a partial stdout and reporting a generic parse failure.
+            if (timedOut) {
+                const error = new Error(
+                    `TOOLCHAIN_UNAVAILABLE: Roslyn sidecar exceeded ${SIDECAR_TIMEOUT_MS} ms and was terminated`,
+                );
+                error.code = 'TOOLCHAIN_UNAVAILABLE';
+                error.status = 503;
+                return reject(error);
+            }
             if (code !== 0 && !stdout.trim()) {
                 const error = new Error(`TOOLCHAIN_UNAVAILABLE: Roslyn sidecar exited with code ${code}: ${stderr}`);
                 error.code = 'TOOLCHAIN_UNAVAILABLE';
