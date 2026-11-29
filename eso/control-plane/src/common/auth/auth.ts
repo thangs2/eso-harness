@@ -11,6 +11,16 @@ import type { Actor } from '../../platform/registry/types.js';
  * Credential source: `eso/.env` (`ESO_AUTH_USER`, `ESO_AUTH_PASSWORD`, `ESO_API_TOKEN`).
  * Basic for the UI, Bearer for machines. Comparison is constant-time and the error never says
  * which half failed. No credential is stored in the DB or returned in a response.
+ *
+ * G-63 — `ESO_API_TOKEN` is a ROOT credential: `authenticate` returns `{ kind: 'machine' }` with no
+ * consumerId, no role and no expiry, and 158 of 162 routes accept it. It is deliberately NOT scoped,
+ * because nothing uses it today (grep finds it only here and in auth.test.ts) and root is still
+ * needed for bootstrap. The restriction is on ISSUANCE, not on the code path: it must stay in the
+ * server's own `eso/.env`, must never reach a host runtime (use ESO_HOST_TOKEN, which IS scoped to
+ * one consumer + one runtime), a UI bundle, a consumer repo, or a child process.
+ * `sanitizeChildEnv` already strips it (`/^ESO_.*TOKEN$/i`), verified by running it.
+ * Law: sdlc/02.governance/01.standard/18.token-scope.md — revisit when a client needs
+ * machine-level rights, when ESO leaves loopback, or when one deployment serves two operators.
  */
 export interface AuthConfig {
     user: string;
