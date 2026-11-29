@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collectLocalAnswers, computePacketHash, extractCitedFilePaths } from '../src/answer-collector';
@@ -146,5 +146,42 @@ describe('extractCitedFilePaths', () => {
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
+    });
+});
+
+/**
+ * G-53 — a symlink in the workspace must not become "verified" evidence.
+ *
+ * Both collectors in `answer-collector.ts` tested containment lexically, so `<root>/link.txt`
+ * passed no matter what it pointed at, and the file was then hashed and emitted as a packet item
+ * with `basis: 'verified'`. The paths come from the model's own stdout / requirements, so this was
+ * reachable without a malicious host — just a model that prints a path.
+ *
+ * Two separate code paths had to be fixed; this pins both.
+ */
+describe('G-53 — cited paths are contained physically, not just lexically', () => {
+    it('collectLocalAnswers refuses a symlink that escapes the root, and keeps a real file', () => {
+        const root = mkdtempSync(join(tmpdir(), 'g53-root-'));
+        const outside = mkdtempSync(join(tmpdir(), 'g53-out-'));
+        writeFileSync(join(outside, 'secret.txt'), 'SECRET-OUTSIDE');
+        symlinkSync(join(outside, 'secret.txt'), join(root, 'link.txt'));
+        writeFileSync(join(root, 'inside.txt'), 'INSIDE');
+
+        const result: any = collectLocalAnswers({ cwd: root, files: ['link.txt', 'inside.txt'] });
+        const ids = (result.packetItems ?? []).map((item: any) => item.id);
+        expect(ids).toContain('inside.txt');
+        expect(ids).not.toContain('link.txt');
+    });
+
+    it('extractCitedFilePaths refuses the same symlink', () => {
+        const root = mkdtempSync(join(tmpdir(), 'g53b-root-'));
+        const outside = mkdtempSync(join(tmpdir(), 'g53b-out-'));
+        writeFileSync(join(outside, 'secret.txt'), 'SECRET-OUTSIDE');
+        symlinkSync(join(outside, 'secret.txt'), join(root, 'link.txt'));
+        writeFileSync(join(root, 'inside.txt'), 'INSIDE');
+
+        const cited = extractCitedFilePaths('see link.txt and inside.txt', root);
+        expect(cited).toContain('inside.txt');
+        expect(cited).not.toContain('link.txt');
     });
 });

@@ -5,7 +5,7 @@
  * Never trusts LLM self-claims and never fabricates `present` for missing files.
  */
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 interface NodeCryptoHash {
@@ -80,6 +80,15 @@ function tryVerifyLocalFile(root: string, candidate: string | undefined): Verifi
         return null;
     }
     if (!stat.isFile()) return null;
+    // G-53 — same rule as `resolveExistingRelativeFile` below: the lexical test is not containment.
+    // This is a SECOND copy of the check in the same file, and fixing only one would have left the
+    // escape reachable through the requirements path.
+    try {
+        const physical = relative(realpathSync(root), realpathSync(resolved));
+        if (!physical || physical === '..' || physical.startsWith(`..${sep}`) || isAbsolute(physical)) return null;
+    } catch {
+        return null;
+    }
 
     const hash = sha256Text(readFileSync(resolved, 'utf8'));
     const relPath = rel.split(sep).join('/');
@@ -125,6 +134,20 @@ function resolveExistingRelativeFile(root: string, candidate: string): string | 
         return null;
     }
     if (!stat.isFile()) return null;
+    // G-53 — the lexical test above is not containment: `<root>/x` is "inside" whatever it points
+    // at, so a symlink placed in the workspace could make ESO hash and certify a file the consumer
+    // does not own. The paths come from the model's own stdout, so this is reachable without a
+    // malicious host. Repeat the test on the resolved real paths — the same rule the control plane
+    // applies in `safeReadUnder` (G-50).
+    try {
+        const realRoot = realpathSync(root);
+        const realResolved = realpathSync(resolved);
+        const physical = relative(realRoot, realResolved);
+        if (!physical || physical === '..' || physical.startsWith(`..${sep}`) || isAbsolute(physical)) return null;
+    } catch {
+        // Unresolvable ⇒ proves nothing ⇒ refuse.
+        return null;
+    }
     return rel.split(sep).join('/');
 }
 
