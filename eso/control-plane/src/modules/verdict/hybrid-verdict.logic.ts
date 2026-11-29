@@ -166,12 +166,17 @@ function appendGaps(base: TurnVerdictGap[], extra: ReadonlyArray<TurnVerdictGap>
 }
 
 /**
- * The claim is ABSENT when the record carries no settled jev, or when adjudicate's claim verdict
- * testifies to a silence (`HOST_SILENT`). A silence is never read as a claim of `allow`.
+ * The claim is ABSENT only when `adjudicate` itself says so, by carrying the `HOST_SILENT` gap.
+ *
+ * This used to also treat "the record has no settled `jev`" as silence. That was wrong, and it broke
+ * INV-HY-3 in a way no test covered: a host that STATES `unknown` (a `decision.recorded` row with a
+ * real basis but no `jev`) has said something clear, yet the missing `jev` made it look silent, and a
+ * turn with observed primitives was promoted `unknown` → `partial`. "Not stated" and "stated as
+ * unknown" are the two sides the whole table turns on (rows 6 vs 9), so silence must be read from the
+ * one place that actually decides it — the claim verdict's own gap — never inferred from a missing
+ * field. Primitives may confirm or demote; they may not promote (INV-HY-3).
  */
-function claimIsSilent(claim: HybridClaimInput, record: CollectorRecord): boolean {
-    const jev = (record?.claim as ClaimPrimitive | undefined)?.jev ?? null;
-    if (jev === null || jev === undefined) return true;
+function claimIsSilent(claim: HybridClaimInput): boolean {
     return claim.gaps.some((gap) => gap?.code === 'HOST_SILENT');
 }
 
@@ -251,7 +256,7 @@ export function hybridize(
         // settled jev) is row 8/9 and is NEVER graded `allow` (INV-HY-1); a stated `unknown` is
         // row 6 and is never upgraded (INV-HY-3).
         case 'unknown': {
-            const silent = claimIsSilent({ level: claimLevel, gaps: base }, record as CollectorRecord);
+            const silent = claimIsSilent({ level: claimLevel, gaps: base });
             // `none` proves nothing about the risk: the claim verdict stands, exactly.
             if (derived === 'none') {
                 return { level: 'unknown', gaps: base, decidedBy: 'claim', changed: false, reason: 'CLAIM_LEVEL_KEPT' };

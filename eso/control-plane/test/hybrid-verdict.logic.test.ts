@@ -627,6 +627,35 @@ describe('M2.2 S3 — the safety invariants hold over EVERY claim × record × w
         assert.equal(statedUnknown.level, 'unknown');
         assert.equal(statedUnknown.reason, 'CLAIM_LEVEL_KEPT');
     });
+
+    // P-2 — the combination that was missing, and the reason it went unnoticed.
+    //
+    // Every case above is either gap-carrying or has a settled `jev`. Uncovered: the host STATED
+    // `unknown` (decision.recorded with a real basis, NO `jev`) while the primitives DO prove
+    // presence. `claimIsSilent` read the absent `jev` as silence and promoted `unknown` → `partial`,
+    // against INV-HY-3 ("primitives may only demote"). A stated unknown must stand.
+    test('P-2: a STATED unknown with no `jev` is never promoted by proven primitives', () => {
+        for (const derived of ['verified', 'partial'] as const) {
+            const record = collectTurnPrimitives({
+                consumerId: 'hybrid-logic',
+                consumerRoot: '/tmp/eso-hybrid-logic',
+                turn: { traceId: 'trace-hl', workerId: 'cursor-cursor-agent', hostStep: 0 },
+                collectedAt: '2026-11-28T09:00:00.000Z',
+                observationWindow: { limit: 500, rowsReturned: 3 },
+                observations: [],
+                reads: [],
+                calls: [],
+                claimJev: null,
+                packetItems: derived === 'verified' ? [VERIFIED_ITEM] : [UNVERIFIED_ITEM],
+                packet: { present: true, specVersion: 1 },
+            } as unknown as CollectorInput) as unknown as CollectorRecord;
+            assert.equal(derivedLevelOf(record), derived);
+
+            const result = hybridize(BARE_SILENT_CLAIM, record, { degraded: false, consulted: true });
+            assert.equal(result.level, 'unknown', `a stated unknown was promoted by ${derived} primitives (INV-HY-3)`);
+            assert.equal(result.reason, 'CLAIM_LEVEL_KEPT');
+        }
+    });
 });
 
 // G-19: `appendGaps` de-duplicates by code. No *reachable* adjudicate output can collide with a hybrid
