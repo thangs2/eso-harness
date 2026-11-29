@@ -46,31 +46,41 @@ function validateFile(filePath) {
         }
     }
 
-    // 2. *.component.ts in features/<f>/components/ or shared/ or layout/
+    // 2. *.component.ts in features/<f>/components/ (any depth), a page's own components/,
+    //    shared/, or layout/. G-71: the old rule required exactly ONE level under components/, so the
+    //    two shapes Angular apps actually use — `components/<sub>/` for a domain group and
+    //    `pages/<page>/components/` for co-location — were both reported as violations (21 files).
+    //    Widened, not abandoned: the component must still be inside a feature, shared/, or layout/, and
+    //    the tests in test/check-structure.test.mjs now pin each accepted shape and each rejected one.
     if (rel.endsWith('.component.ts')) {
         const validPlacement =
-            rel.match(/^features\/[^/]+\/components\/[^/]+\.component\.ts$/) ||
+            rel.match(/^features\/[^/]+\/components\/(?:[^/]+\/)*[^/]+\.component\.ts$/) ||
+            rel.match(/^features\/[^/]+\/pages\/(?:[^/]+\/)*components\/(?:[^/]+\/)*[^/]+\.component\.ts$/) ||
             rel.startsWith('shared/') ||
             rel.startsWith('layout/');
         if (!validPlacement) {
-            errors.push(`[Placement] ${rel} must be inside features/<feature>/components/, shared/, or layout/`);
+            errors.push(`[Placement] ${rel} must be inside features/<feature>/components/ (any depth), features/<feature>/pages/<page>/components/, shared/, or layout/`);
         }
     }
 
-    // 3. *.service.ts in features/<f>/data/ or core/
+    // 3. *.service.ts in features/<f>/data/ or features/<f>/services/ (any depth), or core/.
+    //    G-71: `services/` was never accepted even though the tree already had one, so the rule
+    //    described a layout nobody wrote. Both names are kept because both are in use.
     if (rel.endsWith('.service.ts')) {
         const validPlacement =
-            rel.match(/^features\/[^/]+\/data\/[^/]+\.service\.ts$/) ||
+            rel.match(/^features\/[^/]+\/(?:data|services)\/(?:[^/]+\/)*[^/]+\.service\.ts$/) ||
             rel.startsWith('core/');
         if (!validPlacement) {
-            errors.push(`[Placement] ${rel} must be inside features/<feature>/data/ or core/`);
+            errors.push(`[Placement] ${rel} must be inside features/<feature>/data/, features/<feature>/services/, or core/`);
         }
     }
 
-    // 4. *.store.ts in features/<f>/state/
+    // 4. *.store.ts in features/<f>/state/ or shared/. G-71: `shared/` was accepted for COMPONENTS
+    //    only, so the one place a cross-feature store legitimately lives — the app shell reads state a
+    //    feature publishes, and `layout/` may not import `features/` — had no legal home at all.
     if (rel.endsWith('.store.ts')) {
-        if (!rel.match(/^features\/[^/]+\/state\/[^/]+\.store\.ts$/)) {
-            errors.push(`[Placement] ${rel} must be inside features/<feature>/state/`);
+        if (!rel.match(/^features\/[^/]+\/state\/[^/]+\.store\.ts$/) && !rel.startsWith('shared/')) {
+            errors.push(`[Placement] ${rel} must be inside features/<feature>/state/ or shared/`);
         }
         if (content.includes('fetch(') || content.includes('HttpClient')) {
             errors.push(`[Rule] ${rel} (store) must not make HTTP requests directly`);

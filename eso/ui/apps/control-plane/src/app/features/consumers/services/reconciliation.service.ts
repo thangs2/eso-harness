@@ -1,5 +1,6 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { ConsumerProfileService } from '../../../core/consumers/consumer-profile.service.js';
+import { ShellSummaryStore } from '../../../shared/shell-summary/shell-summary.store.js';
 // The api-client DTOs and the local mirror in reconciliation.models.ts are near-duplicates that have
 // drifted (api still carries `lastSyncedAt`, the mirror now carries `ghostDbCount`), so both are imported
 // under explicit aliases and every API stats payload is converted by `toModelStats` below.
@@ -154,6 +155,7 @@ function toModelStats(stats: ApiPostgresStatsDto): ModelPostgresStatsDto {
 })
 export class ReconciliationService {
     private readonly consumerService = inject(ConsumerProfileService);
+    private readonly shellSummary = inject(ShellSummaryStore);
 
     // Consumer-scoped state
     private readonly gapsByConsumer = signal<Record<string, ReconciliationGapDto[]>>({});
@@ -169,10 +171,21 @@ export class ReconciliationService {
     readonly error = signal<string | null>(null);
     readonly lastScannedAt = signal<string | null>(null);
 
-    // Active consumer gaps (backwards compatible with existing page and shell components)
+    // Active consumer gaps (backwards compatible with existing page components)
     readonly gaps = computed<ReconciliationGapDto[]>(() => {
         const id = this.activeConsumerId();
         return id ? (this.gapsByConsumer()[id] ?? []) : [];
+    });
+
+    // G-71 — the app shell shows a badge with the open-gap count, but layout/ must not import
+    // features/. This feature owns the data, so it publishes the number into the shared store and the
+    // shell reads it back. Kept as an explicit effect rather than the shell calling in, so the
+    // dependency points feature -> shared, never shared -> feature.
+    private readonly publishOpenGapCount = effect(() => {
+        this.shellSummary.publishOpenGapCount(
+            this.activeConsumerId(),
+            this.gaps().filter((gap) => gap.status === 'open').length,
+        );
     });
 
     // Active consumer pipeline stages

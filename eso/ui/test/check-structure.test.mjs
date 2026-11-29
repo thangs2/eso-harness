@@ -87,3 +87,70 @@ test('a correctly placed tree passes', () => {
     });
     assert.equal(r.ok, true, `clean tree must pass\n${r.out}`);
 });
+
+// ── G-71: placement rules had ZERO tests, which is why they drifted from the tree they describe.
+// Before this, the checker rejected `components/<sub>/` and `pages/<page>/components/` — both shapes
+// were already in use (21 files) — and accepted neither. Each accepted shape and each rejected one is
+// pinned below, so the next change to these regexes fails a test instead of silently re-breaking the gate.
+
+test('placement: components may nest under components/<sub>/', () => {
+    const r = run({
+        'features/a/components/reconciliation/reconciliation-hero.component.ts': 'export class H {}\n',
+        'features/a/components/deep/nested/card.component.ts': 'export class C {}\n',
+    });
+    assert.equal(r.ok, true, `nested components are a valid shape\n${r.out}`);
+});
+
+test('placement: a page may co-locate its own components under pages/<page>/components/', () => {
+    const r = run({
+        'features/a/pages/a.page.ts': PAGE(''),
+        'features/a/pages/detail/components/verdict-panel.component.ts': 'export class V {}\n',
+        'features/a/pages/detail/components/deep/panel.component.ts': 'export class P {}\n',
+    });
+    assert.equal(r.ok, true, `page co-location is a valid shape\n${r.out}`);
+});
+
+test('placement: services may live in services/ as well as data/', () => {
+    const r = run({
+        'features/a/data/a.service.ts': 'export class A {}\n',
+        'features/a/services/reconciliation.service.ts': 'export class R {}\n',
+    });
+    assert.equal(r.ok, true, `services/ is a valid shape\n${r.out}`);
+});
+
+test('placement: a component outside a feature, shared/ or layout/ is still rejected', () => {
+    const r = run({ 'components/orphan.component.ts': 'export class O {}\n' });
+    assert.equal(r.ok, false, 'an orphan component must still fail');
+    assert.match(r.out, /\[Placement\] components\/orphan\.component\.ts/);
+});
+
+test('placement: a component in features/<f>/ under neither components/ nor a page still fails', () => {
+    const r = run({ 'features/a/loose.component.ts': 'export class L {}\n' });
+    assert.equal(r.ok, false, 'a component directly under the feature must fail');
+    assert.match(r.out, /\[Placement\]/);
+});
+
+test('placement: a service outside data/services/core is still rejected', () => {
+    const r = run({ 'features/a/loose.service.ts': 'export class S {}\n' });
+    assert.equal(r.ok, false, 'a service outside data/services/core must fail');
+    assert.match(r.out, /\[Placement\]/);
+});
+
+test('placement: pages must stay directly under features/<f>/pages/', () => {
+    const r = run({ 'features/a/pages/deep/a.page.ts': PAGE('') });
+    assert.equal(r.ok, false, 'a nested page must still fail');
+});
+
+test('placement: a store may live in shared/ (cross-feature state the shell reads)', () => {
+    const r = run({
+        'shared/shell-summary/shell-summary.store.ts': 'export class S {}\n',
+        'features/a/state/a.store.ts': 'export class A {}\n',
+    });
+    assert.equal(r.ok, true, `shared/ is a legal home for a cross-feature store\n${r.out}`);
+});
+
+test('placement: a store outside state/ and shared/ is still rejected', () => {
+    const r = run({ 'features/a/loose.store.ts': 'export class L {}\n' });
+    assert.equal(r.ok, false, 'a store directly under the feature must fail');
+    assert.match(r.out, /\[Placement\]/);
+});

@@ -4,7 +4,7 @@ import { filter } from 'rxjs/operators';
 import { MatMenuModule } from '@angular/material/menu';
 import { AuthService } from '../../core/auth/auth.service.js';
 import { ConsumerProfileService } from '../../core/consumers/consumer-profile.service.js';
-import { ReconciliationService } from '../../features/consumers/services/reconciliation.service.js';
+import { ShellSummaryStore } from '../../shared/shell-summary/shell-summary.store.js';
 import type { ConsumerListResponse } from '../../../../../../libs/api-client/types.js';
 
 const PAGE_LABELS: Record<string, string> = {
@@ -218,12 +218,15 @@ export class ShellComponent {
     readonly auth = inject(AuthService);
     private readonly router = inject(Router);
     private readonly profiles = inject(ConsumerProfileService);
-    private readonly reconciliation = inject(ReconciliationService);
+    private readonly shellSummary = inject(ShellSummaryStore);
     private readonly url = signal(this.router.url);
     readonly menuOpen = signal(false);
     readonly consumers = signal<ConsumerListResponse['items']>([]);
     readonly consumersLoaded = signal(false);
-    readonly reconGapsCount = computed(() => this.reconciliation.gaps().filter((g) => g.status === 'open').length);
+    // G-71 — layout/ must not import features/. The feature that owns gaps now publishes the count
+    // into this shared store, and the shell reads it for the consumer it is displaying, so a stale
+    // publish for another consumer cannot show up as this consumer's badge.
+    readonly reconGapsCount = computed(() => this.shellSummary.openGapCountFor(this.consumerId() ?? ''));
     readonly consumerStatus = computed(() => {
         const status = this.activeConsumer()?.status;
         return status || (this.consumersLoaded() ? 'ready' : 'loading');
