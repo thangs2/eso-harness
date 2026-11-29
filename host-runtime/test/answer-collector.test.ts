@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { collectLocalAnswers, computePacketHash, extractCitedFilePaths } from '../src/answer-collector';
@@ -160,11 +160,14 @@ describe('extractCitedFilePaths', () => {
  * Two separate code paths had to be fixed; this pins both.
  */
 describe('G-53 — cited paths are contained physically, not just lexically', () => {
-    it('collectLocalAnswers refuses a symlink that escapes the root, and keeps a real file', () => {
+    it('collectLocalAnswers refuses a symlink that escapes the root, and keeps a real file', async () => {
         const root = mkdtempSync(join(tmpdir(), 'g53-root-'));
         const outside = mkdtempSync(join(tmpdir(), 'g53-out-'));
         writeFileSync(join(outside, 'secret.txt'), 'SECRET-OUTSIDE');
-        symlinkSync(join(outside, 'secret.txt'), join(root, 'link.txt'));
+        // `ln -s` rather than symlinkSync: this package's tsconfig sets `"types": []`, so the
+        // node:fs typings do not cover symlinkSync. `remote-workspace.test.ts` establishes the same
+        // pattern, including skipping when the platform cannot create a symlink.
+        if ((await Bun.spawn(['ln', '-s', join(outside, 'secret.txt'), join(root, 'link.txt')]).exited) !== 0) return;
         writeFileSync(join(root, 'inside.txt'), 'INSIDE');
 
         const result: any = collectLocalAnswers({ cwd: root, files: ['link.txt', 'inside.txt'] });
@@ -173,11 +176,11 @@ describe('G-53 — cited paths are contained physically, not just lexically', ()
         expect(ids).not.toContain('link.txt');
     });
 
-    it('extractCitedFilePaths refuses the same symlink', () => {
+    it('extractCitedFilePaths refuses the same symlink', async () => {
         const root = mkdtempSync(join(tmpdir(), 'g53b-root-'));
         const outside = mkdtempSync(join(tmpdir(), 'g53b-out-'));
         writeFileSync(join(outside, 'secret.txt'), 'SECRET-OUTSIDE');
-        symlinkSync(join(outside, 'secret.txt'), join(root, 'link.txt'));
+        if ((await Bun.spawn(['ln', '-s', join(outside, 'secret.txt'), join(root, 'link.txt')]).exited) !== 0) return;
         writeFileSync(join(root, 'inside.txt'), 'INSIDE');
 
         const cited = extractCitedFilePaths('see link.txt and inside.txt', root);

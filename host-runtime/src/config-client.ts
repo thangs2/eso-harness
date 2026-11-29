@@ -8,9 +8,12 @@
  *   GET /api/v1/consumers/:id/config-snapshot?runtimeKey=hostId:runtimeId
  */
 
+import { fetchWithTimeout } from './http-timeout';
 import { DEFAULT_CACHE_MAX_AGE_MS, SnapshotCache, resolveCacheDir } from './offline-cache';
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
+
+// G-52 — every call gets a ceiling; see http-timeout.ts for why.
 
 export interface SnapshotConsumer {
     id: string;
@@ -372,7 +375,8 @@ export class ConfigClient {
 
         let response: Response;
         try {
-            response = await this.fetchImpl(this.snapshotUrl(), { method: 'GET', headers });
+            // G-52 — a hung snapshot read must fall through to the cached snapshot, not hang the turn.
+            response = await fetchWithTimeout(this.fetchImpl, this.snapshotUrl(), { method: 'GET', headers }, 'config snapshot');
         } catch (error) {
             const cachedSnapshot = this.loadCachedSnapshot(false);
             if (cachedSnapshot) return cachedSnapshot;

@@ -13,6 +13,7 @@
  */
 
 import type { FetchLike } from './config-client';
+import { fetchWithTimeout } from './http-timeout';
 import type { WorkerEvidence } from './evidence';
 import { ObservationBuffer, resolveBufferDir } from './observation-buffer';
 import { resolveCacheDir } from './offline-cache';
@@ -245,11 +246,13 @@ export class ObservationClient {
         for (let attempt = 1; attempt <= attempts; attempt += 1) {
             let response: Response;
             try {
-                response = await this.fetchImpl(this.observationsUrl(), {
+                // G-52 — a hung ingest must surface as a failure so the buffer-and-retry path runs,
+                // instead of waiting forever with the observations stuck in memory.
+                response = await fetchWithTimeout(this.fetchImpl, this.observationsUrl(), {
                     method: 'POST',
                     headers: this.headers(),
                     body: JSON.stringify(body),
-                });
+                }, 'observation ingest');
             } catch (error) {
                 lastRetryableError = new ObservationClientError(
                     'OBSERVATION_UNREACHABLE',
@@ -342,7 +345,7 @@ export class ObservationClient {
     async list(limit = 100): Promise<ObservationRecord[]> {
         let response: Response;
         try {
-            response = await this.fetchImpl(this.observationsUrl(limit), { method: 'GET', headers: this.headers() });
+            response = await fetchWithTimeout(this.fetchImpl, this.observationsUrl(limit), { method: 'GET', headers: this.headers() }, 'observation flush');
         } catch (error) {
             throw new ObservationClientError(
                 'OBSERVATION_UNREACHABLE',

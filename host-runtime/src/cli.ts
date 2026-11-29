@@ -25,6 +25,7 @@
 import { DEFAULT_MAX_STEPS, MAX_HOST_STEPS, clampMaxSteps, runEntrypoint } from './entrypoint';
 import type { AuthKind, EntrypointOptions, RunReport } from './entrypoint';
 import { DEFAULT_TIMEOUT_MS } from './adapters/types';
+import { fetchWithTimeout } from './http-timeout';
 import type { AdapterName } from './adapters/types';
 import { DEFAULT_DISPATCH_TIMEOUT_MS, DispatchError, runDispatch } from './remote/dispatch';
 import type { DispatchOptions, DispatchReport } from './remote/dispatch';
@@ -921,7 +922,8 @@ export async function main(
         if (parsed.command === 'check-mapping') {
             const options = parsed.options as ParsedCheckMappingOptions;
             const url = `${options.baseUrl.replace(/\/+$/, '')}/api/v1/consumers/${encodeURIComponent(options.consumer)}/knowledge/mapping/check`;
-            const response = await fetch(url, { headers: { authorization: `Bearer ${options.authToken ?? ''}` } });
+            // G-52 — same ceiling as every other control-plane call.
+            const response = await fetchWithTimeout(fetch, url, { headers: { authorization: `Bearer ${options.authToken ?? ''}` } }, 'mapping check');
             const body = await response.json().catch(() => ({})) as any;
             if (!response.ok) {
                 io.stderr(`check-mapping HTTP ${response.status}: ${body?.message ?? body?.code ?? 'request failed'}\n`);

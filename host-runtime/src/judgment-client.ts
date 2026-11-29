@@ -5,6 +5,7 @@
  * sufficiency itself and never turns cannot-judge into allow.
  */
 import type { FetchLike } from './config-client';
+import { fetchWithTimeout } from './http-timeout';
 
 export interface JudgmentGateOptions {
     requirements?: unknown[];
@@ -46,9 +47,13 @@ export async function evaluateJudgment(input: {
     token?: string;
     fetchImpl?: FetchLike;
     options: JudgmentGateOptions;
+    /** G-52 — ceiling for this call in ms; `0` disables it. Defaults to the shared HTTP budget. */
+    timeoutMs?: number;
 }): Promise<JudgmentGateResult> {
     const fetcher = input.fetchImpl ?? fetch;
-    const response = await fetcher(`${input.baseUrl}/api/v1/consumers/${encodeURIComponent(input.consumer)}/sufficiency`, {
+    // G-52 — a control plane that accepts the connection and never answers must not hang the turn:
+    // the gate's fail-closed branch only runs if this call FAILS, and a hung fetch never fails.
+    const response = await fetchWithTimeout(fetcher, `${input.baseUrl}/api/v1/consumers/${encodeURIComponent(input.consumer)}/sufficiency`, {
         method: 'POST',
         headers: {
             'content-type': 'application/json',
@@ -66,7 +71,7 @@ export async function evaluateJudgment(input: {
                 ? { traceId: input.options.traceId }
                 : {}),
         }),
-    });
+    }, 'judgment gate', input.timeoutMs);
     if (!response.ok) throw new JudgmentClientError(`judgment HTTP ${response.status}`);
     const body = await response.json() as any;
     if (!body?.verdict || typeof body.verdict.level !== 'string') throw new JudgmentClientError('judgment response missing verdict');
