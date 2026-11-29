@@ -425,7 +425,13 @@ export class EvidenceCollectorService {
         consumerId: string,
         traceId: string,
         opts: CollectTurnOptions = {},
-    ): Promise<{ record: CollectorRecord; result: IngestResult; truncated: TruncationReport | null }> {
+    ): Promise<{
+        record: CollectorRecord;
+        result: IngestResult;
+        truncated: TruncationReport | null;
+        /** G-49(B) — the copy actually stored, which may be shorter than `record`. */
+        persisted: CollectorRecord;
+    }> {
         const id = assertConsumerId(consumerId);
         const trace = typeof traceId === 'string' ? traceId.trim() : '';
         if (!trace) throw new PlatformError('NOT_FOUND', 'Turn not found: empty trace id');
@@ -493,12 +499,26 @@ export class EvidenceCollectorService {
         // F-6: a record too large for the ingest contract is TRUNCATED, never silently rejected —
         // the disagreement is computed on the full record (nothing is hidden from the comparator),
         // and only the persisted copy is capped.
-        const compared: CollectorRecord = { ...verified, disagreement: compareToClaim(verified) };
-        const fitted = fitToBudget(compared);
+        const graded: CollectorRecord = { ...verified, disagreement: compareToClaim(verified) };
+        const fitted = fitToBudget(graded);
+        // G-49(B) — the GRADED copy must say it was truncated, because §verdict folds this flag into
+        // `hybridize`'s `degraded`. `mark()` runs inside `fitToBudget`, so without this the full record
+        // would carry `degraded.at = false` and the truncation would stay invisible — which is the very
+        // defect being fixed. Only the flag is copied; the LISTS stay complete.
+        const compared: CollectorRecord = fitted.truncated
+            ? { ...graded, degraded: { ...fitted.record.degraded } }
+            : graded;
 
         // INV-EVCO-12 / AC-5: ONE ingest call for the whole turn — never one per read.
         const result = await this.ingest.ingest(id, { events: [envelopeOf(fitted.record)] });
-        return { record: fitted.record, result, truncated: fitted.truncated };
+        // G-49 (operator ruling: A+B) — the caller GRADES on the full record and the store keeps the
+        // fitted one. `fitToBudget` exists so INGEST does not reject an oversized envelope; it was
+        // never meant to decide what the verdict is based on. Returning `fitted.record` made the
+        // hybrid read a truncated turn as evidence-free: a record whose only proof was one hashed read
+        // derives `verified` before truncation and `none` afterwards, so an `allow` claim became
+        // `partial` + EVIDENCE_CLAIMED_UNPROVEN — accusing the host of citing evidence it did not
+        // prove, when the proof existed and was deleted to fit a budget.
+        return { record: compared, result, truncated: fitted.truncated, persisted: fitted.record };
     }
 }
 

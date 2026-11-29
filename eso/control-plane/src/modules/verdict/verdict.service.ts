@@ -497,10 +497,16 @@ export class VerdictService {
         // the collector's primitives, and applies the pinned table. With no collector — the default —
         // `hybridize` is a pass-through that adds no key, and the insert below is byte-identical.
         const collected = await this.collectForHybrid(id, trace, window);
+        // G-49(B) — TWO different degradations, and the hybrid must see both:
+        //   `degraded` (window clipped: rowsReturned >= limit) means absent primitives may be unseen
+        //   rows; `record.degraded.at` (payload truncated: the stored copy is shorter than the graded
+        //   one) means primitives that WERE seen were dropped from storage. Reading only the first let
+        //   a truncated turn be graded as if the host had claimed evidence nothing proved.
+        const payloadTruncated = (collected?.record as { degraded?: { at?: unknown } } | null)?.degraded?.at === true;
         const hybrid = hybridize(
             result,
             collected?.record ?? null,
-            { degraded, consulted: collected?.record != null },
+            { degraded: degraded || payloadTruncated, consulted: collected?.record != null },
         );
         const decidedBy: HybridDecidedBy | null = hybrid.decidedBy ?? null;
 

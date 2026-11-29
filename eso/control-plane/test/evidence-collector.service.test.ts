@@ -475,8 +475,8 @@ describe('evidence-collector.service — F-6 the payload cliff is a truncation, 
     async function withReads(count: number) {
         const h = await harness();
         await seed(h.store, h.consumerId, [row('o1', 'action.recorded', { tool: 'Read', files: readPaths(count) })]);
-        const { record, result, truncated } = await h.service.collectTurn(h.consumerId, TRACE, { collectedAt: '2026-11-28T10:00:00.000Z' });
-        return { h, record, result, truncated };
+        const { record, result, truncated, persisted } = await h.service.collectTurn(h.consumerId, TRACE, { collectedAt: '2026-11-28T10:00:00.000Z' });
+        return { h, record, result, truncated, persisted };
     }
 
     /** The persisted record for a turn of `count` reads, plus the service's own truncation verdict. */
@@ -546,8 +546,10 @@ describe('evidence-collector.service — F-6 the payload cliff is a truncation, 
         const { over: justOver } = await largestFitting();
         const over = await withReads(justOver);
         try {
-            const { h, record, result, truncated } = over;
-            const bytes = Buffer.byteLength(JSON.stringify(record), 'utf8');
+            const { h, record, result, truncated, persisted } = over;
+            // G-49 (A+B) — `record` is now the FULL graded record; `persisted` is the fitted copy the
+            // store received. The contract bound applies to what is STORED, never to what is graded.
+            const bytes = Buffer.byteLength(JSON.stringify((over as any).persisted ?? record), 'utf8');
             // The persisted payload fits the contract...
             expect(bytes).toBeLessThanOrEqual(INGEST_LIMITS.maxEventBytes);
             // ...it is explicitly SHORT rather than silently short...
@@ -557,10 +559,12 @@ describe('evidence-collector.service — F-6 the payload cliff is a truncation, 
             expect(record.empty.primitives).toBe(justOver + 1);
             expect(record.cited.reads).toBe(justOver);
             expect(record.degraded.by).toBe('payload-budget');
-            // ...the item list is capped, and the record says by how much...
-            expect(record.reads.length).toBeLessThan(justOver);
-            expect(record.reads.length + record.degraded.readsDropped).toBe(justOver);
-            expect(record.degraded.readsDropped).toBeGreaterThan(0);
+            // ...the STORED item list is capped, and the record says by how much. The graded copy
+            // keeps every read (G-49 A+B), so the cap is asserted on `persisted`.
+            expect(persisted.reads.length).toBeLessThan(justOver);
+            expect(persisted.reads.length + persisted.degraded.readsDropped).toBe(justOver);
+            expect(persisted.degraded.readsDropped).toBeGreaterThan(0);
+            expect(record.reads.length).toBe(justOver);
             // ...and the turn is PERSISTED, not dropped: one envelope, accepted.
             expect(result.accepted).toBe(1);
             expect(h.ledger.appended.length).toBe(1);
@@ -579,9 +583,14 @@ describe('evidence-collector.service — F-6 the payload cliff is a truncation, 
                 row('o1', 'action.recorded', { tool: 'Read', files: readPaths(260) }),
                 row('o2', 'decision.recorded', { jev: { mode: 'active', consent: true, band: 'auto', decision: 'auto' } }),
             ]);
-            const { record } = await h.service.collectTurn(h.consumerId, TRACE, { collectedAt: '2026-11-28T10:00:00.000Z' });
+            const { record, persisted } = await h.service.collectTurn(h.consumerId, TRACE, { collectedAt: '2026-11-28T10:00:00.000Z' });
+            // G-49 (A+B): the graded record SAYS it was truncated, while the stored copy is the one
+            // held to the byte contract.
             expect(record.degraded.at).toBe(true);
-            expect(Buffer.byteLength(JSON.stringify(record), 'utf8')).toBeLessThanOrEqual(INGEST_LIMITS.maxEventBytes);
+            expect(persisted.degraded.at).toBe(true);
+            expect(Buffer.byteLength(JSON.stringify(persisted), 'utf8')).toBeLessThanOrEqual(INGEST_LIMITS.maxEventBytes);
+            // …and the graded record is the FULL one, so the comparator saw every read.
+            expect(record.reads.length).toBeGreaterThan(persisted.reads.length);
             // Every read here is unhashable (no files on disk), so band=auto cannot be sustained.
             expect(record.disagreement.map((entry) => entry.code)).toContain('CLAIM_OVERSTATED');
         } finally {
