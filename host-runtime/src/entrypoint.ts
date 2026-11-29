@@ -420,6 +420,11 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
         return finalReport(false, 'MODE_NOT_ALLOWED');
     }
 
+    // G-34: whether ANY step in this turn produced a non-empty evidence packet. `turn.completed` keeps
+    // its meaning — "the turn closed WITH a packet" — so a turn that touched no file is reported by
+    // `turn.no_evidence` instead of silently looking like a turn that never finished.
+    let turnPacketItems = 0;
+
     for (let hostStep = 1; hostStep <= maxSteps; hostStep += 1) {
         let resolution: ModelResolution;
         try {
@@ -719,6 +724,7 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             }
         }
         const packetItems = [...packetById.values()];
+        turnPacketItems += packetItems.length;
         const verifiedRelativePaths = packetItems.map((item) => item.id);
         const workerRole = typeof current.worker.role === 'string' && current.worker.role.trim()
             ? current.worker.role.trim()
@@ -866,7 +872,58 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
         current = nextSelection;
     }
 
+    await emitTurnClosure();
+
     return finalReport(ok, stoppedReason);
+
+    /**
+     * G-34 — record that the turn ENDED, on both paths.
+     *
+     * Before this, a turn that produced no evidence packet emitted nothing after its worker steps, so on
+     * real FinESO traffic only 7 of 134 prompts ever showed a `turn.completed` (5.2 %): 118 turns did
+     * their work and left no record that they had finished. That is why P7 measured 3.3 % evidence
+     * coverage — the denominator was losing the turns, not the numerator.
+     *
+     * Operator ruling (2026-11-29): keep `turn.completed` meaning "closed WITH a packet", and give the
+     * other path its own event. So:
+     *   packet > 0  -> `turn.completed`   (unchanged meaning, still emitted for turns that have one)
+     *   packet == 0 -> `turn.no_evidence` (new: the turn closed, it simply produced no file evidence)
+     *
+     * Never throws: a closure record must not turn a finished turn into a failed one.
+     */
+    async function emitTurnClosure(): Promise<void> {
+        if (!options.judgment && executionMode === 'B') return;
+        const closedWithPacket = turnPacketItems > 0;
+        const event = closedWithPacket ? 'turn.completed' : 'turn.no_evidence';
+        const observationId = `obs-${closedWithPacket ? 'turn' : 'turn-noev'}-${traceId}`.slice(0, 128);
+        try {
+            await observationClient.append({
+                observationId,
+                traceId,
+                hostId: runtimeKey.split(':')[0],
+                runtimeKey,
+                // A turn closure belongs to no single worker.
+                event,
+                outcome: ok ? 'PASS' : stoppedReason,
+                evidence: {
+                    steps: steps.length,
+                    stoppedReason,
+                    packetItems: turnPacketItems,
+                    ok,
+                    schemaVersion: 1,
+                },
+                at: new Date().toISOString(),
+                idempotencyKey: `${traceId}:${event}:closure`,
+            });
+        } catch (error) {
+            if (error instanceof ObservationClientError && error.buffered) {
+                warnings.push(`OBSERVATIONS_BUFFERED:${observationId}`);
+            } else {
+                warnings.push('TURN_CLOSURE_OBSERVATION_FAILED');
+                log(`[warn] ${event} observation failed: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        }
+    }
 
     function finalReport(reportOk: boolean, reason: string): RunReport {
         return {

@@ -139,6 +139,10 @@ describe('entrypoint (dry integration, fake control plane)', () => {
             'worker.completed',
             'action.recorded',
             'decision.recorded',
+            // G-34: this turn produced no evidence packet, so it closes as `turn.no_evidence` rather
+            // than `turn.completed` (which keeps meaning "closed WITH a packet"). Before this, such a
+            // turn emitted nothing at all after its steps and looked like a turn that never finished.
+            'turn.no_evidence',
         ]);
 
         const post = harnessed.posts[0];
@@ -191,6 +195,8 @@ describe('entrypoint (dry integration, fake control plane)', () => {
             'worker.failed',
             'action.recorded',
             'decision.recorded',
+            // A failing turn still closes: the closure records WHY it stopped (G-34).
+            'turn.no_evidence',
         ]);
         expect(harnessed.posts[0].event).toBe('worker.failed');
         expect(harnessed.posts[0].outcome).toBe('FAIL');
@@ -300,6 +306,10 @@ describe('entrypoint (dry integration, fake control plane)', () => {
             'worker.completed',
             'action.recorded',
             'decision.recorded',
+            // G-34: this turn produced no evidence packet, so it closes as `turn.no_evidence` rather
+            // than `turn.completed` (which keeps meaning "closed WITH a packet"). Before this, such a
+            // turn emitted nothing at all after its steps and looked like a turn that never finished.
+            'turn.no_evidence',
         ]);
         expect(harnessed.posts[0].evidence.adapter).toBe('dry');
     });
@@ -352,7 +362,8 @@ describe('entrypoint (dry integration, fake control plane)', () => {
             const harnessed = { fetchImpl: fake.fetchImpl, posts: [], snapshotGets: [] };
             const online = await runEntrypoint(options(harnessed, passAdapter(), { ...shared }));
             expect(online.ok).toBe(true);
-            expect(fake.observations).toHaveLength(3);
+            // worker + action + decision + turn closure (G-34).
+            expect(fake.observations).toHaveLength(4);
 
             const downFetch: FetchLike = async () => {
                 throw new Error('control plane down');
@@ -369,11 +380,13 @@ describe('entrypoint (dry integration, fake control plane)', () => {
             expect(offline.warnings.some((entry) => entry.startsWith('SNAPSHOT_CACHE_USED:ageMs='))).toBe(true);
             expect(offline.warnings.some((entry) => entry.startsWith('OBSERVATIONS_BUFFERED:'))).toBe(true);
             expect(offline.steps[0].observationCreated).toBe(false);
-            expect(fake.observations).toHaveLength(3);
+            // 4, not 3: worker + action + decision + the turn closure (G-34). The closure is an
+            // observation like any other, so it buffers offline and replays with the rest.
+            expect(fake.observations).toHaveLength(4);
 
             const recovered = await runEntrypoint(options({ fetchImpl: fake.fetchImpl, posts: [], snapshotGets: [] }, passAdapter(), { ...shared }));
             expect(recovered.warnings.some((entry) => entry.startsWith('OBSERVATIONS_FLUSHED:'))).toBe(true);
-            expect(fake.observations).toHaveLength(3); // idempotent replay: still the same three rows
+            expect(fake.observations).toHaveLength(4); // idempotent replay: still the same four rows
         } finally {
             cache.cleanup();
         }
@@ -451,5 +464,45 @@ describe('entrypoint (dry integration, fake control plane)', () => {
         expect(report.traceId).toBe('trace-p3');
         expect(typeof report.snapshotVersion).toBe('string');
         expect(report.steps[0].observationId.startsWith('obs-')).toBe(true);
+    });
+});
+
+/**
+ * G-34 — a turn must record that it ENDED, on both paths.
+ *
+ * Measured on real FinESO traffic before this: 134 prompt -> 125 worker.completed -> 7 turn.completed
+ * (5.2 %). The missing 118 turns did their work and left no closure record at all, because
+ * `evidence.packet` is emitted only when a turn touches files. That made P7 read 3.3 % evidence
+ * coverage — the denominator was losing turns, not the numerator.
+ *
+ * Operator ruling: keep `turn.completed` = "closed WITH a packet"; give the other path its own event.
+ */
+describe('G-34 — turn closure is recorded on both paths', () => {
+    const closure = (posts: Array<Record<string, any>>) =>
+        posts.filter((post) => post.event === 'turn.completed' || post.event === 'turn.no_evidence');
+
+    it('a turn that produces no evidence packet closes as `turn.no_evidence`, not silently', async () => {
+        const snapshot = await makeSnapshot();
+        const harnessed = harness(snapshot);
+        const report = await runEntrypoint(options(harnessed, passAdapter()));
+
+        expect(report.ok).toBe(true);
+        // The dry turn touches no file, so there is no packet...
+        expect(harnessed.posts.some((post) => post.event === 'evidence.packet')).toBe(false);
+        // ...and the turn STILL records that it ended, exactly once.
+        const closed = closure(harnessed.posts);
+        expect(closed).toHaveLength(1);
+        expect(closed[0].event).toBe('turn.no_evidence');
+    });
+
+    it('`turn.completed` and `turn.no_evidence` are exclusive — exactly one, never both', async () => {
+        const snapshot = await makeSnapshot();
+        const harnessed = harness(snapshot);
+        await runEntrypoint(options(harnessed, passAdapter()));
+
+        const completed = harnessed.posts.filter((post) => post.event === 'turn.completed');
+        const noEvidence = harnessed.posts.filter((post) => post.event === 'turn.no_evidence');
+        expect(completed.length + noEvidence.length).toBe(1);
+        expect(completed.length === 1 && noEvidence.length === 1).toBe(false);
     });
 });
