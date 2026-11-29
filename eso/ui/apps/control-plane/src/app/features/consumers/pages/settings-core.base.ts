@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, Directive, OnInit, Signal, ViewEncapsulation, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Directive, OnInit, Signal, ViewEncapsulation, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -54,6 +55,7 @@ readonly vm = this;
 protected readonly service = inject(ConsumerProfileService);
 
 readonly route = inject(ActivatedRoute);
+    private readonly destroyRef = inject(DestroyRef);   // G-70
 
 protected readonly router = inject(Router);
 
@@ -459,7 +461,9 @@ ngOnInit(): void {
         // Legacy deep link: `?tab=observatory` (the tab was renamed to `observation`) still resolves.
         const tab = requestedTab === 'jira' ? 'knowledge' : requestedTab === 'observatory' ? 'observation' : requestedTab;
         if (tab && this.tabs.some((item) => item.id === tab)) this.activeTab.set(tab);
-        this.route.queryParamMap.subscribe((params) => {
+        // G-70 — route streams never complete; a settings page left mounted without this leaks one
+        // subscriber per visit.
+        this.route.queryParamMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
             const requested = params.get('tab');
             const next = requested === 'observatory' ? 'observation' : requested;
             if (next && this.tabs.some((item) => item.id === next)) this.activeTab.set(next);

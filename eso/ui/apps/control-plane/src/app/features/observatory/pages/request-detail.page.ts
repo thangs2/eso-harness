@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { combineLatest } from 'rxjs';
@@ -166,6 +167,7 @@ import { toActionEvents, toFlowSteps, toPreTurnGate, toTraceEvents } from './req
 export class RequestDetailPage implements OnInit {
     private readonly api = inject(CONTROL_PLANE_API_CLIENT, { optional: true });
     private readonly route = inject(ActivatedRoute);
+    private readonly destroyRef = inject(DestroyRef);   // G-70
     /** V2 telemetry: one in-memory session id per page load, never persisted. */
     private readonly uiSession = crypto.randomUUID();
     /** Guards against double-load races (route + query subscriptions) re-verifying or overwriting. */
@@ -264,7 +266,10 @@ export class RequestDetailPage implements OnInit {
     ngOnInit(): void {
         this.trackSurface('surface.request.open');
         // BUG-30: observe both route params and query params together without double-firing load().
-        combineLatest([this.route.paramMap, this.route.queryParamMap]).subscribe(([params, query]) => {
+        // G-70 — route streams never complete; without this the page leaves a live subscriber per visit.
+        combineLatest([this.route.paramMap, this.route.queryParamMap])
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(([params, query]) => {
             const nextReq = decodeURIComponent(params.get('requestId') || '');
             const nextConsumer = query.get('consumer') || 'fineso';
             const key = `${nextConsumer}::${nextReq}`;
