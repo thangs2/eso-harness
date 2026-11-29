@@ -341,6 +341,13 @@ describe('HTTP contract — CR-010/011 routes', () => {
         // This assertion used to read `allow` because no collector was injected and the claim was
         // persisted untouched — the very condition the operator asked to switch on.
         assert.equal(detailBody.verdict.level, 'partial');
+        // G-37 — this route is served by `requests.get()`, i.e. the REQUESTS path. The `/verdict`
+        // route below is served by `requests.getVerdict()`. Both must carry `decidedBy`; the bug was
+        // that only the receipts path had a collector, so a check on one route could not see it.
+        assert.ok(
+            detailBody.verdict.decidedBy === 'both' || detailBody.verdict.decidedBy === 'claim',
+            `requests path must record decidedBy, got ${JSON.stringify(detailBody.verdict.decidedBy)}`,
+        );
         // The score follows the gaps that demotion added: `scoreFor(hybrid.gaps)` — a fully-claimed
         // turn was 100, and one unproven claim costs the penalty for `EVIDENCE_CLAIMED_UNPROVEN`.
         assert.equal(detailBody.verdict.score, 75);

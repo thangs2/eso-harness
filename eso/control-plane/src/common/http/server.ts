@@ -208,7 +208,11 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
         }),
     );
     const receipts = new ReceiptService(store, verdictService);
-    const requests = new RequestService(store, configSnapshot, undefined, receipts);
+    // G-37 — the verdict MUST be passed explicitly. Passing `undefined` here silently let
+    // `RequestService` fall back to `new VerdictService(store)` with NO collector, so the requests
+    // path graded every turn on the host's claim alone while the receipts path graded it with
+    // primitives — two answers to the same question, and nothing noticed.
+    const requests = new RequestService(store, configSnapshot, verdictService, receipts);
     const plugins = new PluginService(store);
     const telemetry = new TelemetryService(store);
 
