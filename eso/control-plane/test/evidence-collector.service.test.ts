@@ -711,3 +711,42 @@ describe('evidence-collector.service — INV-EVCO-13/14 the shell adds no rule o
         }
     });
 });
+
+/**
+ * G-49 (operator ruling: option A) — a truncated turn is GRADED on its full proof.
+ *
+ * `fitToBudget` exists so ingest does not reject an oversized envelope. It was never meant to decide
+ * what the verdict is based on, yet `collectTurn` used to return the fitted copy, so the hybrid graded
+ * a turn by a shorter list than the one that was compared. A read-only turn whose reads were dropped
+ * derived `none`, and claim `allow` became `partial` + EVIDENCE_CLAIMED_UNPROVEN — the verdict saying
+ * the host cited evidence nothing proved, when the proof existed and ESO deleted it for space.
+ *
+ * This pins the split: `record` is complete (graded), `persisted` is fitted (stored).
+ */
+describe('G-49 — the graded record keeps every proof the stored one drops', () => {
+    it('a read-only turn over the byte budget still grades on the read it has', async () => {
+        const h = await harness();
+        try {
+            // Enough reads to force truncation; the point is `record` vs `persisted`, not the count.
+            const files = Array.from({ length: 260 }, (_, index) =>
+                `src/services/billing/invoices/invoice-${String(index).padStart(4, '0')}.service.ts`);
+            await seed(h.store, h.consumerId, [row('o1', 'action.recorded', { tool: 'Read', files })]);
+            const { record, persisted, truncated } = await h.service.collectTurn(h.consumerId, TRACE, { collectedAt: '2026-11-28T10:00:00.000Z' });
+            expect(truncated).not.toBeNull();
+            // The graded copy keeps everything it compared…
+            expect(record.reads.length).toBe(260);
+            // …and the stored copy says, in the record itself, that it is shorter and by how much.
+            expect(persisted.reads.length).toBeLessThan(260);
+            expect(persisted.degraded).toMatchObject({ at: true, by: 'payload-budget' });
+            expect(persisted.degraded.readsDropped).toBe(260 - persisted.reads.length);
+            // The counts survive truncation, so an auditor can still see what was measured —
+            // compared against the GRADED record rather than a hardcoded number, because the turn
+            // contributes one extra primitive beyond the reads (the action row itself).
+            expect(persisted.cited.reads).toBe(record.cited.reads);
+            expect(persisted.empty.primitives).toBe(record.empty.primitives);
+            expect(persisted.empty.primitives).toBeGreaterThan(260);
+        } finally {
+            h.cleanup();
+        }
+    });
+});

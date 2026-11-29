@@ -429,7 +429,7 @@ export class EvidenceCollectorService {
         record: CollectorRecord;
         result: IngestResult;
         truncated: TruncationReport | null;
-        /** G-49(B) — the copy actually stored, which may be shorter than `record`. */
+        /** G-49 — the copy actually stored, which may be shorter than `record`. */
         persisted: CollectorRecord;
     }> {
         const id = assertConsumerId(consumerId);
@@ -501,23 +501,24 @@ export class EvidenceCollectorService {
         // and only the persisted copy is capped.
         const graded: CollectorRecord = { ...verified, disagreement: compareToClaim(verified) };
         const fitted = fitToBudget(graded);
-        // G-49(B) — the GRADED copy must say it was truncated, because §verdict folds this flag into
-        // `hybridize`'s `degraded`. `mark()` runs inside `fitToBudget`, so without this the full record
-        // would carry `degraded.at = false` and the truncation would stay invisible — which is the very
-        // defect being fixed. Only the flag is copied; the LISTS stay complete.
+        // G-49 — the GRADED copy must say it was truncated, even though the verdict no longer consults
+        // this flag (operator ruling: option A only, so `hybridize`'s `degraded` stays about the
+        // observation window). `mark()` runs inside `fitToBudget`, so without this copy the full record
+        // would report `degraded.at = false` while the stored copy says true — two records of one turn
+        // disagreeing about whether anything was dropped. Only the flag travels; the LISTS stay complete.
         const compared: CollectorRecord = fitted.truncated
             ? { ...graded, degraded: { ...fitted.record.degraded } }
             : graded;
 
         // INV-EVCO-12 / AC-5: ONE ingest call for the whole turn — never one per read.
         const result = await this.ingest.ingest(id, { events: [envelopeOf(fitted.record)] });
-        // G-49 (operator ruling: A+B) — the caller GRADES on the full record and the store keeps the
-        // fitted one. `fitToBudget` exists so INGEST does not reject an oversized envelope; it was
-        // never meant to decide what the verdict is based on. Returning `fitted.record` made the
-        // hybrid read a truncated turn as evidence-free: a record whose only proof was one hashed read
-        // derives `verified` before truncation and `none` afterwards, so an `allow` claim became
-        // `partial` + EVIDENCE_CLAIMED_UNPROVEN — accusing the host of citing evidence it did not
-        // prove, when the proof existed and was deleted to fit a budget.
+        // G-49 (operator ruling: option A) — the caller GRADES on the full record and the store keeps
+        // the fitted one. `fitToBudget` exists so INGEST does not reject an oversized envelope; it was
+        // never meant to decide what the verdict is based on. Returning `fitted.record` made the hybrid
+        // read a truncated turn as evidence-free: a record whose only proof was one hashed read derives
+        // `verified` before truncation and `none` afterwards, so an `allow` claim became `partial` +
+        // EVIDENCE_CLAIMED_UNPROVEN — accusing the host of citing evidence it did not prove, when the
+        // proof existed and was discarded to fit a storage budget the host neither set nor controls.
         return { record: compared, result, truncated: fitted.truncated, persisted: fitted.record };
     }
 }

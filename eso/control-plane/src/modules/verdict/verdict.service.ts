@@ -497,16 +497,20 @@ export class VerdictService {
         // the collector's primitives, and applies the pinned table. With no collector — the default —
         // `hybridize` is a pass-through that adds no key, and the insert below is byte-identical.
         const collected = await this.collectForHybrid(id, trace, window);
-        // G-49(B) — TWO different degradations, and the hybrid must see both:
-        //   `degraded` (window clipped: rowsReturned >= limit) means absent primitives may be unseen
-        //   rows; `record.degraded.at` (payload truncated: the stored copy is shorter than the graded
-        //   one) means primitives that WERE seen were dropped from storage. Reading only the first let
-        //   a truncated turn be graded as if the host had claimed evidence nothing proved.
-        const payloadTruncated = (collected?.record as { degraded?: { at?: unknown } } | null)?.degraded?.at === true;
+        // G-49 — operator ruling (option A only): the hybrid grades on the FULL record, and `degraded`
+        // keeps its original meaning — the observation WINDOW was clipped (`rowsReturned >= limit`),
+        // so absent primitives may be rows ESO never saw.
+        //
+        // Payload truncation is deliberately NOT folded in. It is a storage limit of this service, not
+        // a fact about the turn: the host read the files, ESO hashed them, and ESO then shortened the
+        // list to fit 64 KB. Folding it in fires INV-HY-5 and demotes a turn whose proof is complete —
+        // punishing the agent for our infrastructure. The stored row still says it was cut
+        // (`degraded.at`, `readsDropped`, `by: 'payload-budget'`) beside the complete counts, so an
+        // auditor sees WHY the detail is shorter without the verdict pretending the proof is absent.
         const hybrid = hybridize(
             result,
             collected?.record ?? null,
-            { degraded: degraded || payloadTruncated, consulted: collected?.record != null },
+            { degraded, consulted: collected?.record != null },
         );
         const decidedBy: HybridDecidedBy | null = hybrid.decidedBy ?? null;
 
