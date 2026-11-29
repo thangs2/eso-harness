@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import type { PlatformStore } from '../../platform/registry/store.js';
 
@@ -102,14 +102,34 @@ function isVerifiableItem(item: RawPacketItem): boolean {
     return item.requirementId !== null || VERIFIABLE_KINDS.has(item.kind);
 }
 
+/**
+ * Read a file that must live UNDER `root`, and hash it.
+ *
+ * G-50 — the containment test is applied TWICE: once to the paths as written, and again to their
+ * `realpath` forms. The first test alone is not containment: `<root>/link.md` is lexically inside
+ * the root no matter what it points at, so a symlink escaping the tree passed the check, and
+ * `readFileSync` then returned content from outside — proven by reading `/tmp/.../out/secret.txt`
+ * through such a link. `item.id` at the call sites below comes from the HOST's evidence packet, so
+ * this was reachable, not theoretical. `evidence-collector.service.ts:154` already had the second
+ * check; this file did not.
+ *
+ * Returns `null` on any doubt — an unreadable or escaping path proves nothing, and the caller turns
+ * that into `verified: false`.
+ */
 function safeReadUnder(root: string | null | undefined, target: string): { rel: string; content: string; hash: string } | null {
     if (!root || !target) return null;
     try {
         const base = resolve(root);
         const abs = resolve(base, target);
-        if (abs !== base && !abs.startsWith(base + sep)) return null;
+        const within = (from: string, candidate: string): boolean => {
+            const offset = relative(from, candidate);
+            return offset === '' || (offset !== '..' && !offset.startsWith(`..${sep}`) && !isAbsolute(offset));
+        };
+        if (!within(base, abs)) return null;
         if (!existsSync(abs)) return null;
         if (!statSync(abs).isFile()) return null;
+        // The physical check: a symlink inside the root that points outside it fails here.
+        if (!within(realpathSync(base), realpathSync(abs))) return null;
         const content = readFileSync(abs, 'utf8');
         const rel = relative(base, abs).split(sep).join('/');
         return { rel, content, hash: sha256(content) };
