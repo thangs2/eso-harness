@@ -206,6 +206,7 @@ export class SetupPage {
     readonly eventKinds = [
         { id: 'prompt.submitted', label: 'Prompt request', description: 'Request sent by the user to the host.' },
         { id: 'turn.completed', label: 'Turn result', description: 'Turn result and status.' },
+        { id: 'turn.no_evidence', label: 'Turn result (no file evidence)', description: 'The turn closed but produced no file evidence.' },
         { id: 'tool.called', label: 'Tool call', description: 'Tool/MCP call and result.' },
         { id: 'file.changed', label: 'File change', description: 'File changed during the turn.' },
     ];
@@ -217,7 +218,7 @@ export class SetupPage {
     readonly name = signal('');
     readonly sdlcRoot = signal('sdlc');
     readonly consent = signal(true);
-    readonly events = signal<string[]>(['prompt.submitted', 'turn.completed', 'tool.called']);
+    readonly events = signal<string[]>(['prompt.submitted', 'turn.completed', 'turn.no_evidence', 'tool.called']);
     readonly jevMode = signal<'off' | 'shadow' | 'active'>('off');
     readonly saving = signal(false);
     readonly error = signal<string | null>(null);

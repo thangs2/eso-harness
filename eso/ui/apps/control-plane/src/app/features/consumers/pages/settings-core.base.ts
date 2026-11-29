@@ -408,7 +408,7 @@ readonly openDiagram = signal<'main' | 'cr' | 'intent' | 'workers' | null>(null)
 
 readonly consent = signal(true);
 
-readonly events = signal<string[]>(['prompt.submitted', 'turn.completed', 'tool.called']);
+readonly events = signal<string[]>(['prompt.submitted', 'turn.completed', 'turn.no_evidence', 'tool.called']);
 
 readonly policySources = ['host-native', 'eso-native', 'market'];
 

@@ -403,7 +403,7 @@ protected hydrate(profile: ConsumerProfile): void {
         this.manifestChecks.set(Array.isArray(knowledge.manifest?.checks) ? knowledge.manifest.checks : this.manifestCheckOptions);
         // BUG-35: no explicit consent field ⇒ OFF (was true = collect before opt-in)
         this.setConsent(prof.observation?.consent ?? false);
-        this.events.set(prof.observation?.events || ['prompt.submitted', 'turn.completed', 'tool.called']);
+        this.events.set(prof.observation?.events || ['prompt.submitted', 'turn.completed', 'turn.no_evidence', 'tool.called']);
         const remoteVersions = this.remoteStackVersions();
         const savedVersions = remoteVersions.length > 0 ? remoteVersions : (Array.isArray(harness.stack?.versions) ? harness.stack.versions : []);
         const legacyLayers = Array.isArray(harness.stack?.layers) ? harness.stack.layers : [];

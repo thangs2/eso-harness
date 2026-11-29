@@ -29,6 +29,10 @@ export class ObservationPanelComponent {
     readonly eventKinds: EventKind[] = [
         { id: 'prompt.submitted', label: 'Prompt request', description: 'Request sent by the user to the host.' },
         { id: 'turn.completed', label: 'Turn result', description: 'Turn result and status.' },
+        // G-36 — a turn that touches no file closes as `turn.no_evidence` (host-runtime). Without
+        // this entry those turns are recorded but invisible here, which made 129 real FinESO turns
+        // look like turns that never finished.
+        { id: 'turn.no_evidence', label: 'Turn result (no file evidence)', description: 'The turn closed but produced no file evidence.' },
         { id: 'tool.called', label: 'Tool call', description: 'Tool/MCP call and result.' },
         { id: 'file.changed', label: 'File change', description: 'File changed during the turn.' },
     ];
