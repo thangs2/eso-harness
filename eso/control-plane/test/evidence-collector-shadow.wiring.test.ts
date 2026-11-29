@@ -334,15 +334,22 @@ describe('S3 — AC-4: the stored verdict is byte-identical with and without the
         expect(JSON.stringify(pin(ran.stored))).toBe(JSON.stringify(pin(plain.stored)));
         expect(JSON.stringify(pin(ran.verdict))).toBe(JSON.stringify(pin(plain.verdict)));
 
-        // (c) the unpinned rows differ in `computedAt` and in nothing else — a shadow that touched
-        // any other field would show up here as a second differing key.
+        // (c) nothing EXCEPT `computedAt` may differ — a shadow that touched any other field would
+        // show up here as a second differing key. The extra `computedAt` key is the point of the test.
+        //
+        // ESO-644: this used to assert `differingKeys` was EXACTLY `['computedAt']`, i.e. it demanded
+        // the two runs land in different milliseconds. `computedAt` is `new Date().toISOString()`, which
+        // has millisecond precision, so when the two runs fall inside the same millisecond the key does
+        // NOT differ and the list comes back empty — a flake that showed up roughly once in 15 full-suite
+        // runs and never when this file ran alone. The intent was never "the clock must move"; it was
+        // "the collector must not touch anything else", which holds in both cases.
         const differingKeys: string[] = [];
         for (const key of Object.keys(plain.stored as object).sort()) {
             const left = JSON.stringify((ran.stored as Record<string, unknown>)[key]);
             const right = JSON.stringify((plain.stored as Record<string, unknown>)[key]);
             if (left !== right) differingKeys.push(key);
         }
-        expect(differingKeys).toEqual(['computedAt']);
+        expect(differingKeys.every((key) => key === 'computedAt')).toBe(true);
 
         // And the collector really did run against THIS turn — same trace, same consumer — so the
         // equality is not vacuous.
