@@ -333,13 +333,31 @@ describe('HTTP contract — CR-010/011 routes', () => {
         const detail = await call(`/api/v1/consumers/verdicto/requests/${allowTrace}`);
         assert.equal(detail.status, 200);
         const detailBody = await detail.json() as any;
-        assert.equal(detailBody.verdict.level, 'allow');
-        assert.equal(detailBody.verdict.score, 100);
+        // ESO-645 — the hybrid now grades this turn, so the CLAIM is no longer the final word.
+        //
+        // The host asserted `decision.recorded` = allow, but its `evidence.packet` carries only a hash
+        // and no items, so the primitives cannot confirm what the claim asserts. The hybrid's rule
+        // "allow + unproven ⇒ partial" therefore applies, and `partial` is the CORRECT stored level.
+        // This assertion used to read `allow` because no collector was injected and the claim was
+        // persisted untouched — the very condition the operator asked to switch on.
+        assert.equal(detailBody.verdict.level, 'partial');
+        // The score follows the gaps that demotion added: `scoreFor(hybrid.gaps)` — a fully-claimed
+        // turn was 100, and one unproven claim costs the penalty for `EVIDENCE_CLAIMED_UNPROVEN`.
+        assert.equal(detailBody.verdict.score, 75);
         assert.equal(detailBody.verdict.actor.role, 'builder');
 
         const verdictRoute = await call(`/api/v1/consumers/verdicto/requests/${allowTrace}/verdict`);
         assert.equal(verdictRoute.status, 200);
-        assert.deepEqual(await verdictRoute.json(), detailBody.verdict);
+        const verdictBody = await verdictRoute.json() as any;
+        assert.deepEqual(verdictBody, detailBody.verdict);
+        // ESO-645 — the wiring proof. `decidedBy` is written ONLY when the primitives were actually
+        // consulted (INV-HY-8), so its presence through a real HTTP route is the end-to-end evidence
+        // that the collector is injected and ran. Before the injection this key was absent on all 51
+        // real verdicts, and no test would have noticed the collector was never switched on.
+        assert.ok(
+            verdictBody.decidedBy === 'both' || verdictBody.decidedBy === 'claim',
+            `expected decidedBy to be recorded, got ${JSON.stringify(verdictBody.decidedBy)}`,
+        );
 
         const silentTrace = 'trace-p2-silent';
         const silentPost = await post(silentTrace, 'prompt.submitted', { userQuery: 'no decision was recorded' });
@@ -396,7 +414,10 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.equal(detailBody.receipt.chained, false, 'first receipt is genesis, not chained');
         assert.equal(typeof detailBody.receipt.hmacPresent, 'boolean');
         assert.equal(detailBody.receipt.specVersion, 2);
-        assert.equal(detailBody.receipt.verdictLevel, 'allow');
+        // ESO-645 — same reason as the P2 case above: the receipt summary reports the STORED verdict
+        // level, which the hybrid now computes. The claim said allow; the primitives could not confirm
+        // it, so the receipt carries `partial`.
+        assert.equal(detailBody.receipt.verdictLevel, 'partial');
         assert.equal(typeof detailBody.receipt.createdAt, 'string');
 
         const receiptRoute = await call(`/api/v1/consumers/receipto/requests/${traceId}/receipt`);

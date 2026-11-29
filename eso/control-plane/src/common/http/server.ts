@@ -32,6 +32,9 @@ import { EvidenceLedgerService } from '../../modules/evidence-ledger/evidence-le
 import { InMemoryMemoryFactStore, MemoryService } from '../../modules/memory/memory.service.js';
 import { InMemoryTransferStore, TransferService } from '../../modules/transfer/transfer.service.js';
 import { EvidenceIngestService } from '../../modules/ingest/ingest.service.js';
+import { EvidenceCollectorService } from '../../modules/evidence-collector/evidence-collector.service.js';
+import { VerdictService } from '../../modules/verdict/verdict.service.js';
+import { hybridOptions } from '../../modules/verdict/hybrid-verdict.wiring.js';
 import { StoreEvidenceLedger } from '../../modules/ingest/store-evidence-ledger.js';
 import { HarnessPackagingService } from '../../modules/harness-packaging/harness-packaging.service.js';
 import { SelfUpgradeService } from '../../modules/self-upgrade/self-upgrade.service.js';
@@ -184,7 +187,27 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     const hostTokens = new HostTokenService(store);
     const configSnapshot = new ConfigSnapshotService(store, flowFiles, workerFiles, hostRuntime);
     const observations = new ObservationService(store);
-    const receipts = new ReceiptService(store);
+    // ESO-645 (operator ruling 2026-11-29: inject AND enable) — the hybrid now grades real turns.
+    //
+    // The collector must exist before `VerdictService`, so the ingest service it needs is built here
+    // rather than further down, and ONE instance is shared: a second `EvidenceIngestService` would be
+    // a second ledger.
+    //
+    // This is a real behaviour change, measured not assumed: `hybridize()` does not consult
+    // `enforcement`, and `compute()` stores `level: hybrid.level`, so a turn the claim called `allow`
+    // while the primitives contradict it is now stored as `partial`. Before this, 51 real verdicts
+    // carried `decided_by = 0` — the mechanism existed and had never been switched on.
+    const ingestService = new EvidenceIngestService(new StoreEvidenceLedger(store));
+    const verdictService = new VerdictService(
+        store,
+        hybridOptions({
+            collector: new EvidenceCollectorService(store, ingestService),
+            onHybridError: (error) => {
+                console.warn(`HYBRID_COLLECTOR_FAILED:${error instanceof Error ? error.message : String(error)}`);
+            },
+        }),
+    );
+    const receipts = new ReceiptService(store, verdictService);
     const requests = new RequestService(store, configSnapshot, undefined, receipts);
     const plugins = new PluginService(store);
     const telemetry = new TelemetryService(store);
@@ -565,7 +588,6 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
 
     const memoryService = new MemoryService(new InMemoryMemoryFactStore());
     const transferService = new TransferService(new InMemoryTransferStore());
-    const ingestService = new EvidenceIngestService(new StoreEvidenceLedger(store));
     const packagingService = new HarnessPackagingService(process.cwd());
     const selfUpgradeService = new SelfUpgradeService(process.cwd());
     const archQueryService = new ArchQueryService(process.cwd());
