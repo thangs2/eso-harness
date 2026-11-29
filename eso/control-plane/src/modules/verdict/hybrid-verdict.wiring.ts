@@ -23,9 +23,10 @@ import type { HybridCollector, VerdictOptions } from './verdict.service.js';
  *
  *   new VerdictService(store, hybridOptions({ collector: new EvidenceCollectorService(store, ingest) }))
  *
- * Today both sites still call `new VerdictService(store)` — `request.service.ts` and
- * `receipt.service.ts` are outside this slice's write scope, so this helper is exported and NOT yet
- * called. With the default argument nothing changes until a site opts in.
+ * It IS called, from the one place that composes the server: `server.ts` builds a single
+ * `verdictService` with a collector and passes that SAME instance to both `ReceiptService` and
+ * `RequestService` (ESO-645). Passing `undefined` to either would let that service build its own
+ * collector-less `VerdictService` — two answers to one question (G-37).
  */
 
 /**
