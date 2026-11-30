@@ -9,7 +9,7 @@
 |---|---|---|
 | [`01.us/`](01.us/00.index.md) | **US** — mỗi `REQ` có **≥1** US (1 `REQ` → n `US`) | ✅ baseline 16 · capability 25 |
 | [`02.ac/`](02.ac/00.index.md) | **AC** — mỗi `US` có **≥1** AC (1 `US` → n `AC`), bảng 8 cột | ✅ baseline 16 · capability 25 |
-| [`03.scn/`](03.scn/00.index.md) | `SCN` — mỗi `AC` có **≥1** SCN (1 `AC` → n `SCN`), status `planned` | ✅ 41 file |
+| [`03.scn/`](03.scn/00.index.md) | `SCN` — mỗi `AC` có **≥1** SCN (1 `AC` → n `SCN`), status `planned` | ✅ 57 file |
 | [`04.rtm/`](04.rtm/00.index.md) | **ma trận truy vết (RTM)** — mỗi `AC` → `SCN` → endpoint → bảng → test | ✅ `/observatory` |
 
 ## 2. Chuỗi
