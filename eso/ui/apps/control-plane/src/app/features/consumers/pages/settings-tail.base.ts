@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, Directive, OnInit, ViewEncapsulation, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { summarizeMemoryChannel } from './memory-channel.summary';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -41,6 +42,18 @@ import type { QuartetProfileType } from './settings-core.base.js';
 export abstract class SettingsTailBase extends SettingsKnowledgeBase {
     readonly switchingEnv = signal(false);
     readonly isEsoEnv = computed(() => !this.legacyHarness()?.detected && this.migrationConflictCount() === 0 && this.migrationNewCount() === 0);
+
+    /**
+     * G-77 — what the banner may say about the memory channel.
+     *
+     * Kept apart from `isEsoEnv` on purpose: that one measures harness *migration* and drives the
+     * "Switch to ESO Environment" action, while this one measures the memory channel. The rule
+     * itself lives in `memory-channel.summary.ts` so it can be tested without Angular.
+     */
+    readonly memoryChannel = computed(() =>
+        summarizeMemoryChannel({ memoryLayer: this.stackLayers().find((layer) => layer.id === 'memory'), hostProfiles: this.hostProfiles() })
+    );
+    readonly memoryChannelSummary = computed(() => this.memoryChannel().label);
 
     async switchToEsoEnv(): Promise<void> {
         if (this.switchingEnv()) return;

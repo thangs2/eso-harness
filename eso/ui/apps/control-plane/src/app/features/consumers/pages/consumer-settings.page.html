@@ -50,7 +50,8 @@
                     <strong>Environment: {{ isEsoEnv() ? 'ESO Native' : 'Legacy / Hybrid' }}</strong>
                 </div>
                 <div class="env-details">
-                    <span>Memory: <strong>ESO Native</strong> (agentmemory fallback)</span> ·
+                    <span [attr.title]="memoryChannel().unequippedHosts.length ? 'Not detected on this machine: ' + memoryChannel().unequippedHosts.join(', ') : null"
+                          [class.warn]="!memoryChannel().honest">Memory: <strong>{{ memoryChannelSummary() }}</strong></span> ·
                     <span>Code Graph: <strong>ESO Native</strong></span> ·
                     <span>Doc Graph: <strong>Postgres ({{ consumerId }})</strong></span>
                 </div>
