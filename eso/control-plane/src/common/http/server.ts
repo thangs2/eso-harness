@@ -320,6 +320,23 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
         }
     };
 
+    /**
+     * G-78 — memory routes accept a scoped host token as well as operator/machine auth.
+     *
+     * `hostOrOperator` only decides *who* the caller is; it deliberately does not check tenancy
+     * (its existing callers each do that themselves). A host token is bound to one consumer, so
+     * that binding is enforced here: a token issued for consumer A must never write to B.
+     */
+    const memoryAuth = async (request: FastifyRequest, reply: FastifyReply) => {
+        await hostOrOperator(request, reply);
+        if (reply.sent) return;
+        const actor = (request as any).actor;
+        if (actor?.kind === 'host' && actor.consumerId !== String((request.params as any).id)) {
+            const response = toErrorResponse(new PlatformError('AUTH_INVALID', 'Host token consumer scope mismatch'));
+            return reply.code(401).send(response.body);
+        }
+    };
+
     app.get('/health', async () => ({ status: 'ok' }));
 
     app.get('/api/v1/auth/me', { preHandler: requireAuth }, async (request) => {
@@ -655,18 +672,18 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
         return card;
     });
 
-    app.post('/api/v1/consumers/:id/memory/facts', { preHandler: requireAuth }, async (request, reply) => {
+    app.post('/api/v1/consumers/:id/memory/facts', { preHandler: memoryAuth }, async (request, reply) => {
         return reply.code(201).send(await memoryService.propose((request.params as any).id, (request.body ?? {}) as any, (request as any).actor));
     });
     app.get('/api/v1/consumers/:id/memory/facts', { preHandler: requireAuth }, async (request) => {
         return memoryService.list((request.params as any).id, (request.query as any) || {});
     });
-    app.get('/api/v1/consumers/:id/memory/read', { preHandler: requireAuth }, async (request) => {
+    app.get('/api/v1/consumers/:id/memory/read', { preHandler: memoryAuth }, async (request) => {
         return memoryService.read((request.params as any).id, (request.query as any) || {});
     });
     // Working memory — the runtime channel (ruling 2026-11-30, option 3). `read` keeps its
     // audit meaning; an agent that needs what it just learned calls this instead.
-    app.get('/api/v1/consumers/:id/memory/working', { preHandler: requireAuth }, async (request) => {
+    app.get('/api/v1/consumers/:id/memory/working', { preHandler: memoryAuth }, async (request) => {
         return memoryService.working((request.params as any).id, (request.query as any) || {});
     });
     app.get('/api/v1/consumers/:id/memory/facts/:factId', { preHandler: requireAuth }, async (request) => {

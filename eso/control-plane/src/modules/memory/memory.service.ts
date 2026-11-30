@@ -167,6 +167,24 @@ function requiredText(value: unknown, field: string): string {
     return text;
 }
 
+/**
+ * Who to credit in `createdBy`. For a host actor the host token's id (`ht-…`) says nothing, so the
+ * host/runtime pair is used instead — that is the fact an auditor needs when asking "which machine
+ * wrote this?" (G-78).
+ */
+function actorLabel(actor: Actor | undefined): string {
+    // `Actor.kind` is 'operator' | 'machine' | 'system'; the control plane also hands this method a
+    // `HostActor` (kind 'host', with host/runtime ids), so the shape is widened locally rather than
+    // teaching the registry type about a transport concern.
+    const candidate = actor as unknown as
+        | (Actor & { hostId?: string; runtimeId?: string })
+        | undefined;
+    if (candidate && (candidate as { kind: string }).kind === 'host' && candidate.hostId && candidate.runtimeId) {
+        return `${candidate.hostId}:${candidate.runtimeId}`;
+    }
+    return candidate?.label || (candidate as { kind?: string } | undefined)?.kind || 'unknown';
+}
+
 function optionalText(value: unknown): string | null {
     return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
@@ -211,6 +229,8 @@ export class MemoryService {
         const id = assertConsumerId(consumerId);
         const type = resolveType(input?.type);
         const gated = isGatedType(type);
+        // Only the operator credential signs. A host token is a machine identity (G-78) even though
+        // it is issued by an operator, so it must never be stamped `human`.
         const createsSignature = actor?.kind === 'operator' && !gated;
         const fact: MemoryFact = {
             id: randomUUID(),
@@ -220,7 +240,7 @@ export class MemoryService {
             source: requiredText(input?.source, 'fact source'),
             scope: typeof input?.scope === 'string' && input.scope.trim() ? input.scope.trim() : null,
             status: 'proposed',
-            createdBy: actor?.label || actor?.kind || 'unknown',
+            createdBy: actorLabel(actor),
             createdAt: new Date().toISOString(),
             approvedBy: null,
             approvedAt: null,
