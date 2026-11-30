@@ -1,5 +1,49 @@
 # Deferred gaps
 
+## Index — 19 closed · 46 open
+
+The rows below carry the analysis; this table only points at them. **One source of truth:** gap
+status lives in the rows, never here. If this table and a row disagree, the row wins and this
+table is wrong.
+
+### Closed — 12 in the 7-phase audit (2026-11-30)
+
+| Gap | What it was | Closed by |
+|---|---|---|
+| `P-2` | `claimIsSilent` inferred silence from a missing `jev`, promoting a stated `unknown` to `partial` | `237fbc8` |
+| `G-37` | `RequestService` built with `undefined` as its verdict service | `988fb43` |
+| `G-49` | payload truncation erased a turn's only proof and accused the host | `a4a6b17` |
+| `G-50` | **SECURITY** — `safeReadUnder` symlink escape (lexical check, no `realpath`) | `3561dc0` |
+| `G-52` | no HTTP client had a timeout; a hung control plane hung the turn | `d03884c` |
+| `G-53` | **SECURITY** — `answer-collector` certified symlinks escaping the workspace, in two copies | `96d3113` |
+| `G-63` | `ESO_API_TOKEN` root credential: named and restricted, not scoped | `0267202` |
+| `G-67` | `ticket-gate` swallowed a failing `git diff` and passed the secret scan vacuously | `574ed71` |
+| `G-69` | Roslyn sidecar spawned with no timeout and unbounded capture | `25b9277` |
+| `G-70` | two route subscriptions never torn down — a subscriber per page visit | `c531b62` |
+| `G-71` | `check:structure` permanently red (20 violations); rule never had a test | `73e6444` |
+| `G-73` | `build:ng` failed on a component style budget | `2e39eaf` |
+
+**Two SECURITY findings, G-50 and G-53, have the same root**: `statSync` follows a symlink
+(`isFile()` returns true for the target), `Dirent` does not. Code that is wrong with one is
+right with the other.
+
+### Closed — 7 before this audit
+
+`G-13` · `G-18` · `G-19` · `G-20` · `G-22` · `G-29` · `G-33`
+
+### Open — 46
+
+`G-3`–`G-12` (10) · `G-14`–`G-17` (4) · `G-21` · `G-23`–`G-28` (6) · `G-30`–`G-32` (3) ·
+`G-34`–`G-36` (3) · `G-38`–`G-41` (4) · `G-43`–`G-45` (3) · `G-47` · `G-51` · `G-55` · `G-57` ·
+`G-60`–`G-62` (3) · `G-64`–`G-66` (3) · `G-68` · `G-72`
+
+Two of them are **not defects but features**, and they block real work:
+`G-35` (no producer for judgment `requirements`) and `G-59` (the host has no retrieve step).
+
+`P-3` … `P-20` are **positive findings** — things the audit confirmed are correct. They are marked
+`GOOD` in their rows and are not gaps.
+
+
 Known gaps accepted at ESO-639 review, recorded so they are not silently forgotten. Each row is a gap the
 ticket deliberately did **not** close; the corresponding test pins today's measured behaviour so a later
 "fix" shows up as a failing test rather than a silent behaviour change.
@@ -42,7 +86,7 @@ ticket deliberately did **not** close; the corresponding test pins today's measu
 | G-10 | `READ_NOT_VERIFIABLE` is gated on `asserting` (shadow/active), so an `off` turn naming an unreadable read is never compared | needs a decision on whether `off` should still be audited | P4 shadow coverage | unassigned |
 | G-11 | `rowsReturned >= limit` treats an exactly-full window as clipped, so an ordinary full window reports `degraded` and can yield `CLAIM_UNCHECKABLE` | over-approximation is intentional (false-degraded beats false-clear); revisit if it becomes noisy on real turns | nothing today | unassigned |
 | G-12 | INV-EVCO-01…27 (the collector's invariants) exist only in ESO-640's ticket, not in a repo register | needs an invariant register entry under `sdlc/` | auditability of the collector | unassigned |
-| G-13 | No production attach site: `attachVerdictShadow` and `ensureVerdictWithReport` are called only by tests. The collector is a tested, opt-in seam — not wired live | ruled out of scope (shadow only); live wiring is a later M2.x ticket (ESO-641 is M2.2, the hybrid verdict — it does **not** wire the collector) | P4 verdict derivation | unassigned |
+| ~~G-13~~ *(see the closure row below)* | No production attach site: `attachVerdictShadow` and `ensureVerdictWithReport` are called only by tests. The collector is a tested, opt-in seam — not wired live | ruled out of scope (shadow only); live wiring is a later M2.x ticket (ESO-641 is M2.2, the hybrid verdict — it does **not** wire the collector) | P4 verdict derivation | unassigned |
 
 ## ESO-641 (M2.2 hybrid turn verdict) — carried forward
 
