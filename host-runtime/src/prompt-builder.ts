@@ -19,6 +19,13 @@ export interface PromptInput {
     hostStep: number;
     maxSteps: number;
     taskType?: string;
+    /**
+     * G-59 — retrieved knowledge, already sized to the budget by `knowledge-retrieve.ts`.
+     * Absent or empty means "no retrieval", and the prompt is byte-for-byte what it was before
+     * this field existed. `buildPrompt` stays synchronous on purpose: the fetch happens in the
+     * caller, so determinism here is unchanged.
+     */
+    knowledgeContext?: string;
 }
 
 function list(value: string[] | undefined): string {
@@ -49,6 +56,7 @@ export function buildPrompt(input: PromptInput): string {
         ? `${flow.id}${flow.version !== undefined ? ` v${flow.version}` : ''}${flow.name ? ` — ${flow.name}` : ''}`
         : 'unpublished flow';
 
+    const knowledge = input.knowledgeContext?.trim() ?? '';
     const task = (input.taskType || flow?.taskType || 'build').toLowerCase();
     const taskRules = task === 'audit'
         ? [
@@ -85,6 +93,11 @@ export function buildPrompt(input: PromptInput): string {
         '## Worker instructions',
         worker.instructions?.trim() || 'No worker instructions were published in the config snapshot.',
         '',
+        // Only when retrieval actually produced something. `knowledge` is a single array element
+        // that carries its own trailing newline: pushing it as its own entry and '' as another
+        // would insert TWO blank lines (one part terminator + one blank element) where the
+        // baseline has one, so "with knowledge" could not be stripped back to the baseline.
+        ...(knowledge ? [`${knowledge}\n`] : []),
         '## User request',
         input.userPrompt,
         '',

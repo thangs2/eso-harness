@@ -19,6 +19,7 @@ import type { WorkerSelection } from './worker-policy';
 import { ModelUnavailableError, resolveModel } from './model-resolver';
 import type { ModelResolution } from './model-resolver';
 import { buildPrompt, promptFingerprint } from './prompt-builder';
+import { retrieveBudgetFromEnv, retrieveKnowledge } from './knowledge-retrieve';
 import { buildBlockedEvidence, buildEvidence, eventForOutcome, parseEvidenceReport } from './evidence';
 import type { EvidenceRedaction, Outcome, WorkerEvidence } from './evidence';
 import { ObservationClient, ObservationClientError, buildObservationBody } from './observation-client';
@@ -56,6 +57,8 @@ export interface EntrypointOptions {
     cwd?: string;
     traceId?: string;
     taskType?: string;
+    /** G-59 — override the retrieve budget (tokens); `0` disables retrieval entirely. */
+    retrieveBudgetTokens?: number;
     fetchImpl?: FetchLike;
     sleepImpl?: (ms: number) => Promise<void>;
     /** Execution mode enforced against worker placement. A = local host, B = remote dispatch target. */
@@ -455,6 +458,24 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             log(`[warn] --dry-run overrides --adapter ${options.adapter} with the deterministic dry adapter`);
         }
 
+        // G-59 — retrieved knowledge, only when an operator has set a budget. `0` (the default)
+        // means no request is made and the prompt below is exactly the one from before this
+        // feature existed. Any failure is advisory: `retrieveKnowledge` never throws.
+        const retrieveBudget = options.retrieveBudgetTokens ?? retrieveBudgetFromEnv();
+        const retrieved = retrieveBudget > 0
+            ? await retrieveKnowledge({
+                consumerId: consumer,
+                query: options.prompt,
+                baseUrl: options.baseUrl,
+                token: options.authToken,
+                budgetTokens: retrieveBudget,
+                timeoutMs: options.timeoutMs,
+                fetchImpl: options.fetchImpl,
+                logger: log,
+            })
+            : null;
+        if (retrieved?.kept) log(`[info] knowledge: ${retrieved.kept} snippet(s), ${retrieved.tokens} token(s) of ${retrieveBudget}`);
+
         const prompt = buildPrompt({
             consumerId: consumer,
             runtimeKey,
@@ -467,6 +488,7 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             hostStep,
             maxSteps,
             taskType: options.taskType ?? flow.taskType,
+            knowledgeContext: retrieved?.block,
         });
         log(`[step ${hostStep}/${maxSteps}] worker=${current.worker.id} model=${resolution.model} adapter=${adapterName}`);
 
