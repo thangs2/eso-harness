@@ -17,6 +17,27 @@ import type { Actor } from '../../platform/registry/types.js';
 
 export type MemoryStatus = KnowledgeStatus;
 
+/** E-1 — the same type axis agentmemory keeps; a kind is queryable, not a blob. */
+export type MemoryFactType = 'fact' | 'decision' | 'preference' | 'pattern' | 'bug' | 'workflow';
+
+/** Whether a fact is in play at all — independent of who signed it. */
+export type MemoryLifecycle = 'active' | 'retired';
+
+/** Who signed it. `agent` is working memory; `human` is committed, audit-grade knowledge. */
+export type MemoryAuthority = 'agent' | 'human';
+
+/**
+ * Kinds that orient the system. An agent may record that it *saw* something (`fact`, `preference`,
+ * `pattern`, `bug`, `workflow`), but it may not mint an architecture decision or a governing
+ * workflow into live knowledge — those wait for a human signature (operator ruling 2026-11-30).
+ */
+const GATED_TYPES: ReadonlySet<MemoryFactType> = new Set<MemoryFactType>(['decision', 'workflow']);
+const MEMORY_TYPES: readonly MemoryFactType[] = ['fact', 'decision', 'preference', 'pattern', 'bug', 'workflow'];
+
+export function isGatedType(type: MemoryFactType): boolean {
+    return GATED_TYPES.has(type);
+}
+
 export interface MemoryFactInput {
     /** Stable lookup key (optional). */
     key?: string | null;
@@ -25,6 +46,17 @@ export interface MemoryFactInput {
     source: string;
     /** Consumer / role / domain scope (O-F12b is still open; opaque string here). */
     scope?: string | null;
+    /** E-1 — defaults to `fact`. */
+    type?: MemoryFactType;
+    title?: string | null;
+    /** E-1 — keywords used for recall, not full-text only. */
+    concepts?: string[];
+    /** E-1 — the files this fact talks about (memory ↔ code anchor). */
+    files?: string[];
+    /** E-1 — which sessions produced it. */
+    sessionIds?: string[];
+    /** E-1 — 0..1; a year-old fact must not weigh the same as a fresh one. */
+    strength?: number;
 }
 
 export interface MemoryFact extends ApprovalStamp {
@@ -34,20 +66,44 @@ export interface MemoryFact extends ApprovalStamp {
     text: string;
     source: string;
     scope: string | null;
+    // E-1 dimensions.
+    type: MemoryFactType;
+    title: string | null;
+    version: number;
+    isLatest: boolean;
+    concepts: string[];
+    files: string[];
+    sessionIds: string[];
+    strength: number;
+    // The four ruling columns (2026-11-30). `status` stays the signature only.
+    lifecycle: MemoryLifecycle;
+    authority: MemoryAuthority;
+    gated: boolean;
 }
 
 export interface MemoryFactFilter {
     status?: MemoryStatus;
     scope?: string | null;
+    lifecycle?: MemoryLifecycle;
+    latestOnly?: boolean;
+    type?: MemoryFactType;
 }
 
 export interface MemoryReadOptions {
     scope?: string | null;
+    /** Default `true` — a superseded version is history, not working memory. */
+    latestOnly?: boolean;
 }
 
 export interface MemoryReadResult {
     consumerId: string;
-    /** Approved facts only, each with its `source` + `approvedAt` intact. */
+    /**
+     * The facts this channel selected, each keeping its `source`, `authority` and `status` so a
+     * reader can always tell human-signed knowledge from agent-derived observation.
+     *
+     * `read` returns approved facts only (the audit channel). `working` returns everything in
+     * play and filters on `lifecycle = active`, which a rejection always clears.
+     */
     facts: MemoryFact[];
 }
 
@@ -83,7 +139,12 @@ export class InMemoryMemoryFactStore implements MemoryFactStore {
     }
 
     async save(fact: MemoryFact): Promise<void> {
-        this.facts.set(factKey(fact.consumerId, fact.id), clone(fact));
+        // `createdAt` is the record's birth and the ordering key, so it must survive an approval.
+        // `applyDecision` spreads the timestamp of the *decision* into `createdAt` (it returns
+        // `{...record}` with `status/approvedAt`, and callers historically rebuilt the stamp), so the
+        // store re-reads what it already has instead of trusting the incoming value.
+        const existing = this.facts.get(factKey(fact.consumerId, fact.id));
+        this.facts.set(factKey(fact.consumerId, fact.id), clone(existing ? { ...fact, createdAt: existing.createdAt } : fact));
     }
 
     async list(consumerId: string, filter: MemoryFactFilter = {}): Promise<MemoryFact[]> {
@@ -91,7 +152,11 @@ export class InMemoryMemoryFactStore implements MemoryFactStore {
             .filter((fact) => fact.consumerId === consumerId)
             .filter((fact) => (filter.status ? fact.status === filter.status : true))
             .filter((fact) => (filter.scope !== undefined ? fact.scope === filter.scope : true))
-            .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            .filter((fact) => (filter.lifecycle ? fact.lifecycle === filter.lifecycle : true))
+            .filter((fact) => (filter.latestOnly ? fact.isLatest : true))
+            .filter((fact) => (filter.type ? fact.type === filter.type : true))
+            // (created_at, id) — the total order the SQL adapter also uses (G-30).
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
             .map((fact) => clone(fact));
     }
 }
@@ -102,12 +167,51 @@ function requiredText(value: unknown, field: string): string {
     return text;
 }
 
+function optionalText(value: unknown): string | null {
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function textList(value: unknown): string[] {
+    if (!Array.isArray(value)) return [];
+    return value.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+}
+
+/** E-1 `type` — an unknown kind is a caller error, not something to guess at. */
+function resolveType(value: unknown): MemoryFactType {
+    if (value === undefined || value === null) return 'fact';
+    if (typeof value === 'string' && (MEMORY_TYPES as readonly string[]).includes(value)) {
+        return value as MemoryFactType;
+    }
+    fail('INVALID_STATE', `unknown memory type: ${String(value)}`);
+}
+
+/** E-1 `strength` — 0..1, default full strength; out-of-range is a caller error. */
+function resolveStrength(value: unknown): number {
+    if (value === undefined || value === null) return 1;
+    const strength = Number(value);
+    if (!Number.isFinite(strength) || strength < 0 || strength > 1) {
+        fail('INVALID_STATE', `memory strength must be within 0..1: ${String(value)}`);
+    }
+    return strength;
+}
+
 export class MemoryService {
     constructor(private readonly store: MemoryFactStore) {}
 
-    /** AC-20-1 — a new fact is recorded as `proposed`, never durable yet. */
+    /**
+     * AC-20-1 — a new fact is recorded as `status: 'proposed'` and is **not** readable through
+     * `read` (the audit channel) until a human approves it. That contract is unchanged.
+     *
+     * What is new (operator ruling 2026-11-30): a fact is *in play* from creation when its kind is
+     * not gated. `decision` and `workflow` would orient the system, so they start `retired` and
+     * only a human approval makes them `active`. `authority` follows the signature, not the
+     * lifecycle: an agent-written fact is `agent` until a human approves it.
+     */
     async propose(consumerId: string, input: MemoryFactInput, actor: Actor): Promise<MemoryFact> {
         const id = assertConsumerId(consumerId);
+        const type = resolveType(input?.type);
+        const gated = isGatedType(type);
+        const createsSignature = actor?.kind === 'operator' && !gated;
         const fact: MemoryFact = {
             id: randomUUID(),
             consumerId: id,
@@ -123,15 +227,30 @@ export class MemoryService {
             rejectedBy: null,
             rejectedAt: null,
             rejectReason: null,
+            type,
+            title: optionalText(input?.title),
+            version: 1,
+            isLatest: true,
+            concepts: textList(input?.concepts),
+            files: textList(input?.files),
+            sessionIds: textList(input?.sessionIds),
+            strength: resolveStrength(input?.strength),
+            lifecycle: gated ? 'retired' : 'active',
+            authority: createsSignature ? 'human' : 'agent',
+            gated,
         };
         await this.store.insert(fact);
         return fact;
     }
 
-    /** AC-20-2 — only a human operator moves `proposed → approved`. */
+    /**
+     * AC-20-2 — only a human operator moves `proposed → approved`; `applyDecision` is untouched.
+     * The approval is also what makes a gated fact usable and upgrades its authority.
+     */
     async approve(consumerId: string, factId: string, actor: Actor): Promise<MemoryFact> {
         const fact = await this.requireFact(consumerId, factId);
-        const approved = applyDecision(fact, 'approve', actor, new Date().toISOString());
+        const decided = applyDecision(fact, 'approve', actor, new Date().toISOString());
+        const approved: MemoryFact = { ...decided, authority: 'human', lifecycle: 'active' };
         await this.store.save(approved);
         return approved;
     }
@@ -139,7 +258,8 @@ export class MemoryService {
     /** Human rejection keeps the record for audit but never makes it durable. */
     async reject(consumerId: string, factId: string, actor: Actor, reason?: string): Promise<MemoryFact> {
         const fact = await this.requireFact(consumerId, factId);
-        const rejected = applyDecision(fact, 'reject', actor, new Date().toISOString(), reason ?? null);
+        const decided = applyDecision(fact, 'reject', actor, new Date().toISOString(), reason ?? null);
+        const rejected: MemoryFact = { ...decided, lifecycle: 'retired' };
         await this.store.save(rejected);
         return rejected;
     }
@@ -155,11 +275,37 @@ export class MemoryService {
         return this.store.list(id, filter);
     }
 
-    /** AC-20-2 postcondition — read durable knowledge back 100% intact. */
+    /**
+     * Durable knowledge — the audit channel, and its contract is unchanged: only facts a human
+     * approved, latest version only. Every entry carries `approvedBy`/`approvedAt` (AC-20-2).
+     * A consumer of `read` may keep assuming "what comes out of here was signed by a human".
+     */
     async read(consumerId: string, options: MemoryReadOptions = {}): Promise<MemoryReadResult> {
         const id = assertConsumerId(consumerId);
         const facts = await this.store.list(id, {
             status: 'approved',
+            latestOnly: options.latestOnly ?? true,
+            ...(options.scope !== undefined ? { scope: options.scope } : {}),
+        });
+        return { consumerId: id, facts };
+    }
+
+    /**
+     * Working memory — the runtime channel (operator ruling 2026-11-30, option 3).
+     *
+     * Separate from `read` on purpose: an agent needs what it just learned without waiting for a
+     * human, and `read`'s audit promise must not weaken to provide it. This returns every fact in
+     * play (`lifecycle = 'active'`, latest version), including `status: 'proposed'` entries whose
+     * `authority` is `agent`. Gated kinds (`decision`, `workflow`) only appear after approval,
+     * because approval is the only thing that activates them; rejected facts never appear.
+     *
+     * A caller that must not act on unsigned knowledge filters `authority === 'human'`.
+     */
+    async working(consumerId: string, options: MemoryReadOptions = {}): Promise<MemoryReadResult> {
+        const id = assertConsumerId(consumerId);
+        const facts = await this.store.list(id, {
+            lifecycle: 'active',
+            latestOnly: options.latestOnly ?? true,
             ...(options.scope !== undefined ? { scope: options.scope } : {}),
         });
         return { consumerId: id, facts };

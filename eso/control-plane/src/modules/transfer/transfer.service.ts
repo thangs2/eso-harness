@@ -109,7 +109,8 @@ export class InMemoryTransferStore implements TransferStore {
             .filter((proposal) => proposal.consumerId === consumerId)
             .filter((proposal) => (filter.status ? proposal.status === filter.status : true))
             .filter((proposal) => (filter.to ? proposal.to === filter.to : true))
-            .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            // (created_at, id) — same total order as the SQL adapter (G-30: ties must not depend on store).
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
             .map((proposal) => clone(proposal));
     }
 
@@ -121,7 +122,7 @@ export class InMemoryTransferStore implements TransferStore {
         return [...this.entries.values()]
             .filter((entry) => entry.consumerId === consumerId)
             .filter((entry) => (filter.to ? entry.to === filter.to : true))
-            .sort((a, b) => String(a.approvedAt).localeCompare(String(b.approvedAt)))
+            .sort((a, b) => String(a.approvedAt).localeCompare(String(b.approvedAt)) || a.id.localeCompare(b.id))
             .map((entry) => clone(entry));
     }
 }

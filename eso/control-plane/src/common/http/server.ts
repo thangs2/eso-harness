@@ -31,6 +31,7 @@ import { EvidenceScoreService } from '../../modules/evidence-score/evidence-scor
 import { EvidenceLedgerService } from '../../modules/evidence-ledger/evidence-ledger.service.js';
 import { InMemoryMemoryFactStore, MemoryService } from '../../modules/memory/memory.service.js';
 import { InMemoryTransferStore, TransferService } from '../../modules/transfer/transfer.service.js';
+import { SqlMemoryFactStore, SqlTransferStore, ensureMemorySchema } from '../../modules/store/postgres.store.js';
 import { EvidenceIngestService } from '../../modules/ingest/ingest.service.js';
 import { EvidenceCollectorService } from '../../modules/evidence-collector/evidence-collector.service.js';
 import { VerdictService } from '../../modules/verdict/verdict.service.js';
@@ -116,6 +117,15 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
             if (observationCutoff) await store.pruneObservations(consumer.id, observationCutoff);
         } catch (error) {
             console.error(`KNOWLEDGE_SCHEMA_REFRESH_FAILED:${consumer.id}:${(error as Error)?.message || error}`);
+        }
+        // G-74 — the memory/transfer tables are bootstrap-only too, so an existing consumer needs
+        // them created here. Separate try: a failure must not hide a knowledge-schema failure.
+        if (options.scoped) {
+            try {
+                await ensureMemorySchema(options.scoped, consumer.id);
+            } catch (error) {
+                console.error(`MEMORY_SCHEMA_REFRESH_FAILED:${consumer.id}:${(error as Error)?.message || error}`);
+            }
         }
     }
     if (observationCutoff) {
@@ -219,6 +229,9 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     const provisionConsumer = async (id: string, body: any) => {
         try {
             const schema = await schemaProvisioning.provision(id);
+            // G-74 — a new consumer gets the memory/transfer tables at creation, not only at the
+            // next control-plane start.
+            if (options.scoped) await ensureMemorySchema(options.scoped, id);
             await materialProvisioning.provision(id, {
                 profile: body?.profile,
                 zones: body?.zones,
@@ -590,8 +603,15 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     const evidenceLedger = new EvidenceLedgerService(store);
 
 
-    const memoryService = new MemoryService(new InMemoryMemoryFactStore());
-    const transferService = new TransferService(new InMemoryTransferStore());
+    // G-74: these two used to be `Map`-only, so a restart erased memory facts and transfer
+    // proposals. With a scoped DB (the running server) they persist in the consumer schema;
+    // without one (unit tests) the in-memory adapters still implement the same contracts.
+    const memoryService = options.scoped
+        ? new MemoryService(new SqlMemoryFactStore(options.scoped))
+        : new MemoryService(new InMemoryMemoryFactStore());
+    const transferService = options.scoped
+        ? new TransferService(new SqlTransferStore(options.scoped))
+        : new TransferService(new InMemoryTransferStore());
     const packagingService = new HarnessPackagingService(process.cwd());
     const selfUpgradeService = new SelfUpgradeService(process.cwd());
     const archQueryService = new ArchQueryService(process.cwd());
@@ -643,6 +663,11 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     });
     app.get('/api/v1/consumers/:id/memory/read', { preHandler: requireAuth }, async (request) => {
         return memoryService.read((request.params as any).id, (request.query as any) || {});
+    });
+    // Working memory — the runtime channel (ruling 2026-11-30, option 3). `read` keeps its
+    // audit meaning; an agent that needs what it just learned calls this instead.
+    app.get('/api/v1/consumers/:id/memory/working', { preHandler: requireAuth }, async (request) => {
+        return memoryService.working((request.params as any).id, (request.query as any) || {});
     });
     app.get('/api/v1/consumers/:id/memory/facts/:factId', { preHandler: requireAuth }, async (request) => {
         return memoryService.get((request.params as any).id, (request.params as any).factId);
