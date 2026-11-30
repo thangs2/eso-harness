@@ -26,6 +26,7 @@ import {
     concludeProbe,
     makeNeedles,
     type NeedleProbeResult,
+    type NeedleVerdict,
 } from '../src/context-probe';
 
 interface RunOptions {
@@ -46,8 +47,14 @@ const adapterFor = (name: string): HostAdapter | null => {
     }
 };
 
-/** Run one adapter over the sizes and classify each answer. */
-async function probe({ adapter, model, sizes, timeoutMs }: RunOptions): Promise<NeedleProbeResult[]> {
+/**
+ * Run one adapter over the sizes and classify each answer.
+ *
+ * `stopOn` implements the operator's stop condition for A2: the moment a size returns a verdict
+ * that already answers the question (`start-only` = the breaking point, `neither` = refused), the
+ * remaining sizes are not sent — the same spent calls must not grow past what was approved.
+ */
+async function probe({ adapter, model, sizes, timeoutMs, stopOn = [] as NeedleVerdict[] }: RunOptions & { stopOn?: NeedleVerdict[] }): Promise<NeedleProbeResult[]> {
     const results: NeedleProbeResult[] = [];
     for (const size of sizes) {
         const needles = makeNeedles();
@@ -55,13 +62,22 @@ async function probe({ adapter, model, sizes, timeoutMs }: RunOptions): Promise<
         const sent = prompt.length;
         const outcome = await adapter.run({ workerId: 'context-probe', model, prompt, timeoutMs });
         const unavailable = outcome.blocked;
+        // stderr is included on purpose: an invocation failure (quota, incompatible plugin, bad
+        // model id) shows up there, and it must be classified as `error`, not as `neither`.
         const verdict = classifyNeedleProbe(`${outcome.stdout}\n${outcome.stderr}`, needles, unavailable);
         results.push({
             size: sent,
             verdict,
             ...(unavailable ? { detail: outcome.detail ?? outcome.reason ?? 'adapter unavailable' } : {}),
             ...(outcome.timedOut ? { detail: `timed out after ${timeoutMs} ms` } : {}),
+            // A failure to invoke the adapter is not a measurement: record why, and stop rather
+            // than spend the remaining calls on a broken invocation.
+            ...(!outcome.ok && !unavailable && !outcome.timedOut
+                ? { detail: `adapter exited ${outcome.exitCode}: ${(outcome.stderr || outcome.stdout).slice(0, 160)}` }
+                : {}),
         });
+        if (stopOn.includes(verdict)) break;
+        if (!outcome.ok && !unavailable) break;
     }
     return results;
 }
@@ -120,7 +136,8 @@ async function main(): Promise<void> {
             .filter((value) => Number.isFinite(value) && value > 0);
         const model = argOf('--model') ?? 'auto';
         const timeoutMs = Number(argOf('--timeout-ms') ?? 180_000);
-        const results = await probe({ adapter, model, sizes, timeoutMs });
+        // Operator stop condition: a size that already answers the question ends the run.
+        const results = await probe({ adapter, model, sizes, timeoutMs, stopOn: ['start-only', 'neither'] });
         report[live] = { model, sizes, results, conclusion: concludeProbe(results) };
     } else {
         report.live = 'skipped (pass --live <adapter> to run against a real host)';

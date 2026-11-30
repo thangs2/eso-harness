@@ -92,6 +92,13 @@ describe('A1 · classification', () => {
         expect(classifyNeedleProbe('START=needle_start_aaa111', needles)).toBe('neither');
     });
 
+    it('an invocation failure is `error`, not `neither` — a quota error must not decide option B', () => {
+        const quota = 'dsh: QUOTA: Insufficient Balance (request_id: 5043...)';
+        expect(classifyNeedleProbe(`\n${quota}`, needles)).toBe('error');
+        expect(classifyNeedleProbe('error: invalid model selection (--model "auto")', needles)).toBe('error');
+        expect(classifyNeedleProbe('dsh: disabling profile plugin row "eso-hooks": Plugin x is incompatible with dsh', needles)).toBe('error');
+    });
+
     it('a blocked adapter is `unavailable`, even if its stderr mentions a needle', () => {
         expect(classifyNeedleProbe(`failure while loading ${needles.start}`, needles, true)).toBe('unavailable');
     });
@@ -118,5 +125,25 @@ describe('A1 · the conclusion decides A vs B', () => {
 
     it('no probes at all is incomplete, not a conclusion', () => {
         expect(concludeProbe([]).conclusion).toBe('incomplete');
+    });
+
+    it('every probe failing to invoke is incomplete, never `not-measurable`', () => {
+        const conclusion = concludeProbe([result(20000, 'error'), result(40000, 'error')]);
+        expect(conclusion.conclusion).toBe('incomplete');
+        expect(conclusion.detail).toContain('says nothing about truncation');
+    });
+
+    it('the failure reason is preserved, so a quota error is not mistaken for a refusal', () => {
+        const conclusion = concludeProbe([
+            { size: 20000, verdict: 'error', detail: 'dsh: QUOTA: Insufficient Balance' },
+            { size: 40000, verdict: 'error', detail: 'dsh: QUOTA: Insufficient Balance' },
+        ]);
+        expect(conclusion.conclusion).toBe('incomplete');
+        expect(conclusion.detail).toContain('QUOTA');
+    });
+
+    it('an error between two valid sizes does not erase the valid evidence', () => {
+        const conclusion = concludeProbe([result(150000, 'both'), result(300000, 'start-only'), result(600000, 'error')]);
+        expect(conclusion.conclusion).toBe('measurable');
     });
 });

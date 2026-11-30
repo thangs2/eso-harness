@@ -18,7 +18,7 @@
  * only ever runs when a caller asks for it.
  */
 
-export type NeedleVerdict = 'both' | 'start-only' | 'end-only' | 'neither' | 'unknown' | 'unavailable';
+export type NeedleVerdict = 'both' | 'start-only' | 'end-only' | 'neither' | 'unknown' | 'unavailable' | 'error';
 
 export interface NeedleProbeResult {
     size: number;
@@ -62,11 +62,29 @@ export function buildNeedlePrompt(needles: { start: string; end: string }, size:
 }
 
 /**
+ * Substrings that mean "the call never reached a model", so no answer was produced. Without this
+ * the empty stdout of a failed invocation reads as `neither`, which is the verdict that sends the
+ * ceiling decision to option B — a billing or plugin error must not decide an architecture.
+ */
+const INVOCATION_FAILURES = [
+    /insufficient balance/i,
+    /QUOTA:/,
+    /invalid model selection/i,
+    /is incompatible with dsh/i,
+    /ADAPTER_UNAVAILABLE/,
+];
+
+export function looksLikeInvocationFailure(text: string): boolean {
+    return INVOCATION_FAILURES.some((pattern) => pattern.test(String(text ?? '')));
+}
+
+/**
  * Classify what the model echoed. Case-sensitive on purpose: a needle is random uppercase text,
  * and a model restating "the first hidden token" must not be mistaken for having echoed it.
  */
 export function classifyNeedleProbe(stdout: string, needles: { start: string; end: string }, unavailable = false): NeedleVerdict {
     if (unavailable) return 'unavailable';
+    if (looksLikeInvocationFailure(stdout)) return 'error';
     if (typeof stdout !== 'string' || stdout.trim() === '') return 'unknown';
     const hasStart = stdout.includes(needles.start);
     const hasEnd = stdout.includes(needles.end);
@@ -88,8 +106,21 @@ export function classifyNeedleProbe(stdout: string, needles: { start: string; en
  */
 export type ProbeConclusion = 'measurable' | 'not-measurable' | 'incomplete';
 
+/** One sentence for every `error`-only outcome, so two spellings cannot read as two findings. */
+const NO_EVIDENCE = 'No probe reached a model, so this says nothing about truncation.';
+
 export function concludeProbe(results: NeedleProbeResult[]): { conclusion: ProbeConclusion; detail: string } {
     if (results.length === 0) return { conclusion: 'incomplete', detail: 'No probe was run.' };
+    // One branch for "no model was ever asked", whichever way it happened; everything below only
+    // sees real answers.
+    const valid = results.filter((result) => result.verdict !== 'error');
+    const failed = results.filter((result) => result.verdict === 'error');
+    if (valid.length === 0) {
+        return {
+            conclusion: 'incomplete',
+            detail: `${NO_EVIDENCE} Failed at: ${failed.map((result) => result.detail ?? `${result.size} chars`).join(', ')}.`,
+        };
+    }
     const startOnly = results.filter((result) => result.verdict === 'start-only');
     if (startOnly.length > 0) {
         const smallest = Math.min(...startOnly.map((result) => result.size));
@@ -98,6 +129,8 @@ export function concludeProbe(results: NeedleProbeResult[]): { conclusion: Probe
             detail: `Truncation is observable: the tail was cut at ${smallest} chars while the head survived. A controlled A2 measurement is possible.`,
         };
     }
+    // An `error` (quota, plugin, bad model id) means the host was never asked a question: it can
+    // neither prove nor disprove measurability, so it is reported as such and ignored here.
     const inconclusive = results.filter((result) => result.verdict === 'neither' || result.verdict === 'unknown');
     if (inconclusive.length > 0) {
         return {
