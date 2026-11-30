@@ -33,9 +33,9 @@ Body: **what it owns** · **rules** · **wire** (endpoints/tables) · **refs** (
 | Bộ | Là gì | Số |
 |---|---|---:|
 | [`01.domains/`](01.domains/00.index.md) | **ranh giới ghi** của một miền — `allowed_files` · bất biến · điều cấm | **8** |
-| [`02.capabilities/`](02.capabilities/00.index.md) | **hợp đồng** một năng lực — nó sở hữu gì · nối ở đâu · kiểm bằng gì | **9** |
+| [`02.capabilities/`](02.capabilities/00.index.md) | **hợp đồng** một năng lực — nó sở hữu gì · nối ở đâu · kiểm bằng gì | **10** |
   03.capability-wbs.md   ✅ capability ↔ work package (nối bằng chuỗi US → AC → WP, không bằng tay)
 
 ## 4. Capability specs
 
-Nine, one per analysis item: [`02.capabilities/`](02.capabilities/00.index.md).
+Ten, one per analysis item: [`02.capabilities/`](02.capabilities/00.index.md).
