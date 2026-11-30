@@ -344,3 +344,88 @@ describe('G-74 — memory + transfer persistence', () => {
         }
     });
 });
+
+/**
+ * Replay guard — the other half of the outbox. A host that buffered a write while the control plane
+ * was down resends it; the store must answer with the fact recorded earlier, never a second row.
+ * Same `ON CONFLICT … DO NOTHING` + read-back shape `insertObservation` already uses.
+ */
+describe('idempotency — a replay is not a duplicate', () => {
+    const ruling = async (store: any) => {
+        const service = new MemoryService(store);
+        const input = { text: 'buffered fact', source: 'sdlc/x.md', idempotencyKey: 'host:cursor:abc123' };
+        const first = await service.propose('idem-unit', input, agent);
+        const replay = await service.propose('idem-unit', input, agent);
+        assert.equal(replay.id, first.id, 'the replay resolves to the fact already recorded');
+        assert.equal((await service.list('idem-unit')).length, 1, 'and no second fact exists');
+        // A different key is a different fact.
+        const other = await service.propose('idem-unit', { ...input, idempotencyKey: 'host:cursor:def456' }, agent);
+        assert.notEqual(other.id, first.id);
+        assert.equal((await service.list('idem-unit')).length, 2);
+        // No key ⇒ ordinary inserts, unchanged for callers that never buffer.
+        await service.propose('idem-unit', { text: 'no key a', source: 's' }, agent);
+        await service.propose('idem-unit', { text: 'no key b', source: 's' }, agent);
+        assert.equal((await service.list('idem-unit')).length, 4);
+    };
+
+    test('SCN-IDEM-1 · in-memory adapter', async () => {
+        await ruling(new InMemoryMemoryFactStore());
+    });
+
+    qcTest('SCN-IDEM-2 · Postgres adapter (the unique index is the real guard)', async () => {
+        const BunRuntime = (globalThis as any).Bun;
+        const sql = new BunRuntime.SQL(dbUrl());
+        const consumerId = 'idem-pg';
+        try {
+            await makeConsumer(sql, consumerId);
+            const service = new MemoryService(new SqlMemoryFactStore(new BunScopedDb(sql)));
+            const input = { text: 'buffered fact', source: 'sdlc/x.md', idempotencyKey: 'host:cursor:pg-1' };
+            const first = await service.propose(consumerId, input, agent);
+            const replay = await service.propose(consumerId, input, agent);
+            assert.equal(replay.id, first.id);
+            const rows = await sql.unsafe(`SELECT count(*)::int AS n FROM "c_${consumerId}".memory_fact WHERE idempotency_key = 'host:cursor:pg-1'`);
+            assert.equal(rows[0].n, 1, 'one row in the database, not two');
+            // The stored fact keeps the key so a later replay still resolves to it.
+            assert.equal((await service.get(consumerId, first.id))?.idempotencyKey, 'host:cursor:pg-1');
+        } finally {
+            await cleanup(sql, consumerId).catch(() => undefined);
+            await sql.close();
+        }
+    });
+
+    qcTest('SCN-IDEM-3 · HTTP Idempotency-Key header replays instead of duplicating', async () => {
+        const BunRuntime = (globalThis as any).Bun;
+        const sql = new BunRuntime.SQL(dbUrl());
+        const consumerId = 'idem-http';
+        const servers: any[] = [];
+        try {
+            await makeConsumer(sql, consumerId);
+            const app = await createPlatformServer({
+                store: new BunSqlPlatformStore(sql),
+                auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
+                scoped: new BunScopedDb(sql),
+            });
+            await app.listen({ port: 0, host: '127.0.0.1' });
+            servers.push(app);
+            const base = `http://127.0.0.1:${(app.server.address() as any).port}`;
+            const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
+            const send = (key?: string) =>
+                fetch(`${base}/api/v1/consumers/${consumerId}/memory/facts`, {
+                    method: 'POST',
+                    headers: { authorization: auth, 'content-type': 'application/json', ...(key ? { 'idempotency-key': key } : {}) },
+                    body: JSON.stringify({ text: 'replayed over http', source: 'sdlc/x.md' }),
+                });
+            const first = await (await send('retry-1')).json();
+            const replay = await (await send('retry-1')).json();
+            assert.equal(replay.id, first.id, 'the same key returns the same fact');
+            const withoutKey = await (await send()).json();
+            assert.notEqual(withoutKey.id, first.id, 'no key ⇒ a new fact (unchanged behaviour)');
+            const count = await sql.unsafe(`SELECT count(*)::int AS n FROM "c_${consumerId}".memory_fact`);
+            assert.equal(count[0].n, 2);
+        } finally {
+            for (const app of servers) await app.close().catch(() => undefined);
+            await cleanup(sql, consumerId).catch(() => undefined);
+            await sql.close();
+        }
+    });
+});

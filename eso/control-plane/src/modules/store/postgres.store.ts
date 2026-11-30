@@ -125,6 +125,7 @@ function toMemoryFact(row: Row): MemoryFact {
         lifecycle: String(row.lifecycle) as MemoryLifecycle,
         authority: String(row.authority) as MemoryAuthority,
         gated: row.gated === true,
+        idempotencyKey: text(row.idempotency_key),
     };
 }
 
@@ -180,16 +181,20 @@ export class SqlMemoryFactStore implements MemoryFactStore {
         return this.db.withConsumer(consumerId, (session) => fn((sql, params) => session.query(sql, params) as Promise<Row[]>));
     }
 
-    async insert(fact: MemoryFact): Promise<void> {
-        await this.run(fact.consumerId, async (q) => {
-            await q(
+    async insert(fact: MemoryFact): Promise<{ fact: MemoryFact; created: boolean }> {
+        return this.run(fact.consumerId, async (q) => {
+            // Same shape as `insertObservation`: let the unique index decide, then read back. A
+            // replay returns the fact recorded earlier — never a second row.
+            const inserted = await q(
                 `INSERT INTO memory_fact
                  (fact_id, consumer_id, fact_key, fact_text, source, scope, status, created_by, created_at,
                   approved_by, approved_at, rejected_by, rejected_at, reject_reason,
                   memory_type, title, version, is_latest, concepts, files, session_ids, strength,
-                  lifecycle, authority, gated)
+                  lifecycle, authority, gated, idempotency_key)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
-                         $15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+                         $15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+                 ON CONFLICT (consumer_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+                 RETURNING *`,
                 [
                     fact.id, fact.consumerId, fact.key, fact.text, fact.source, fact.scope, fact.status,
                     fact.createdBy, fact.createdAt,
@@ -198,9 +203,18 @@ export class SqlMemoryFactStore implements MemoryFactStore {
                     fact.type, fact.title, fact.version, fact.isLatest,
                     JSON.stringify(fact.concepts), JSON.stringify(fact.files), JSON.stringify(fact.sessionIds),
                     fact.strength,
-                    fact.lifecycle, fact.authority, fact.gated,
+                    fact.lifecycle, fact.authority, fact.gated, fact.idempotencyKey,
                 ]
             );
+            if (inserted.length > 0) return { fact: toMemoryFact(inserted[0]), created: true };
+            const existing = await q(
+                `SELECT * FROM memory_fact WHERE consumer_id=$1 AND idempotency_key=$2`,
+                [fact.consumerId, fact.idempotencyKey]
+            );
+            if (existing.length > 0) return { fact: toMemoryFact(existing[0]), created: false };
+            // ON CONFLICT only fires on the idempotency key; reaching here means the same fact_id
+            // exists, which is a caller bug rather than a replay.
+            throw new Error(`MEMORY_FACT_ID_EXISTS:${fact.id}`);
         });
     }
 

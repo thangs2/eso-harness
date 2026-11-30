@@ -673,7 +673,12 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     });
 
     app.post('/api/v1/consumers/:id/memory/facts', { preHandler: memoryAuth }, async (request, reply) => {
-        return reply.code(201).send(await memoryService.propose((request.params as any).id, (request.body ?? {}) as any, (request as any).actor));
+        // Replay guard: a host that buffered a write resends it with the same `Idempotency-Key` (or
+        // `idempotencyKey` in the body) and gets the fact already recorded, not a duplicate.
+        const headerKey = String(request.headers['idempotency-key'] ?? '').trim();
+        const body = { ...((request.body ?? {}) as any) };
+        if (headerKey && !body.idempotencyKey) body.idempotencyKey = headerKey;
+        return reply.code(201).send(await memoryService.propose((request.params as any).id, body, (request as any).actor));
     });
     app.get('/api/v1/consumers/:id/memory/facts', { preHandler: requireAuth }, async (request) => {
         return memoryService.list((request.params as any).id, (request.query as any) || {});

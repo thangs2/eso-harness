@@ -51,6 +51,13 @@ ALTER TABLE memory_fact ADD COLUMN IF NOT EXISTS lifecycle text NOT NULL DEFAULT
 ALTER TABLE memory_fact ADD COLUMN IF NOT EXISTS authority text NOT NULL DEFAULT 'agent';
 ALTER TABLE memory_fact ADD COLUMN IF NOT EXISTS gated boolean NOT NULL DEFAULT false;
 
+-- Replay guard (an offline host resends a buffered fact with the same key).
+-- Partial unique index: rows written before this column existed (NULL key) must not collide with
+-- each other, so only non-null keys participate.
+ALTER TABLE memory_fact ADD COLUMN IF NOT EXISTS idempotency_key text;
+CREATE UNIQUE INDEX IF NOT EXISTS memory_fact_idempotency
+  ON memory_fact (consumer_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+
 -- CHECK constraints. Written without a `DO $$` block on purpose: the bootstrap is split on `;` at
 -- end-of-line, so a dollar-quoted body would be torn apart. A column constraint would instead be
 -- re-evaluated on every start against rows written by an older default, so each one is added from

@@ -57,6 +57,12 @@ export interface MemoryFactInput {
     sessionIds?: string[];
     /** E-1 — 0..1; a year-old fact must not weigh the same as a fresh one. */
     strength?: number;
+    /**
+     * Replay guard. A host that buffers a write (offline outbox) resends it with the same key;
+     * the store answers with the fact already recorded instead of creating a duplicate. Optional:
+     * a caller that omits it gets an ordinary insert, exactly as before.
+     */
+    idempotencyKey?: string | null;
 }
 
 export interface MemoryFact extends ApprovalStamp {
@@ -79,6 +85,8 @@ export interface MemoryFact extends ApprovalStamp {
     lifecycle: MemoryLifecycle;
     authority: MemoryAuthority;
     gated: boolean;
+    /** Present when the caller supplied one; the store deduplicates on it. */
+    idempotencyKey: string | null;
 }
 
 export interface MemoryFactFilter {
@@ -109,7 +117,11 @@ export interface MemoryReadResult {
 
 /** Storage contract — mirrors `PlatformStore`: async methods, no persistence assumptions. */
 export interface MemoryFactStore {
-    insert(fact: MemoryFact): Promise<void>;
+    /**
+     * Idempotent on `fact.idempotencyKey`: inserting an already-recorded key never creates a second
+     * row — it resolves to the fact that carries it and says `created: false`.
+     */
+    insert(fact: MemoryFact): Promise<{ fact: MemoryFact; created: boolean }>;
     get(consumerId: string, factId: string): Promise<MemoryFact | null>;
     save(fact: MemoryFact): Promise<void>;
     list(consumerId: string, filter?: MemoryFactFilter): Promise<MemoryFact[]>;
@@ -127,10 +139,17 @@ function factKey(consumerId: string, factId: string): string {
 export class InMemoryMemoryFactStore implements MemoryFactStore {
     private readonly facts = new Map<string, MemoryFact>();
 
-    async insert(fact: MemoryFact): Promise<void> {
+    async insert(fact: MemoryFact): Promise<{ fact: MemoryFact; created: boolean }> {
         const key = factKey(fact.consumerId, fact.id);
         if (this.facts.has(key)) fail('INVALID_STATE', `memory fact ${fact.id} already exists`);
+        if (fact.idempotencyKey) {
+            const duplicate = [...this.facts.values()].find(
+                (item) => item.consumerId === fact.consumerId && item.idempotencyKey === fact.idempotencyKey
+            );
+            if (duplicate) return { fact: clone(duplicate), created: false };
+        }
         this.facts.set(key, clone(fact));
+        return { fact: clone(fact), created: true };
     }
 
     async get(consumerId: string, factId: string): Promise<MemoryFact | null> {
@@ -258,9 +277,11 @@ export class MemoryService {
             lifecycle: gated ? 'retired' : 'active',
             authority: createsSignature ? 'human' : 'agent',
             gated,
+            idempotencyKey: optionalText(input?.idempotencyKey),
         };
-        await this.store.insert(fact);
-        return fact;
+        const stored = await this.store.insert(fact);
+        // A replay returns the fact recorded earlier, whatever decision has happened to it since.
+        return stored.fact;
     }
 
     /**
