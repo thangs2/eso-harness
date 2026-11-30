@@ -1,6 +1,6 @@
 # Deferred gaps
 
-## Index — 19 closed · 46 open
+## Index — 19 closed · 55 open
 
 The rows below carry the analysis; this table only points at them. **One source of truth:** gap
 status lives in the rows, never here. If this table and a row disagree, the row wins and this
@@ -31,14 +31,19 @@ right with the other.
 
 `G-13` · `G-18` · `G-19` · `G-20` · `G-22` · `G-29` · `G-33`
 
-### Open — 46
+And **`G-24`**, partly invalidated 2026-11-30: its deploy premise was wrong, its observation was right (see its row).
 
-`G-3`–`G-12` (10) · `G-14`–`G-17` (4) · `G-21` · `G-23`–`G-28` (6) · `G-30`–`G-32` (3) ·
-`G-34`–`G-36` (3) · `G-38`–`G-41` (4) · `G-43`–`G-45` (3) · `G-47` · `G-51` · `G-55` · `G-57` ·
-`G-60`–`G-62` (3) · `G-64`–`G-66` (3) · `G-68` · `G-72`
+### Open — 55
+
+`G-3`–`G-12` (10) · `G-14`–`G-17` (4) · `G-21` · `G-23` · `G-25`–`G-28` (4) — *`G-24` excluded, partly invalidated* · `G-30`–`G-32` (3) ·
+`G-34`–`G-36` (3) · `G-38`–`G-42` (5) · `G-43`–`G-48` (6) · `G-51` · `G-54`–`G-62` (9) ·
+`G-64`–`G-66` (3) · `G-68` · `G-72` · `G-74`–`G-76` (3)
 
 Two of them are **not defects but features**, and they block real work:
 `G-35` (no producer for judgment `requirements`) and `G-59` (the host has no retrieve step).
+
+**Three were found on 2026-11-30 while triple-checking all 8 doc folders** and each needs a decision, not a patch:
+`G-74` (memory service holds data in a `Map` — lost on restart) · `G-75` (the `refs` law has no machine check; 181 files across 10 folders use a `US-<DOMAIN>` id form nothing defines) · `G-76` (83 cross-file `§x` references name sections that do not exist).
 
 `P-3` … `P-20` are **positive findings** — things the audit confirmed are correct. They are marked
 `GOOD` in their rows and are not gaps.
@@ -127,7 +132,7 @@ would change what runs on the operator's account without being asked.
 |---|---|---|---|---|
 | ~~G-22~~ | **CLOSED by deletion** — the runner no longer exists; `host-runtime` is run explicitly (`cd host-runtime && bun test`). Historical note: its `SUITES` had no `host-runtime` entry, so `host-runtime/test/*` is not in the 573/589 baselines. `eso/cli` was in the same position until 2026-11-05. A host regression would not move those numbers | adding the suite changes the baseline and needs its own review | truthful test baseline for every host-side change | unassigned |
 | G-23 | `INV-ESO-ACTOR-ID`: the approved `sufficiency.evaluated` evidence gains `actor.id` because the shared `validateSchemaVersionAndActor` (event-contract.ts:283) requires it for **every** contract event. That is a superset of what the operator approved, recorded here rather than presented as original | — | — | recorded |
-| G-24 | The host side is **production-dark**: `judgment-client` only sends `traceId` after the host is rebuilt and redeployed. Until then `/sufficiency` calls stay traceless and no `sufficiency.evaluated` observation exists on real turns | deployment, not code | P4 on live turns | unassigned |
+| ~~G-24~~ **PARTLY INVALIDATED** (2026-11-30) | **ĐÚNG một nửa**: `/sufficiency` calls stay traceless and **`sufficiency.evaluated` = 0** on real turns — measured `select count(*) from c_fineso.knowledge_observation where event='sufficiency.evaluated'` → **0**. **SAI một nửa**: ~~`judgment-client` only sends `traceId` after the host is rebuilt and redeployed~~ — there is no build or deploy step. The host runs this repo's source directly (`bun src/cli.ts`), and `entrypoint.ts:565` already passes `traceId` into the judgment call. **The real cause of the 0 is `G-35`, not a stale deploy**: `evaluateJudgment()` runs only when `options.judgment` is set, and nothing in the FinESO flow sets it. So the observation is absent because **the gate never runs**, not because the host is old. | ~~deployment, not code~~ → **no action** (the deploy premise was wrong) | P4 on live turns — **blocked on `G-35`** | unassigned |
 | G-25 | If the `sufficiency.evaluated` payload exceeds `OBSERVATION_LIMITS.evidenceMaxBytes` (32 768) the append is rejected and swallowed (INV-ESO-DEPEND). Gaps are **not** truncated — dropping the reasons P4 exists to surface would be worse than a missing observation; the failure is visible only in the log | needs a size budget or a compact gap encoding | P4 on large turns | unassigned |
 
 ## ESO-643 (continued) — contract drifts found while building
