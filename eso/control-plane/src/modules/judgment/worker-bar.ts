@@ -30,7 +30,16 @@ export interface ParsedBarEntry {
     value?: unknown;
 }
 
-const BASIS_VALUES = ['present', 'retrieved', 'verified', 'executed'];
+/**
+ * Basis values a role bar may carry. This is the union of the two vocabularies in play, and taking
+ * only one of them silently re-ranked values: `IAM.BASIS_RANK` ranks `strict` (3) above
+ * `deterministic`/`full` (2), while requirement bases use `present|retrieved|verified|executed`.
+ * A whitelist that omitted `strict` rewrote a `strict` bar into `verified` and changed the verdict.
+ */
+const BASIS_VALUES = [
+    'present', 'retrieved', 'verified', 'executed',
+    'strict', 'deterministic', 'full', 'heuristic', 'partial', 'assumption', 'unverified', 'none',
+];
 
 function text(value: unknown): string {
     return typeof value === 'string' ? value.trim() : '';

@@ -115,8 +115,15 @@ async function resolveStoreRole(
     if (!trimmed || typeof store.knowledgeWorker !== 'function') return null;
     const worker = await store.knowledgeWorker(consumerId, trimmed);
     if (!worker || typeof worker !== 'object') return null;
-    const bar = normalizeWorkerBar(worker.bar);
-    if (!bar || bar.length === 0) return null;
+    // Same parser as the snapshot and `deriveDefaultRequirements`. `normalizeWorkerBar` kept metric
+    // bars as evidence (`{kind: audit, metric: rubric}` → `evidence_kind: 'audit'`), which produced a
+    // role bar the host could never satisfy and surfaced as `UNKNOWN_BAR audit`.
+    const bar = parseWorkerBar(worker.bar)
+        .filter((entry) => entry.kind === 'evidence')
+        .map((entry) => ({ evidence_kind: entry.subject, min_basis: entry.min_basis }));
+    // Returning null would let a client-supplied `role` take over, which is exactly the downgrade
+    // this path exists to refuse. A worker whose bar is only quality metrics still *is* the role;
+    // with an empty evidence bar `evaluateRoleSufficiency` has nothing to fail on. Keep the role.
     const name = String(worker.role || worker.name || worker.worker_id || trimmed).trim();
     return { name, bar, source: 'store' };
 }
@@ -157,11 +164,50 @@ function roleName(request: VerdictRequest, actor: Record<string, any>): string |
     return null;
 }
 
+/**
+ * G-35-c — role evidence, defaulting to what the caller already sent as `answers`.
+ *
+ * The host does not send `roleEvidence`; it sends the answers `collectLocalAnswers` verified on
+ * disk, and each of them names the evidence it proves. Leaving the role to grade against `[]`
+ * downgraded a genuinely `sufficient` verdict to `insufficient` with `MISSING_BAR role:…`, i.e. the
+ * host proved the evidence and the role check still reported it missing.
+ *
+ * Only answers that actually carry evidence count: an answer must say `exists: 'present'` (or omit
+ * it) and a basis that is not a miss; a bare "I claim it" is not role evidence.
+ */
 function roleEvidenceFor(request: VerdictRequest, actor: Record<string, any>): unknown[] {
+    // Explicit role evidence always wins. It is the caller's statement about *this role check*, and
+    // answering an explicit `basis: 'partial'` with verified answers would let a client talk its way
+    // out of a role downgrade — the exact thing this path exists to prevent.
     if (Array.isArray(request.roleEvidence)) return request.roleEvidence;
     if (Array.isArray((request.actor as any)?.evidence)) return (request.actor as any).evidence;
     if (Array.isArray(actor.evidence)) return actor.evidence;
-    return [];
+    // Only when the caller said nothing about role evidence: derive it from the answers it DID send.
+    return answersAsRoleEvidence(request.answers);
+}
+
+/** Map verified answers onto the `{ kind, basis, … }` shape `evaluateRoleSufficiency` matches on. */
+export function answersAsRoleEvidence(answers: unknown): Array<Record<string, unknown>> {
+    if (!Array.isArray(answers)) return [];
+    const evidence: Array<Record<string, unknown>> = [];
+    for (const answer of answers) {
+        if (!answer || typeof answer !== 'object') continue;
+        const record = answer as Record<string, any>;
+        const kind = String(record.requirement ?? record.evidence_kind ?? record.kind ?? '').trim();
+        if (!kind) continue;
+        const exists = record.exists === undefined ? 'present' : String(record.exists);
+        if (exists !== 'present') continue;
+        const basis = String(record.basis ?? '').trim();
+        if (!basis || basis === 'unknown' || basis === 'missing') continue;
+        evidence.push({
+            kind,
+            evidence_kind: kind,
+            basis,
+            ...(typeof record.hash === 'string' ? { hash: record.hash } : {}),
+            ...(typeof record.claim === 'string' ? { claim: record.claim } : {}),
+        });
+    }
+    return evidence;
 }
 
 const LEVEL_RANK: Record<string, number> = {
