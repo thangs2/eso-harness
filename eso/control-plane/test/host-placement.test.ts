@@ -1,3 +1,4 @@
+import { requirementsFromWorkerBar, requirementsByWorker } from '../src/modules/config-snapshot/config-snapshot.service';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -321,7 +322,10 @@ describe('ConfigSnapshotService — normalization and stable version', () => {
             assert.equal(first.hostBindings[0].hostPluginId, undefined);
             assert.deepEqual(Object.keys(first.workerPlacement[0].nativeAgent), ['cursor:cursor-agent']);
             assert.deepEqual(first.providerRouting, { work: 'md', design: 'md' });
-            assert.deepEqual(first.judgment, { enforcement: 'off' }, 'G-35 — absent config means off');
+            // G-35 — enforcement defaults to off; requirements ship per worker (empty here because
+            // the fixture workers carry no bar), and both are inside the hashed payload.
+            assert.equal(first.judgment.enforcement, 'off', 'G-35 — absent config means off');
+            assert.deepEqual(first.judgment.requirements, {}, 'no bar in the fixture ⇒ no requirements');
             assert.equal(first.hosts[0].runtimes[0].runtimeKey, 'cursor:cursor-agent');
             assert.equal(first.flow.nodes.length, 1);
             assert.ok(!JSON.stringify(first).includes('hostPluginId'), 'serialized snapshot must not expose hostPluginId');
@@ -367,5 +371,27 @@ describe('Observation retention', () => {
         const removed = await store.pruneObservations('testeso', new Date(Date.now() + 60_000).toISOString());
         assert.equal(removed, 1);
         assert.equal((await store.listObservations('testeso')).length, 0);
+    });
+});
+
+describe('G-35 · snapshot ships requirements per worker', () => {
+    it('derives requirements from a worker bar written as {kind,…}, mirroring normalizeWorkerBar', () => {
+        // FinESO writes a quality bar ({kind, metric, op, value}); reading only `evidence_kind`
+        // silently produced `{}` for every real worker.
+        const requirements = requirementsFromWorkerBar([
+            { kind: 'audit', metric: 'rubric', op: '>=', value: 85 },
+            { kind: 'audit', metric: 'critical', op: '==', value: 0 },
+            { evidence_kind: 'test_pass', min_basis: 'verified' },
+            { kind: 'audit' },
+        ]);
+        assert.deepEqual(requirements.map((entry) => entry.subject), ['audit', 'test_pass']);
+        assert.equal(requirements[0].min_basis, 'verified', 'an absent min_basis defaults to verified');
+        assert.equal(requirements[1].min_basis, 'verified');
+    });
+
+    it('a worker with no bar is absent, not empty-with-a-guess', () => {
+        assert.deepEqual(requirementsByWorker([{ id: 'worker-build', bar: [] }, { id: 'worker-audit', bar: [{ kind: 'audit' }] }]), {
+            'worker-audit': [{ subject: 'audit', asks: 'audit', min_basis: 'verified', source: 'bar', where_hint: 'worker bar (audit)' }],
+        });
     });
 });

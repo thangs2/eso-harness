@@ -119,7 +119,14 @@ export interface SnapshotPayload {
      * called; `shadow` calls it and records the verdict without blocking; `enforce` lets a block
      * verdict stop the turn. A CLI flag still overrides this for a single run.
      */
-    judgment?: { enforcement?: 'off' | 'shadow' | 'enforce' };
+    judgment?: {
+        enforcement?: 'off' | 'shadow' | 'enforce';
+        /**
+         * G-35 — the evidence bar per worker, as ESO derived it. The host collects answers for the
+         * worker it is about to run, so the gate grades against what the host actually looked at.
+         */
+        requirements?: Record<string, Array<{ subject: string; asks?: string; min_basis?: string; source?: string; where_hint?: string }>>;
+    };
 }
 
 export interface ConfigSnapshot extends SnapshotPayload {

@@ -116,7 +116,12 @@ describe('Phase 2 judgment service', () => {
         );
     });
 
-    it('derives requirements from store worker bar and knowledge docs when requirements is omitted', async () => {
+    it('derives requirements from the store worker bar ONLY — knowledge docs are not requirements', async () => {
+        // G-35 step 2. This test used to assert that a knowledge doc (`AGENTS.md`) was turned into a
+        // requirement with `source: 'declared'`. Measured on `fineso`, that branch turned whatever 20
+        // rows the store returned first into requirements the host had never been told to collect —
+        // one real turn produced 19 `UNKNOWN_DECLARED` gaps. The bar is now the only source, so a
+        // doc answer that arrives anyway is simply not required.
         const { service, store } = await fixture();
         store.knowledgeWorker = async (_consumerId: string, workerId: string) => {
             if (workerId !== 'worker-build') return null;
@@ -127,6 +132,7 @@ describe('Phase 2 judgment service', () => {
                 bar: [{ evidence_kind: 'test_pass', min_basis: 'verified' }],
             };
         };
+        // A store that would happily hand back docs: it must not be consulted for requirements.
         store.knowledgeDocs = async () => [
             { doc_id: 'doc-law', path: 'AGENTS.md', type: 'law', status: 'active', title: 'Workspace Law' },
         ];
@@ -144,11 +150,27 @@ describe('Phase 2 judgment service', () => {
         assert.equal(result.verdict.level, 'sufficient');
         assert.equal(result.decision, 'allow');
         assert.equal(result.wouldBlock, false);
-        assert.equal(result.verdict.requirements.length, 2);
+        assert.equal(result.verdict.requirements.length, 1, 'only the bar contributes a requirement');
         assert.equal(result.verdict.requirements[0].subject, 'test_pass');
         assert.equal(result.verdict.requirements[0].source, 'bar');
-        assert.equal(result.verdict.requirements[1].subject, 'AGENTS.md');
-        assert.equal(result.verdict.requirements[1].source, 'declared');
+        assert.equal(
+            result.verdict.requirements.some((requirement: any) => requirement.source === 'declared'),
+            false,
+            'no knowledge doc may be promoted to a requirement'
+        );
+    });
+
+    it('a worker with an empty bar derives zero requirements — no failure, no invention', async () => {
+        const { service, store } = await fixture();
+        store.knowledgeWorker = async (_consumerId: string, workerId: string) => {
+            if (workerId !== 'worker-build') return null;
+            return { worker_id: 'worker-build', name: 'Worker Build', role: 'builder', bar: [] };
+        };
+        store.knowledgeDocs = async () => [
+            { doc_id: 'doc-law', path: 'AGENTS.md', type: 'law', status: 'active', title: 'Workspace Law' },
+        ];
+        const result = await service.evaluate('judgment-consumer', { workerId: 'worker-build', answers: [] }, operator);
+        assert.deepEqual(result.verdict.requirements, []);
     });
 
     it('keeps explicit empty requirements: [] as cannot-judge even when worker bar exists', async () => {

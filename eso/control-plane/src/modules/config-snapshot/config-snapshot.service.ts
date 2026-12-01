@@ -78,6 +78,70 @@ function readJev(config: any): any {
  */
 export type JudgmentEnforcement = 'off' | 'shadow' | 'enforce';
 
+/** One requirement as the host needs it: what to look for, where, and how strong the answer must be. */
+export interface SnapshotRequirement {
+    subject: string;
+    asks: string;
+    min_basis: string;
+    source: string;
+    where_hint: string;
+}
+
+/**
+ * G-35 step 2 — the requirements for one worker, derived **once** and shipped to the host so it can
+ * collect answers for exactly what the gate will grade.
+ *
+ * This is the same shape `deriveDefaultRequirements` produces on the server from `worker.bar`, and
+ * it is the *only* source: the "first 20 knowledge docs" branch that used to pad an empty bar was
+ * removed, because it turned arbitrary rows into requirements the host never saw (19
+ * `UNKNOWN_DECLARED` gaps on a real `fineso` turn). An empty bar yields an empty list — honest.
+ */
+export function requirementsFromWorkerBar(bar: unknown): SnapshotRequirement[] {
+    if (!Array.isArray(bar)) return [];
+    const seen = new Set<string>();
+    const requirements: SnapshotRequirement[] = [];
+    for (const item of bar) {
+        // MUST mirror `normalizeWorkerBar` in judgment.service.ts, including the `kind` fallback:
+        // a FinESO worker bar is written as `{kind, metric, op, value}` (a quality bar), and reading
+        // only `evidence_kind` made every real worker derive zero requirements — the snapshot
+        // shipped `{}` while the server's own path saw four workers with a bar.
+        const entry = (item ?? {}) as Record<string, unknown>;
+        const subject = typeof entry.evidence_kind === 'string' && entry.evidence_kind.trim()
+            ? entry.evidence_kind.trim()
+            : (typeof entry.kind === 'string' && entry.kind.trim() ? entry.kind.trim() : '');
+        if (!subject || seen.has(subject)) continue;
+        seen.add(subject);
+        const rawBasis = typeof entry.min_basis === 'string' && entry.min_basis.trim()
+            ? entry.min_basis.trim()
+            : (typeof entry.minBasis === 'string' && entry.minBasis.trim() ? entry.minBasis.trim() : 'verified');
+        const minBasis = ['present', 'retrieved', 'verified', 'executed'].includes(rawBasis) ? rawBasis : 'verified';
+        requirements.push({
+            subject,
+            asks: subject,
+            min_basis: minBasis,
+            source: 'bar',
+            where_hint: `worker bar (${subject})`,
+        });
+    }
+    return requirements;
+}
+
+/**
+ * Requirements per worker, keyed by `workerId`. The snapshot is per runtime, not per worker — one
+ * document serves every worker the flow may select — so the host picks the entry for the worker it
+ * is about to run. A worker with no bar is absent rather than empty-with-a-guess.
+ */
+export function requirementsByWorker(workers: any[]): Record<string, SnapshotRequirement[]> {
+    const byWorker: Record<string, SnapshotRequirement[]> = {};
+    for (const worker of Array.isArray(workers) ? workers : []) {
+        const id = typeof worker?.id === 'string' ? worker.id.trim() : '';
+        if (!id) continue;
+        const requirements = requirementsFromWorkerBar(worker?.bar);
+        if (requirements.length > 0) byWorker[id] = requirements;
+    }
+    return byWorker;
+}
+
 export function readJudgmentEnforcement(settings: any): JudgmentEnforcement {
     const raw = settings?.judgment?.enforcement;
     return raw === 'shadow' || raw === 'enforce' ? raw : 'off';
@@ -180,7 +244,14 @@ export class ConfigSnapshotService {
             providerRouting: settings?.knowledge?.providers?.routing ?? {},
             // G-35 — resolved here so every host reads the same switch from one document. The CLI
             // may still override it for a single run; this is the default a turn inherits.
-            judgment: { enforcement: readJudgmentEnforcement(settings) },
+            //
+            // `requirements` ships the evidence bar per worker so the host collects answers for
+            // exactly what the gate will grade. Without it the host guessed (it collected only
+            // AGENTS.md) while the server graded against requirements the host never saw.
+            judgment: {
+                enforcement: readJudgmentEnforcement(settings),
+                requirements: requirementsByWorker(Array.isArray(workerConfig?.workers) ? workerConfig.workers : []),
+            },
         };
         return {
             version: snapshotVersion(payload),

@@ -562,8 +562,14 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             const enforcement = judgmentOptions.enforcement ?? 'shadow';
             let resolvedAnswers = judgmentOptions.answers;
             if (resolvedAnswers === undefined) {
-                const reqTargets: RequirementTarget[] = Array.isArray(judgmentOptions.requirements)
-                    ? judgmentOptions.requirements
+                // G-35 — when the run carries no explicit requirements, use the bar ESO shipped for
+                // THIS worker. The host used to fall through to `[]` and collect only AGENTS.md while
+                // the server graded against requirements it had invented; now both sides read the
+                // same list, and a worker with no bar legitimately grades against nothing.
+                const shipped = snapshot.judgment?.requirements?.[current.worker.id];
+                const requirementsSource = judgmentOptions.requirements ?? shipped;
+                const reqTargets: RequirementTarget[] = Array.isArray(requirementsSource)
+                    ? requirementsSource
                           .filter((it): it is Record<string, unknown> => Boolean(it) && typeof it === 'object')
                           .map((item) => ({
                               subject: typeof item.subject === 'string' ? item.subject : '',

@@ -236,33 +236,13 @@ async function deriveDefaultRequirements(
         }
     }
 
-    const declared: Array<{ subject: string; asks: string; min_basis: string; source: 'declared'; where_hint: string }> = [];
-    if (typeof store.knowledgeDocs === 'function') {
-        try {
-            const docs = await store.knowledgeDocs(consumerId, undefined, 20);
-            if (Array.isArray(docs)) {
-                for (const doc of docs) {
-                    if (!doc || typeof doc !== 'object') continue;
-                    const status = typeof doc.status === 'string' ? doc.status.trim().toLowerCase() : '';
-                    if (status === 'retired' || status === 'deprecated') continue;
-                    const subject = String(doc.path || doc.doc_id || '').trim();
-                    if (!subject || seenSubjects.has(subject)) continue;
-                    seenSubjects.add(subject);
-                    declared.push({
-                        subject,
-                        asks: String(doc.title || doc.type || 'contract').trim() || 'contract',
-                        min_basis: normalizeRequirementBasis(doc.min_basis, 'retrieved'),
-                        source: 'declared',
-                        where_hint: subject,
-                    });
-                }
-            }
-        } catch {
-            // Knowledge index may not be provisioned yet; fail closed via remaining derived requirements.
-        }
-    }
-
-    return deriveRequirements({ bar, declared, blast: [] });
+    // G-35 step 2 — the "first 20 knowledge docs" branch is gone. It sampled whatever the store
+    // happened to return first and turned each into a requirement the host was never told to
+    // collect: measured on `fineso`, one turn produced **19 `UNKNOWN_DECLARED` gaps** against paths
+    // like `agents/instructions.md`. That is not a sufficiency judgement, it is a judgement of which
+    // 20 rows sort first. Requirements now come from what actually defines this worker's evidence
+    // (its `bar`) — an empty bar means "no requirement", which is honest, not a failure.
+    return deriveRequirements({ bar, declared: [], blast: [] });
 }
 
 /** ESO-643 — `ObservationService.ingest` requires `runtimeKey` = `<hostId>:<runtimeId>`. */
