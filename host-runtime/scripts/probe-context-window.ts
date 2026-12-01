@@ -106,6 +106,52 @@ class MockAdapter implements HostAdapter {
     }
 }
 
+/**
+ * Resolve the model the way the product does — from the ESO config snapshot, never from a default
+ * typed into this script:
+ *
+ *   placement.modelTier (every worker's tier, from the snapshot) → hostRuntime.modelTiers[tier].model
+ *   → hostRuntime.defaultModel
+ *
+ * `resolveModel` is the same function `entrypoint` uses, so the probe asks the model the host would
+ * actually run for this worker. Passing `--model` still wins (it is the documented explicit
+ * override), but it is no longer the way to pick one.
+ */
+async function modelFromEsoConfig(hostId: string, runtimeId: string, consumerId: string): Promise<{ model: string; source: string; tier: string | null; workerId: string }> {
+    const { resolveModel } = await import('../src/model-resolver');
+    const baseUrl = process.env.ESO_BASE_URL || 'http://127.0.0.1:8787';
+    const snapshotUrl = `${baseUrl.replace(/\/+$/, '')}/api/v1/consumers/${encodeURIComponent(consumerId)}/config-snapshot?runtimeKey=${encodeURIComponent(`${hostId}:${runtimeId}`)}`;
+    const response = await fetch(snapshotUrl, {
+        headers: process.env.ESO_HOST_TOKEN ? { authorization: `Bearer ${process.env.ESO_HOST_TOKEN}` } : {},
+    });
+    if (!response.ok) throw new Error(`config-snapshot answered ${response.status}; pass --model or set ESO_HOST_TOKEN`);
+    const snapshot: any = await response.json();
+    const host = (snapshot.hosts ?? []).find((entry: any) => (entry.hostId ?? entry.host_id) === hostId);
+    const runtime = (host?.runtimes ?? []).find((entry: any) => (entry.runtimeId ?? entry.runtime_id) === runtimeId);
+    // Every worker carries its own `models[runtimeKey]` in the ESO config, so "the model" depends on
+    // which worker is being probed. Default to the lead worker when the caller does not name one,
+    // and report the worker in the output so a number is never detached from whose model it is.
+    const placements = snapshot.workerPlacement ?? [];
+    const workerId = process.env.ESO_PROBE_WORKER || 'worker-build';
+    const placement = placements.find((entry: any) => entry.workerId === workerId) ?? placements[0] ?? null;
+    const resolution = resolveModel({
+        runtime: runtime ? { ...runtime, modelTiers: runtime.modelTiers ?? runtime.model_tiers, defaultModel: runtime.defaultModel ?? runtime.default_model } : null,
+        placement,
+        runtimeKey: `${hostId}:${runtimeId}`,
+    });
+    return { model: resolution.model, source: resolution.source, tier: resolution.tier, workerId: placement?.workerId ?? '(none)' } as any;
+}
+
+const RUNTIME_IDS: Record<string, string> = { agy: 'agy', cursor: 'cursor-agent', dsh: 'main-chat', 'main-chat': 'main-chat' };
+
+/**
+ * Whether the adapter can hand a model to its runtime. `agy` and `cursor` take `--model`; `dsh`
+ * headless does not (`dsh --profile headless --help`, measured 2026-12-01).
+ */
+export function adapterSupportsModel(adapter: string): boolean {
+    return adapter !== 'dsh' && adapter !== 'main-chat';
+}
+
 function argOf(flag: string): string | undefined {
     const index = process.argv.indexOf(flag);
     return index >= 0 ? process.argv[index + 1] : undefined;
@@ -134,11 +180,45 @@ async function main(): Promise<void> {
             .split(',')
             .map((value) => Number(value.trim()))
             .filter((value) => Number.isFinite(value) && value > 0);
-        const model = argOf('--model') ?? 'auto';
+        // `dsh` has no `--model` flag (`dsh --profile headless --help` lists none), so a model can
+        // be described but not commanded there. Say that instead of printing a model name that the
+        // runtime never received.
+        const adapterAppliesModel = adapterSupportsModel(live);
+        const explicitModel = argOf('--model') ?? '';
+        if (explicitModel && !adapterAppliesModel) {
+            throw new Error(
+                `--model was given for "${live}", but that adapter cannot pass a model to the runtime (dsh headless has no --model flag). ` +
+                    'The model is owned by the DSH profile; drop --model and read the profile instead.'
+            );
+        }
+        let model = explicitModel;
+        let modelSource = 'explicit';
+        let tier: string | null = null;
+        let workerId = '(explicit model)';
+        if (!model) {
+            const consumerId = argOf('--consumer') ?? 'fineso';
+            const resolved = await modelFromEsoConfig(live, RUNTIME_IDS[live] ?? live, consumerId);
+            model = resolved.model;
+            modelSource = resolved.source;
+            tier = resolved.tier;
+            workerId = resolved.workerId;
+        }
         const timeoutMs = Number(argOf('--timeout-ms') ?? 180_000);
         // Operator stop condition: a size that already answers the question ends the run.
         const results = await probe({ adapter, model, sizes, timeoutMs, stopOn: ['start-only', 'neither'] });
-        report[live] = { model, sizes, results, conclusion: concludeProbe(results) };
+        report[live] = {
+            model,
+            modelSource,
+            // False for adapters that cannot command a model: the name above describes the ESO
+            // config, it is not what the runtime ran.
+            modelApplied: adapterAppliesModel,
+            ...(adapterAppliesModel ? {} : { modelNote: 'model is owned by the DSH profile; ESO config describes it, it does not apply it' }),
+            workerId,
+            tier,
+            sizes,
+            results,
+            conclusion: concludeProbe(results),
+        };
     } else {
         report.live = 'skipped (pass --live <adapter> to run against a real host)';
     }

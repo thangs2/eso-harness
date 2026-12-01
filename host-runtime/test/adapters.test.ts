@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { CURSOR_AGENT_ENV_VAR, CursorAdapter, cursorAgentCandidates } from '../src/adapters/cursor';
 import { AGY_ENV_VAR, AgyAdapter, agyEffortArgs } from '../src/adapters/agy';
+import { DEFAULT_MAIN_CHAT_PROFILE, MAIN_CHAT_ENV_VAR, MAIN_CHAT_PROFILE_ENV_VAR, MainChatAdapter } from '../src/adapters/main-chat';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { sanitizeChildEnv, spawnProcess } from '../src/adapters/types';
 
 const request = {
@@ -103,6 +107,65 @@ describe('agy adapter', () => {
         const result = await adapter.run(request);
         expect(result.blocked).toBe(true);
         expect(result.reason).toBe('ADAPTER_UNAVAILABLE');
+    });
+});
+
+describe('main-chat (dsh) adapter', () => {
+    it('defaults to the headless profile and passes it before the policy and the prompt', async () => {
+        const adapter = new MainChatAdapter({ env: { [MAIN_CHAT_ENV_VAR]: '/bin/echo', PATH: '' }, homeDir: '/nonexistent' });
+        expect(adapter.resolve()).toBe('/bin/echo');
+        const result = await adapter.run(request);
+        expect(result.ok).toBe(true);
+        expect(result.profile).toBe(DEFAULT_MAIN_CHAT_PROFILE);
+        expect(result.command).toEqual(['/bin/echo', '--profile', 'headless', '--approval-policy', 'never', '<prompt>']);
+        expect(result.stdout).toContain('--profile headless --approval-policy never');
+    });
+
+    it('honours a profile from the request, then the adapter option, then the env', async () => {
+        const base = { env: { [MAIN_CHAT_ENV_VAR]: '/bin/echo', PATH: '' }, homeDir: '/nonexistent' };
+        const fromRequest = await new MainChatAdapter(base).run({ ...request, profile: 'desk' } as any);
+        expect(fromRequest.profile).toBe('desk');
+        const fromOption = await new MainChatAdapter({ ...base, profile: 'opted' }).run(request);
+        expect(fromOption.profile).toBe('opted');
+        const fromEnv = await new MainChatAdapter({ ...base, env: { ...base.env, [MAIN_CHAT_PROFILE_ENV_VAR]: 'envd' } }).run(request);
+        expect(fromEnv.profile).toBe('envd', 'the env override beats the built-in default');
+        // Precedence: request wins over option, option wins over env.
+        const all = await new MainChatAdapter({ ...base, profile: 'opted', env: { ...base.env, [MAIN_CHAT_PROFILE_ENV_VAR]: 'envd' } }).run({ ...request, profile: 'from-request' } as any);
+        expect(all.profile).toBe('from-request');
+    });
+
+    it('never passes a model and says so — dsh headless has no --model flag', async () => {
+        const adapter = new MainChatAdapter({ env: { [MAIN_CHAT_ENV_VAR]: '/bin/echo', PATH: '' }, homeDir: '/nonexistent' });
+        const result = await adapter.run({ ...request, model: 'deepseek-ai/DeepSeek-V4.1-Flash-1017' });
+        expect(result.modelApplied).toBe(false);
+        expect(result.command?.join(' ')).not.toContain('--model');
+        expect(result.stdout).not.toContain('DeepSeek-V4.1');
+    });
+
+    it('does not read ~/.dsh/.credentials.yaml — credentials belong to DSH', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'dsh-cred-'));
+        // A credentials file that would be impossible to miss if the adapter still read it.
+        writeFileSync(
+            join(dir, '.credentials.yaml'),
+            'DEEPSEEK_API_KEY: sk-should-never-be-read\n',
+            'utf8'
+        );
+        const homeDir = dir;
+        mkdirSync(join(homeDir, '.dsh'), { recursive: true });
+        writeFileSync(join(homeDir, '.dsh', '.credentials.yaml'), 'DEEPSEEK_API_KEY: sk-should-never-be-read\n', 'utf8');
+        const adapter = new MainChatAdapter({ env: { [MAIN_CHAT_ENV_VAR]: '/bin/echo', PATH: '' }, homeDir });
+        const result = await adapter.run({ ...request, env: { PATH: '' } });
+        expect(result.ok).toBe(true);
+        expect(result.stdout.includes('sk-should-never-be-read')).toBe(false);
+        expect(result.stderr.includes('sk-should-never-be-read')).toBe(false);
+    });
+
+    it('blocks when dsh cannot be found', async () => {
+        const adapter = new MainChatAdapter({ env: { [MAIN_CHAT_ENV_VAR]: '/nonexistent/dsh', PATH: '' }, homeDir: '/nonexistent' });
+        const result = await adapter.run(request);
+        expect(result.blocked).toBe(true);
+        expect(result.reason).toBe('ADAPTER_UNAVAILABLE');
+        expect(String(result.detail)).toContain(MAIN_CHAT_ENV_VAR);
     });
 });
 

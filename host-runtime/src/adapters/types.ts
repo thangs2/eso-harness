@@ -15,7 +15,10 @@ export type AdapterName = 'dry' | 'cursor' | 'agy' | 'main-chat';
 
 export interface AdapterRequest {
     workerId: string;
+    /** The model the host resolved from ESO config. Adapters that cannot apply one must say so. */
     model: string;
+    /** Profile to boot, for adapters that run inside a multi-profile CLI (DSH). */
+    profile?: string;
     /** Placement effort (from modelTiers); only adapters that support a flag may use it. */
     effort?: string;
     prompt: string;
@@ -38,6 +41,13 @@ export interface AdapterResult {
     dry: boolean;
     reason?: string;
     detail?: string;
+    /** Profile actually booted, for adapters that take one (DSH). */
+    profile?: string;
+    /**
+     * False when the request named a model the adapter could not pass to the runtime, so the model
+     * that actually ran is the profile's, not ESO's. Reported rather than implied.
+     */
+    modelApplied?: boolean;
 }
 
 export interface HostAdapter {

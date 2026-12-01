@@ -3,9 +3,19 @@
  *
  * The host owns execution: this spawns the locally installed DSH CLI in headless mode.
  * It is used only after provider adapters are exhausted (quota/auth/transport).
+ *
+ * TWO LIMITS this adapter states rather than hides (measured 2026-12-01):
+ *
+ *   1. **The model is owned by the DSH profile.** `dsh --profile headless --help` has no `--model`
+ *      flag, so `request.model` is NOT passed and NOT applied. ESO's config still names a model for
+ *      `dsh:main-chat`; that entry describes what the profile is expected to run, it does not
+ *      command it. `modelApplied: false` is reported back so a caller cannot mistake description
+ *      for control.
+ *   2. **Credentials belong to DSH.** The CLI resolves its own provider keys from its profile and
+ *      credential store; this adapter no longer reads `~/.dsh/.credentials.yaml`. A missing key is
+ *      DSH's `MISSING_CREDENTIAL` on stderr, which is the honest signal.
  */
 
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AdapterRequest, AdapterResult, ExecutableAdapterOptions, HostAdapter } from './types';
 import { DEFAULT_TIMEOUT_MS, blockedResult, resolveExecutable, sanitizeChildEnv, spawnProcess } from './types';
@@ -16,25 +26,34 @@ export function mainChatCandidates(homeDir: string): string[] {
     return [join(homeDir, '.local', 'bin', 'dsh')];
 }
 
-/** The DSH desktop stores model keys in ~/.dsh/.credentials.yaml refs. Never log this value. */
-function resolveDeepSeekKey(homeDir: string): string {
-    const fromEnv = (process.env.DEEPSEEK_API_KEY ?? '').trim();
-    if (fromEnv) return fromEnv;
-    try {
-        const text = readFileSync(join(homeDir, '.dsh', '.credentials.yaml'), 'utf8');
-        const match = text.match(/^\s*DEEPSEEK_API_KEY:\s*(.+)$/m);
-        return (match?.[1] ?? '').trim().replace(/^['"]|['"]$/g, '');
-    } catch {
-        return '';
-    }
+/** Profile the adapter boots. Overridable per call, per adapter, per env — never hard-coded only. */
+export const MAIN_CHAT_PROFILE_ENV_VAR = 'ESO_MAIN_CHAT_PROFILE';
+export const DEFAULT_MAIN_CHAT_PROFILE = 'headless';
+
+export interface MainChatAdapterOptions extends ExecutableAdapterOptions {
+    profile?: string;
+    /** The env the child is spawned with; kept separate so tests can pass a clean one. */
+    requestEnv?: Record<string, string | undefined>;
 }
 
 export class MainChatAdapter implements HostAdapter {
     readonly name = 'main-chat';
-    private readonly options: ExecutableAdapterOptions;
+    private readonly options: MainChatAdapterOptions;
 
-    constructor(options: ExecutableAdapterOptions = {}) {
+    constructor(options: MainChatAdapterOptions = {}) {
         this.options = options;
+    }
+
+    /** Resolution order: request → adapter option → env → `headless`. */
+    profileFor(request?: AdapterRequest): string {
+        const fromRequest = (request as (AdapterRequest & { profile?: string }) | undefined)?.profile;
+        const candidate = [
+            fromRequest,
+            this.options.profile,
+            this.options.env?.[MAIN_CHAT_PROFILE_ENV_VAR],
+            this.options.requestEnv?.[MAIN_CHAT_PROFILE_ENV_VAR],
+        ].find((value) => typeof value === 'string' && value.trim());
+        return (candidate as string | undefined)?.trim() || DEFAULT_MAIN_CHAT_PROFILE;
     }
 
     resolve(): string | null {
@@ -57,16 +76,21 @@ export class MainChatAdapter implements HostAdapter {
                 detail: `dsh not found (checked ${MAIN_CHAT_ENV_VAR}, PATH and ~/.local/bin)`,
             });
         }
-        const args = ['--profile', 'headless', '--approval-policy', 'never', request.prompt];
-        const deepseekKey = resolveDeepSeekKey(this.options.homeDir ?? process.env.HOME ?? '');
+        const profile = this.profileFor(request);
+        const args = ['--profile', profile, '--approval-policy', 'never', request.prompt];
+        // No model and no key are injected: `dsh` has no `--model` flag, and it resolves its own
+        // provider credentials. Whatever key the CLI needs must come from its own store — passing
+        // one from here would be this adapter playing provider, which is not its job.
         const result = await spawnProcess(executable, args, {
             cwd: request.cwd,
-            env: sanitizeChildEnv({ ...(request.env ?? this.options.env ?? process.env), DSH_SKIP_MEMORY: '1', ...(deepseekKey ? { DEEPSEEK_API_KEY: deepseekKey } : {}) }),
+            env: sanitizeChildEnv({ ...(request.env ?? this.options.env ?? process.env), DSH_SKIP_MEMORY: '1' }),
             timeoutMs: request.timeoutMs || DEFAULT_TIMEOUT_MS,
         });
         return {
             adapter: this.name,
-            command: [executable, '--profile', 'headless', '--approval-policy', 'never', '<prompt>'],
+            command: [executable, '--profile', profile, '--approval-policy', 'never', '<prompt>'],
+            profile,
+            modelApplied: false,
             ok: result.ok,
             exitCode: result.exitCode,
             stdout: result.stdout,
