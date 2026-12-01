@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { DEFAULT_POLICIES } from '../boundaries/boundary-policy.service.js';
+import { parseWorkerBar } from '../judgment/worker-bar.js';
 import { join } from 'node:path';
 
 import { PlatformError } from '../../platform/registry/errors.js';
@@ -97,30 +98,22 @@ export interface SnapshotRequirement {
  * `UNKNOWN_DECLARED` gaps on a real `fineso` turn). An empty bar yields an empty list — honest.
  */
 export function requirementsFromWorkerBar(bar: unknown): SnapshotRequirement[] {
-    if (!Array.isArray(bar)) return [];
+    // Same parser the server grades with (`modules/judgment/worker-bar.ts`), and the same rule:
+    // only evidence bars travel to the host. A metric bar is a quality threshold ESO measures on
+    // the turn's outcome — shipping it asked the host to collect something that does not exist
+    // before the turn runs.
     const seen = new Set<string>();
     const requirements: SnapshotRequirement[] = [];
-    for (const item of bar) {
-        // MUST mirror `normalizeWorkerBar` in judgment.service.ts, including the `kind` fallback:
-        // a FinESO worker bar is written as `{kind, metric, op, value}` (a quality bar), and reading
-        // only `evidence_kind` made every real worker derive zero requirements — the snapshot
-        // shipped `{}` while the server's own path saw four workers with a bar.
-        const entry = (item ?? {}) as Record<string, unknown>;
-        const subject = typeof entry.evidence_kind === 'string' && entry.evidence_kind.trim()
-            ? entry.evidence_kind.trim()
-            : (typeof entry.kind === 'string' && entry.kind.trim() ? entry.kind.trim() : '');
-        if (!subject || seen.has(subject)) continue;
-        seen.add(subject);
-        const rawBasis = typeof entry.min_basis === 'string' && entry.min_basis.trim()
-            ? entry.min_basis.trim()
-            : (typeof entry.minBasis === 'string' && entry.minBasis.trim() ? entry.minBasis.trim() : 'verified');
-        const minBasis = ['present', 'retrieved', 'verified', 'executed'].includes(rawBasis) ? rawBasis : 'verified';
+    for (const entry of parseWorkerBar(bar)) {
+        if (entry.kind !== 'evidence') continue;
+        if (seen.has(entry.subject)) continue;
+        seen.add(entry.subject);
         requirements.push({
-            subject,
-            asks: subject,
-            min_basis: minBasis,
+            subject: entry.subject,
+            asks: entry.subject,
+            min_basis: entry.min_basis,
             source: 'bar',
-            where_hint: `worker bar (${subject})`,
+            where_hint: `worker bar (${entry.subject})`,
         });
     }
     return requirements;

@@ -1,4 +1,5 @@
 import { requirementsFromWorkerBar, requirementsByWorker } from '../src/modules/config-snapshot/config-snapshot.service';
+import { parseWorkerBar } from '../src/modules/judgment/worker-bar';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -375,18 +376,34 @@ describe('Observation retention', () => {
 });
 
 describe('G-35 · snapshot ships requirements per worker', () => {
-    it('derives requirements from a worker bar written as {kind,…}, mirroring normalizeWorkerBar', () => {
-        // FinESO writes a quality bar ({kind, metric, op, value}); reading only `evidence_kind`
-        // silently produced `{}` for every real worker.
+    it('a metric bar is NOT a pre-execution requirement; an evidence bar is', () => {
+        // G-35-b: {kind: audit, metric: rubric, op: '>=', value: 85} is a quality threshold measured
+        // on the turn's outcome. Shipping it to the host asked for evidence that cannot exist before
+        // the worker runs, and the real fineso turn answered `cannot-judge` because of it.
         const requirements = requirementsFromWorkerBar([
             { kind: 'audit', metric: 'rubric', op: '>=', value: 85 },
             { kind: 'audit', metric: 'critical', op: '==', value: 0 },
             { evidence_kind: 'test_pass', min_basis: 'verified' },
-            { kind: 'audit' },
+            { kind: 'upstream_spec' },
+            { evidence_kind: '   ' },
         ]);
-        assert.deepEqual(requirements.map((entry) => entry.subject), ['audit', 'test_pass']);
-        assert.equal(requirements[0].min_basis, 'verified', 'an absent min_basis defaults to verified');
-        assert.equal(requirements[1].min_basis, 'verified');
+        assert.deepEqual(requirements.map((entry) => entry.subject), ['test_pass', 'upstream_spec'], 'only evidence bars travel');
+        assert.equal(requirements[0].min_basis, 'verified');
+        assert.equal(requirements[1].min_basis, 'verified', 'an absent min_basis defaults to verified');
+    });
+
+    it('the parser separates the two bar shapes, so the two readers cannot disagree', () => {
+        const parsed = parseWorkerBar([
+            { kind: 'audit', metric: 'rubric', op: '>=', value: 85 },
+            { evidence_kind: 'test_pass', min_basis: 'present' },
+        ]);
+        assert.deepEqual(parsed.map((entry) => [entry.kind, entry.subject, entry.min_basis]), [
+            ['metric', 'audit', 'verified'],
+            ['evidence', 'test_pass', 'present'],
+        ]);
+        assert.equal(parsed[0].metric, 'rubric');
+        assert.equal(parsed[0].op, '>=');
+        assert.equal(parsed[0].value, 85);
     });
 
     it('a worker with no bar is absent, not empty-with-a-guess', () => {

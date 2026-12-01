@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { judgeSufficiency } from '../../../../core/src/judge.mjs';
 import { deriveRequirements } from '../../../../core/src/derive.mjs';
+import { parseWorkerBar } from './worker-bar.js';
 import { formatGapReport } from '../../../../core/src/gaps.mjs';
 import { evaluateRoleSufficiency } from '../../../../iam/src/role.mjs';
 
@@ -222,16 +223,20 @@ async function deriveDefaultRequirements(
     const bar: Array<{ subject: string; asks: string; min_basis: string; source: 'bar'; where_hint: string }> = [];
     if (storeRole && Array.isArray(storeRole.bar)) {
         const roleLabel = String(storeRole.name || 'worker').trim();
-        for (const item of storeRole.bar) {
-            const subject = typeof item?.evidence_kind === 'string' ? item.evidence_kind.trim() : '';
-            if (!subject || seenSubjects.has(subject)) continue;
-            seenSubjects.add(subject);
+        // G-35-b — one parser for both sides. Only *evidence* bars become pre-execution
+        // requirements: a metric bar ({kind: audit, metric: rubric, op: '>=', value: 85}) is a
+        // quality threshold that cannot be measured before the worker runs, and demanding it here
+        // made a real turn report `cannot-judge` for a rubric it could not possibly have met yet.
+        for (const item of parseWorkerBar(storeRole.bar)) {
+            if (item.kind !== 'evidence') continue;
+            if (seenSubjects.has(item.subject)) continue;
+            seenSubjects.add(item.subject);
             bar.push({
-                subject,
-                asks: subject,
+                subject: item.subject,
+                asks: item.subject,
                 min_basis: normalizeRequirementBasis(item.min_basis, 'verified'),
                 source: 'bar',
-                where_hint: `worker:${roleLabel} bar (${subject})`,
+                where_hint: `worker:${roleLabel} bar (${item.subject})`,
             });
         }
     }
