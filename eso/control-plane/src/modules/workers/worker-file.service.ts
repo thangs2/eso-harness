@@ -166,6 +166,18 @@ function parseEvidenceRequirements(value: string | undefined): EvidenceRequireme
                 // fall through to legacy
             }
         }
+        // G-35 — an evidence bar `{evidence_kind, min_basis}` is a first-class entry, not legacy
+        // prose. Without this branch it fell through to `{kind: 'manual'}`, so a bar written as
+        // `[{evidence_kind: 'AGENTS.md'}]` reached the database as `{kind: 'manual'}` and the
+        // snapshot shipped "manual" as the requirement — a file nobody can collect.
+        if (item && typeof item === 'object' && typeof (item as any).evidence_kind === 'string') {
+            const basis = String((item as any).min_basis ?? (item as any).minBasis ?? '').trim();
+            return {
+                ...(item as any),
+                evidence_kind: String((item as any).evidence_kind).trim(),
+                ...(['present', 'retrieved', 'verified', 'executed'].includes(basis) ? { min_basis: basis } : {}),
+            } as EvidenceRequirement;
+        }
         const legacy = String(item);
         const audit = /^audit\s+rubric\s*(>=|<=|==)\s*([0-9.]+)$/i.exec(legacy);
         if (audit) return { kind: 'audit', metric: 'rubric', op: audit[1] as EvidenceRequirement['op'], value: Number(audit[2]) };

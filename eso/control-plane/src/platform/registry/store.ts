@@ -2023,7 +2023,11 @@ export class BunSqlPlatformStore implements PlatformStore {
                        status=EXCLUDED.status, file_path=EXCLUDED.file_path, content_hash=EXCLUDED.content_hash,
                        capabilities=EXCLUDED.capabilities, verbs=EXCLUDED.verbs, bar=EXCLUDED.bar,
                        escalation=EXCLUDED.escalation, indexed_at=now()`,
-                    [worker.workerId, worker.name, worker.role, worker.layer, worker.scope, worker.status, worker.filePath, worker.contentHash, pgTextArray(worker.capabilities), pgTextArray(worker.verbs), worker.bar, worker.escalation]
+                    // `knowledge_worker.bar` is a TEXT column, so the array has to be serialised by
+                    // us. Passing the array itself let Bun.SQL coerce it with String(), which wrote
+                    // the literal `[object Object],[object Object]` and destroyed every bar entry —
+                    // measured on `fineso` after writing a bar through PUT /workers.
+                    [worker.workerId, worker.name, worker.role, worker.layer, worker.scope, worker.status, worker.filePath, worker.contentHash, pgTextArray(worker.capabilities), pgTextArray(worker.verbs), Array.isArray(worker.bar) ? JSON.stringify(worker.bar) : String(worker.bar ?? '[]'), worker.escalation]
                 );
                 for (const hostBindingId of worker.hostBindingIds) {
                     await tx.unsafe(
