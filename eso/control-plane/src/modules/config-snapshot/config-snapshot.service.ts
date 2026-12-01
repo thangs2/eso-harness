@@ -66,6 +66,23 @@ function readJev(config: any): any {
     return jev && typeof jev === 'object' ? jev : { mode: 'off' };
 }
 
+/**
+ * G-35 — the judgment gate is opt-in, and the switch belongs to the consumer's config, not to a flag
+ * an orchestrator may forget. Three values, and only one of them can block a turn:
+ *
+ *   off      the gate is never called (current behaviour everywhere — and the default)
+ *   shadow   the gate is called and `sufficiency.evaluated` is recorded, but a verdict never blocks
+ *   enforce  a `block` verdict stops the turn before the adapter runs
+ *
+ * Anything unrecognised, and an absent key, resolve to `off`: a typo must not switch a gate on.
+ */
+export type JudgmentEnforcement = 'off' | 'shadow' | 'enforce';
+
+export function readJudgmentEnforcement(settings: any): JudgmentEnforcement {
+    const raw = settings?.judgment?.enforcement;
+    return raw === 'shadow' || raw === 'enforce' ? raw : 'off';
+}
+
 function readBoundaries(config: any, root: string): any {
     const explicit = config?.profile?.settings?.boundaries?.policies;
     const policies = Array.isArray(explicit) && explicit.length > 0 ? explicit : DEFAULT_POLICIES.map((policy) => ({ ...policy }));
@@ -161,6 +178,9 @@ export class ConfigSnapshotService {
             hostBindings: normalizeHostBindings(settings?.harness?.hostProfiles ?? []),
             stackVersion: activeStack,
             providerRouting: settings?.knowledge?.providers?.routing ?? {},
+            // G-35 — resolved here so every host reads the same switch from one document. The CLI
+            // may still override it for a single run; this is the default a turn inherits.
+            judgment: { enforcement: readJudgmentEnforcement(settings) },
         };
         return {
             version: snapshotVersion(payload),

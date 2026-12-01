@@ -321,6 +321,7 @@ describe('ConfigSnapshotService — normalization and stable version', () => {
             assert.equal(first.hostBindings[0].hostPluginId, undefined);
             assert.deepEqual(Object.keys(first.workerPlacement[0].nativeAgent), ['cursor:cursor-agent']);
             assert.deepEqual(first.providerRouting, { work: 'md', design: 'md' });
+            assert.deepEqual(first.judgment, { enforcement: 'off' }, 'G-35 — absent config means off');
             assert.equal(first.hosts[0].runtimes[0].runtimeKey, 'cursor:cursor-agent');
             assert.equal(first.flow.nodes.length, 1);
             assert.ok(!JSON.stringify(first).includes('hostPluginId'), 'serialized snapshot must not expose hostPluginId');
@@ -337,6 +338,10 @@ describe('ConfigSnapshotService — normalization and stable version', () => {
                 hostBindings: first.hostBindings,
                 stackVersion: first.stackVersion,
                 providerRouting: first.providerRouting,
+                // G-35 — part of the hashed payload: ESO must include every field it hashes, or a
+                // consumer that sets a judgment enforcement changes the hash without changing the
+                // document the host can verify.
+                judgment: first.judgment,
             }));
         } finally {
             rmSync(root, { recursive: true, force: true });

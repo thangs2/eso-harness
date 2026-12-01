@@ -546,13 +546,25 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
         const preStepPacketItems: EvidencePacketItem[] = [];
         let preTurnJudgment: JudgmentGateResult | null = null;
 
-        if (options.judgment) {
-            const enforcement = options.judgment.enforcement ?? 'shadow';
-            let resolvedAnswers = options.judgment.answers;
+        // G-35 — the gate runs when the consumer's config says so, not only when a flag was passed.
+        // `off`/absent keeps today's behaviour exactly: no call, no `sufficiency.evaluated`. A CLI
+        // `--judgment-*` still wins for the single run it was given on.
+        // Normalise here too: the snapshot is data, and a typo (`shadows`) must never switch a gate
+        // on. ESO already clamps this when it builds the document; the host must not trust that it
+        // did — same rule on both sides, and an unknown value falls through to `off`.
+        const rawSwitch = options.judgment?.enforcement ?? snapshot.judgment?.enforcement;
+        const judgmentSwitch: 'off' | 'shadow' | 'enforce' =
+            rawSwitch === 'shadow' || rawSwitch === 'enforce' ? rawSwitch : 'off';
+        const judgmentOptions = judgmentSwitch === 'off'
+            ? null
+            : { ...(options.judgment ?? {}), enforcement: judgmentSwitch as 'shadow' | 'enforce' };
+        if (judgmentOptions) {
+            const enforcement = judgmentOptions.enforcement ?? 'shadow';
+            let resolvedAnswers = judgmentOptions.answers;
             if (resolvedAnswers === undefined) {
-                const reqTargets: RequirementTarget[] = Array.isArray(options.judgment.requirements)
-                    ? options.judgment.requirements
-                          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+                const reqTargets: RequirementTarget[] = Array.isArray(judgmentOptions.requirements)
+                    ? judgmentOptions.requirements
+                          .filter((it): it is Record<string, unknown> => Boolean(it) && typeof it === 'object')
                           .map((item) => ({
                               subject: typeof item.subject === 'string' ? item.subject : '',
                               where_hint: typeof item.where_hint === 'string' ? item.where_hint : undefined,
@@ -576,7 +588,7 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
                     token: options.authToken,
                     fetchImpl: options.fetchImpl,
                     options: {
-                        ...options.judgment,
+                        ...judgmentOptions,
                         answers: resolvedAnswers,
                         enforcement,
                         flowId: flow.id,

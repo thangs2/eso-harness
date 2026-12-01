@@ -463,3 +463,104 @@ describe('host judgment gate', () => {
         }
     });
 });
+
+/**
+ * G-35 step 1 — the gate's switch comes from the consumer's config snapshot, not only from a CLI
+ * flag. Three values and only one of them can block:
+ *
+ *   off      no call at all (today's behaviour, and the default)
+ *   shadow   the call runs and `sufficiency.evaluated` is recorded, but a block verdict never stops
+ *            the turn — this is how the observations P4 is missing get produced safely
+ *   enforce  a block verdict stops the turn
+ *
+ * A CLI flag still wins for the run it was given on, so an operator can try `--judgment-enforcement`
+ * without editing the consumer.
+ */
+describe('G-35 · judgment switch from the snapshot', () => {
+    /** setup() from this file, minus the per-test `judgment` option, plus a snapshot override. */
+    async function snapshotSetup(verdict: any, snapshotExtra: Record<string, unknown>, judgment?: any) {
+        const snapshot = await makeSnapshot(snapshotExtra as any);
+        const cache = mkdtempSync(join(tmpdir(), 'hr-judgment-switch-'));
+        const called = { value: false };
+        const observations: any[] = [];
+        const sufficiencyCalls: any[] = [];
+        const fetchImpl: FetchLike = async (url, init) => {
+            if (url.includes('config-snapshot')) return new Response(JSON.stringify(snapshot), { status: 200, headers: { 'content-type': 'application/json', etag: snapshot.version } });
+            if (url.endsWith('/sufficiency')) {
+                if (typeof init?.body === 'string') sufficiencyCalls.push(JSON.parse(init.body));
+                return new Response(JSON.stringify(verdict), { status: 200, headers: { 'content-type': 'application/json' } });
+            }
+            if (url.endsWith('/observations')) {
+                if (typeof init?.body === 'string') observations.push(JSON.parse(init.body));
+                return new Response(JSON.stringify({ ok: true, created: true, observation: {} }), { status: 200, headers: { 'content-type': 'application/json' } });
+            }
+            return new Response('{}', { status: 404 });
+        };
+        const options: any = {
+            baseUrl: 'http://cp.test', authToken: 'token', authKind: 'host' as const,
+            consumer: TEST_CONSUMER, runtimeKey: TEST_RUNTIME_KEY, prompt: 'do work',
+            flowId: 'that-tinh-tran', workerId: 'worker-build', maxSteps: 1,
+            fetchImpl, adapterOverride: adapter(called), traceId: 'trace-switch',
+            env: { PATH: '' }, homeDir: '/nonexistent', log: () => undefined,
+            sleepImpl: async () => undefined, cacheDir: cache, bufferDir: join(cache, 'observations'),
+        };
+        if (judgment !== undefined) options.judgment = judgment;
+        return { options, called, observations, sufficiencyCalls, cleanup: () => rmSync(cache, { recursive: true, force: true }) };
+    }
+
+    const blockVerdict = {
+        verdict: { level: 'cannot-judge', mode: 'block' }, decision: 'block', wouldBlock: true,
+        enforcement: 'enforce', gaps: { total_gaps: 1, gap_items: [{ what: 'AC-1', exists: 'unknown' }] },
+    };
+
+    it('an absent judgment key keeps today\'s behaviour: no call, adapter runs', async () => {
+        const { options, called, sufficiencyCalls, cleanup } = await snapshotSetup(blockVerdict, {});
+        const report = await runEntrypoint(options);
+        expect(report.ok).toBe(true);
+        expect(called.value).toBe(true);
+        expect(sufficiencyCalls.length).toBe(0);
+        cleanup();
+    });
+
+    it('snapshot enforcement=off is the same: no call', async () => {
+        const { options, called, sufficiencyCalls, cleanup } = await snapshotSetup(blockVerdict, { judgment: { enforcement: 'off' } });
+        const report = await runEntrypoint(options);
+        expect(report.ok).toBe(true);
+        expect(called.value).toBe(true);
+        expect(sufficiencyCalls.length).toBe(0);
+        cleanup();
+    });
+
+    it('snapshot enforcement=shadow calls the gate, records it, and does NOT block', async () => {
+        const { options, called, sufficiencyCalls, cleanup } = await snapshotSetup(blockVerdict, { judgment: { enforcement: 'shadow' } });
+        const report = await runEntrypoint(options);
+        expect(sufficiencyCalls.length).toBe(1, 'the gate is called from the snapshot switch');
+        expect(report.ok).toBe(true, 'shadow never stops the turn');
+        expect(called.value).toBe(true, 'the adapter still runs');
+        cleanup();
+    });
+
+    it('snapshot enforcement=enforce blocks before the adapter', async () => {
+        const { options, called, cleanup } = await snapshotSetup(blockVerdict, { judgment: { enforcement: 'enforce' } });
+        const report = await runEntrypoint(options);
+        expect(report.ok).toBe(false);
+        expect(report.stoppedReason).toBe('JUDGMENT_BLOCKED');
+        expect(called.value).toBe(false);
+        cleanup();
+    });
+
+    it('a CLI flag overrides the snapshot for that run', async () => {
+        const { options, called, cleanup } = await snapshotSetup(blockVerdict, { judgment: { enforcement: 'enforce' } }, { enforcement: 'shadow' });
+        const report = await runEntrypoint(options);
+        expect(report.ok).toBe(true, 'the CLI said shadow, so it wins over the snapshot enforce');
+        expect(called.value).toBe(true);
+        cleanup();
+    });
+
+    it('an unrecognised value resolves to off — a typo must not switch a gate on', async () => {
+        const { options, sufficiencyCalls, cleanup } = await snapshotSetup(blockVerdict, { judgment: { enforcement: 'shadows' } });
+        await runEntrypoint(options);
+        expect(sufficiencyCalls.length).toBe(0);
+        cleanup();
+    });
+});

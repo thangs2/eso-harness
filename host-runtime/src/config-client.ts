@@ -114,6 +114,12 @@ export interface SnapshotPayload {
     hostBindings: unknown[];
     stackVersion: unknown;
     providerRouting: Record<string, string>;
+    /**
+     * G-35 — the consumer's judgment switch. `off` (or an absent key) means the gate is never
+     * called; `shadow` calls it and records the verdict without blocking; `enforce` lets a block
+     * verdict stop the turn. A CLI flag still overrides this for a single run.
+     */
+    judgment?: { enforcement?: 'off' | 'shadow' | 'enforce' };
 }
 
 export interface ConfigSnapshot extends SnapshotPayload {
@@ -228,6 +234,10 @@ export function snapshotPayload(snapshot: ConfigSnapshot): SnapshotPayload {
         hostBindings: snapshot.hostBindings ?? [],
         stackVersion: snapshot.stackVersion ?? null,
         providerRouting: snapshot.providerRouting ?? {},
+        // G-35 — ESO hashes this into the snapshot version, so it has to be part of the payload the
+        // host re-hashes. Leaving it out produced "snapshot content does not match its version" the
+        // moment a consumer set a judgment enforcement.
+        judgment: snapshot.judgment ?? { enforcement: 'off' },
     };
 }
 

@@ -94,6 +94,7 @@ export function snapshotPayload(overrides: Partial<SnapshotPayload> = {}): Snaps
         hostBindings: [],
         stackVersion: { version: 1, status: 'published' },
         providerRouting: {},
+        judgment: { enforcement: 'off' },
     };
     return { ...payload, ...overrides };
 }
