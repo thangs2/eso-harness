@@ -78,20 +78,22 @@
                                     @for (row of group.items; track row.id; let index = $index) {
                                         <tr [class.row-fail]="row.hasFailures">
                                             <td class="num boundary-cell" title="boundary index">
-                                                @if (subagents(row.traceId).length > 0) {
-                                                    <button
-                                                        type="button"
-                                                        class="expand-btn"
-                                                        [attr.aria-expanded]="isExpanded(row.traceId)"
-                                                        [attr.aria-label]="isExpanded(row.traceId) ? 'Collapse subagent prompts' : 'Expand subagent prompts'"
-                                                        [title]="isExpanded(row.traceId) ? 'Collapse subagent prompts' : 'Expand subagent prompts'"
-                                                        (click)="toggle(row.traceId)">
-                                                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
-                                                    </button>
-                                                } @else {
-                                                    <span class="expand-spacer" aria-hidden="true"></span>
-                                                }
-                                                <span class="boundary">{{ sequence(row, index, group.items.length) }}</span>
+                                                <span class="boundary-wrap">
+                                                    @if (subagents(row.traceId).length > 0) {
+                                                        <button
+                                                            type="button"
+                                                            class="expand-btn"
+                                                            [attr.aria-expanded]="isExpanded(row.traceId)"
+                                                            [attr.aria-label]="isExpanded(row.traceId) ? 'Collapse subagent prompts' : 'Expand subagent prompts'"
+                                                            [title]="isExpanded(row.traceId) ? 'Collapse subagent prompts' : 'Expand subagent prompts'"
+                                                            (click)="toggle(row.traceId)">
+                                                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
+                                                        </button>
+                                                    } @else {
+                                                        <span class="expand-spacer" aria-hidden="true"></span>
+                                                    }
+                                                    <span class="boundary">{{ sequence(row, index, group.items.length) }}</span>
+                                                </span>
                                             </td>
                                             <td class="when" [title]="fullTime(row.startedAt)">{{ relative(row.startedAt) }}</td>
                                             <td class="col-query">
@@ -163,19 +165,21 @@
                         @for (row of paged(); track row.id; let index = $index) {
                             <tr [class.row-fail]="row.hasFailures">
                                 <td class="num boundary-cell">
-                                    @if (subagents(row.traceId).length > 0) {
-                                        <button
-                                            type="button"
-                                            class="expand-btn"
-                                            [attr.aria-expanded]="isExpanded(row.traceId)"
-                                            [attr.aria-label]="isExpanded(row.traceId) ? 'Collapse subagent prompts' : 'Expand subagent prompts'"
-                                            (click)="toggle(row.traceId)">
-                                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
-                                        </button>
-                                    } @else {
-                                        <span class="expand-spacer" aria-hidden="true"></span>
-                                    }
-                                    <span class="boundary">{{ sequence(row, index + offset(), filtered().length) }}</span>
+                                    <span class="boundary-wrap">
+                                        @if (subagents(row.traceId).length > 0) {
+                                            <button
+                                                type="button"
+                                                class="expand-btn"
+                                                [attr.aria-expanded]="isExpanded(row.traceId)"
+                                                [attr.aria-label]="isExpanded(row.traceId) ? 'Collapse subagent prompts' : 'Expand subagent prompts'"
+                                                (click)="toggle(row.traceId)">
+                                                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
+                                            </button>
+                                        } @else {
+                                            <span class="expand-spacer" aria-hidden="true"></span>
+                                        }
+                                        <span class="boundary">{{ sequence(row, index + offset(), filtered().length) }}</span>
+                                    </span>
                                 </td>
                                 <td class="when" [title]="fullTime(row.startedAt)">{{ relative(row.startedAt) }}</td>
                                 <td><span class="ide-badge" [style.color]="hostColor(row.hostId)"><i class="dot" [style.background]="hostColor(row.hostId)"></i>{{ hostLabel(row.hostId) }}</span></td>

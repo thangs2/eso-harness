@@ -257,19 +257,19 @@
     &.grouped {
         table-layout: fixed;
 
-        th:nth-child(1) { width: 3.25rem; }
+        th:nth-child(1) { width: 4.5rem; }
         th:nth-child(2) { width: 4.5rem; }
         th:nth-child(3) { width: auto; min-width: 16rem; }
-        th:nth-child(4) { width: 4.5rem; }
-        th:nth-child(5) { width: 5.5rem; }
-        th:nth-child(6) { width: 4.75rem; }
-        th:nth-child(7) { width: 11.5rem; }
+        th:nth-child(4) { width: 5rem; }
+        th:nth-child(5) { width: 6.25rem; }
+        th:nth-child(6) { width: 5rem; }
+        th:nth-child(7) { width: 12rem; }
         th:nth-child(8),
         th:nth-child(9) { width: 5.25rem; }
         th:nth-child(10),
-        th:nth-child(11) { width: 3.5rem; }
-        th:nth-child(12) { width: 4.25rem; }
-        th:nth-child(13) { width: 6rem; }
+        th:nth-child(11) { width: 3.75rem; }
+        th:nth-child(12) { width: 4.5rem; }
+        th:nth-child(13) { width: 6.25rem; }
 
         .col-query {
             white-space: normal;
@@ -336,17 +336,15 @@
     }
 
     .boundary-cell {
-        position: relative;
+        padding-inline: var(--space-2);
         vertical-align: middle;
-        text-align: center;
+        text-align: left;
         white-space: nowrap;
 
-        .expand-btn,
-        .expand-spacer {
-            position: absolute;
-            left: var(--space-1);
-            top: 50%;
-            transform: translateY(-50%);
+        .boundary-wrap {
+            display: inline-flex;
+            align-items: center;
+            gap: var(--space-1);
         }
     }
 }
@@ -556,11 +554,11 @@
 
 .boundary {
     display: inline-block;
-    min-width: 1.25rem;
+    min-width: 1.5rem;
     margin-left: 0;
     color: #94a3b8;
     font-variant-numeric: tabular-nums;
-    text-align: center;
+    text-align: right;
 }
 
 .expand-btn {
@@ -607,6 +605,7 @@
 
 .expand-spacer {
     display: inline-block;
+    flex: 0 0 1.5rem;
     width: 1.5rem;
     height: 1.5rem;
 }
