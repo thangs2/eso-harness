@@ -321,13 +321,17 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     };
 
     /**
-     * G-78 — memory routes accept a scoped host token as well as operator/machine auth.
+     * Operator/machine auth, or a scoped host token **for this consumer only**.
      *
      * `hostOrOperator` only decides *who* the caller is; it deliberately does not check tenancy
      * (its existing callers each do that themselves). A host token is bound to one consumer, so
-     * that binding is enforced here: a token issued for consumer A must never write to B.
+     * that binding is enforced here: a token issued for consumer A must never act on B.
+     *
+     * Shared by the memory routes (G-78) and the sufficiency gate (G-35-a) — both are things a
+     * host asks about its own turn, and in both cases the operator token would be far more
+     * privilege than the question needs.
      */
-    const memoryAuth = async (request: FastifyRequest, reply: FastifyReply) => {
+    const scopedHostOrOperator = async (request: FastifyRequest, reply: FastifyReply) => {
         await hostOrOperator(request, reply);
         if (reply.sent) return;
         const actor = (request as any).actor;
@@ -672,7 +676,7 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
         return card;
     });
 
-    app.post('/api/v1/consumers/:id/memory/facts', { preHandler: memoryAuth }, async (request, reply) => {
+    app.post('/api/v1/consumers/:id/memory/facts', { preHandler: scopedHostOrOperator }, async (request, reply) => {
         // Replay guard: a host that buffered a write resends it with the same `Idempotency-Key` (or
         // `idempotencyKey` in the body) and gets the fact already recorded, not a duplicate.
         const headerKey = String(request.headers['idempotency-key'] ?? '').trim();
@@ -683,12 +687,12 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     app.get('/api/v1/consumers/:id/memory/facts', { preHandler: requireAuth }, async (request) => {
         return memoryService.list((request.params as any).id, (request.query as any) || {});
     });
-    app.get('/api/v1/consumers/:id/memory/read', { preHandler: memoryAuth }, async (request) => {
+    app.get('/api/v1/consumers/:id/memory/read', { preHandler: scopedHostOrOperator }, async (request) => {
         return memoryService.read((request.params as any).id, (request.query as any) || {});
     });
     // Working memory — the runtime channel (ruling 2026-11-30, option 3). `read` keeps its
     // audit meaning; an agent that needs what it just learned calls this instead.
-    app.get('/api/v1/consumers/:id/memory/working', { preHandler: memoryAuth }, async (request) => {
+    app.get('/api/v1/consumers/:id/memory/working', { preHandler: scopedHostOrOperator }, async (request) => {
         return memoryService.working((request.params as any).id, (request.query as any) || {});
     });
     app.get('/api/v1/consumers/:id/memory/facts/:factId', { preHandler: requireAuth }, async (request) => {
@@ -833,7 +837,10 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     // also appended as a `sufficiency.evaluated` observation. Absent ⇒ the response is exactly what
     // it was. Only the body is consulted: `X-Trace-Id` is the UI's per-request correlation id, not
     // the host's turn id, and must not be mistaken for one.
-    app.post('/api/v1/consumers/:id/sufficiency', { preHandler: requireAuth }, async (request) => {
+    // G-35-a — a host asks whether its own turn has enough evidence; that is a scoped question, so a
+    // scoped token may ask it. The server still owns the bar (`resolveStoreRole`), so a host cannot
+    // lower its own standard by asking.
+    app.post('/api/v1/consumers/:id/sufficiency', { preHandler: scopedHostOrOperator }, async (request) => {
         return judgment.evaluate((request.params as any).id, (request.body as any) ?? {}, (request as any).actor);
     });
 
