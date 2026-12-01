@@ -4,6 +4,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
 import { executeFileWrite } from '../scope/domain/scope.js';
 import type { EvidenceRequirement } from './worker-file.service.js';
+import { parseWorkerBar } from '../judgment/worker-bar.js';
 
 const VERBS = new Set(['read', 'write', 'append', 'approve', 'configure', 'handoff']);
 
@@ -35,14 +36,44 @@ function matchesScope(pattern: string, target: string): boolean {
     return target === pattern || target.startsWith(pattern.endsWith('/') ? pattern : `${pattern}/`);
 }
 
+/**
+ * G-35-d (A) — one reader for every bar shape.
+ *
+ * `worker.bar` carries metric bars (`{kind: audit, metric: rubric, op, value}`) and evidence bars
+ * (`{evidence_kind: 'AGENTS.md', min_basis}`). This function used to keep only entries with `kind`,
+ * so the evidence bars were silently dropped: measured,
+ * `[{kind:'audit',metric:'rubric'}, {evidence_kind:'AGENTS.md'}]` came out as `["audit"]`.
+ *
+ * Both now go through `parseWorkerBar` and are mapped back onto `EvidenceRequirement`, which is the
+ * closed vocabulary the rest of this service matches on (`satisfies()` switches on `kind`). An
+ * evidence bar has no `kind` of its own, so it is carried as `manual` with its `evidence_kind`
+ * preserved — `satisfies()` compares a manual bar against the evidence's `label`, so an
+ * `AGENTS.md` answer (claim/label = "AGENTS.md") now satisfies it.
+ */
 function requirementsOf(value: unknown): EvidenceRequirement[] {
-    let raw: any = value;
-    if (typeof raw === 'string') {
-        try { raw = JSON.parse(raw); } catch { raw = []; }
+    const requirements: EvidenceRequirement[] = [];
+    for (const entry of parseWorkerBar(value)) {
+        if (entry.kind === 'metric') {
+            const kind = entry.subject === 'test' || entry.subject === 'verify' || entry.subject === 'audit'
+                || entry.subject === 'scenario' || entry.subject === 'manual'
+                ? entry.subject
+                : 'audit';
+            requirements.push({
+                kind: kind as EvidenceRequirement['kind'],
+                metric: entry.metric,
+                op: (entry.op ?? '>=') as EvidenceRequirement['op'],
+                value: entry.value as EvidenceRequirement['value'],
+            });
+            continue;
+        }
+        requirements.push({
+            kind: 'manual',
+            label: entry.subject,
+            // Kept so a caller can tell an evidence bar from a hand-written prose requirement.
+            ...({ evidence_kind: entry.subject, min_basis: entry.min_basis } as any),
+        });
     }
-    if (!Array.isArray(raw)) return [];
-    return raw.map((item) => typeof item === 'string' ? { kind: 'manual', label: item } : item)
-        .filter((item) => item && typeof item === 'object' && typeof item.kind === 'string');
+    return requirements;
 }
 
 export function evidenceLabel(requirement: EvidenceRequirement): string {
