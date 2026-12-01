@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { CURSOR_AGENT_ENV_VAR, CursorAdapter, cursorAgentCandidates } from '../src/adapters/cursor';
 import { AGY_ENV_VAR, AgyAdapter, agyEffortArgs } from '../src/adapters/agy';
 import { DEFAULT_MAIN_CHAT_PROFILE, MAIN_CHAT_ENV_VAR, MAIN_CHAT_PROFILE_ENV_VAR, MainChatAdapter } from '../src/adapters/main-chat';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sanitizeChildEnv, spawnProcess } from '../src/adapters/types';
@@ -142,22 +142,49 @@ describe('main-chat (dsh) adapter', () => {
         expect(result.stdout).not.toContain('DeepSeek-V4.1');
     });
 
-    it('does not read ~/.dsh/.credentials.yaml — credentials belong to DSH', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'dsh-cred-'));
-        // A credentials file that would be impossible to miss if the adapter still read it.
-        writeFileSync(
-            join(dir, '.credentials.yaml'),
-            'DEEPSEEK_API_KEY: sk-should-never-be-read\n',
-            'utf8'
-        );
-        const homeDir = dir;
-        mkdirSync(join(homeDir, '.dsh'), { recursive: true });
-        writeFileSync(join(homeDir, '.dsh', '.credentials.yaml'), 'DEEPSEEK_API_KEY: sk-should-never-be-read\n', 'utf8');
-        const adapter = new MainChatAdapter({ env: { [MAIN_CHAT_ENV_VAR]: '/bin/echo', PATH: '' }, homeDir });
-        const result = await adapter.run({ ...request, env: { PATH: '' } });
-        expect(result.ok).toBe(true);
-        expect(result.stdout.includes('sk-should-never-be-read')).toBe(false);
-        expect(result.stderr.includes('sk-should-never-be-read')).toBe(false);
+    it('does not hand any credential from ~/.dsh/.credentials.yaml to the child', async () => {
+        // `/bin/echo` prints argv only, so a test built on it passes even when the adapter pushes a
+        // key into the child env — it proves nothing. `/usr/bin/env` prints the child's actual
+        // environment, which is the thing under test.
+        const homeDir = mkdtempSync(join(tmpdir(), 'dsh-cred-'));
+        try {
+            mkdirSync(join(homeDir, '.dsh'), { recursive: true });
+            writeFileSync(join(homeDir, '.dsh', '.credentials.yaml'), 'DEEPSEEK_API_KEY: sk-should-never-be-read\nRIVER_AI_API_KEY: sk-river-never\n', 'utf8');
+            // A wrapper, not `env` itself: `env --profile ...` is parsed as env's OWN option
+            // ("illegal option -- p"), so the binary under test must be something that prints its
+            // environment and then accepts any argv.
+            const probeBin = join(homeDir, 'print-env.sh');
+            writeFileSync(probeBin, '#!/bin/sh\nenv\n', 'utf8');
+            chmodSync(probeBin, 0o755);
+            const adapter = new MainChatAdapter({ env: { [MAIN_CHAT_ENV_VAR]: probeBin, PATH: '/usr/bin:/bin' }, homeDir });
+            // Clean child env: nothing from the outer process may leak in either.
+            const result = await adapter.run({ ...request, env: { PATH: '/usr/bin:/bin' } });
+            expect(result.ok).toBe(true);
+            expect(result.stdout.includes('DEEPSEEK_API_KEY')).toBe(false);
+            expect(result.stdout.includes('RIVER_AI_API_KEY')).toBe(false);
+            expect(result.stdout.includes('sk-should-never-be-read')).toBe(false);
+            expect(result.stdout.includes('sk-river-never')).toBe(false);
+            // Sanity: the probe really does print an env, so the assertions above can fail.
+            expect(result.stdout).toContain('PATH=');
+        } finally {
+            rmSync(homeDir, { recursive: true, force: true });
+        }
+    });
+
+    it('reads ESO_MAIN_CHAT_PROFILE from the process env in the production construction', async () => {
+        // The earlier version only looked at adapter options, so a shell-level env var was ignored
+        // in production (`new MainChatAdapter()`) while the tests — which pass `env` — stayed green.
+        const previous = process.env[MAIN_CHAT_PROFILE_ENV_VAR];
+        process.env[MAIN_CHAT_PROFILE_ENV_VAR] = 'from-process-env';
+        try {
+            const adapter = new MainChatAdapter({ env: { [MAIN_CHAT_ENV_VAR]: '/bin/echo', PATH: '' }, homeDir: '/nonexistent' });
+            expect(adapter.profileFor(request)).toBe('from-process-env');
+            const result = await adapter.run(request);
+            expect(result.profile).toBe('from-process-env');
+        } finally {
+            if (previous === undefined) delete process.env[MAIN_CHAT_PROFILE_ENV_VAR];
+            else process.env[MAIN_CHAT_PROFILE_ENV_VAR] = previous;
+        }
     });
 
     it('blocks when dsh cannot be found', async () => {

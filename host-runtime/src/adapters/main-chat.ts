@@ -44,15 +44,24 @@ export class MainChatAdapter implements HostAdapter {
         this.options = options;
     }
 
-    /** Resolution order: request → adapter option → env → `headless`. */
+    /**
+     * Resolution order: `request.profile` → adapter option → the env the child will be spawned with
+     * (`request.env` → `options.env` → `process.env`) → `headless`.
+     *
+     * The env layers must match what `run()` actually passes to the child. An earlier version read
+     * only `options.env` / `options.requestEnv`, so in production — `new MainChatAdapter()` with no
+     * options — `ESO_MAIN_CHAT_PROFILE` set in the shell was silently ignored and every run fell
+     * back to `headless`. Measured before the fix: `ESO_MAIN_CHAT_PROFILE=custom` → `headless`.
+     */
     profileFor(request?: AdapterRequest): string {
-        const fromRequest = (request as (AdapterRequest & { profile?: string }) | undefined)?.profile;
-        const candidate = [
-            fromRequest,
-            this.options.profile,
-            this.options.env?.[MAIN_CHAT_PROFILE_ENV_VAR],
-            this.options.requestEnv?.[MAIN_CHAT_PROFILE_ENV_VAR],
-        ].find((value) => typeof value === 'string' && value.trim());
+        const typed = request as (AdapterRequest & { profile?: string }) | undefined;
+        const fromEnv = request?.env?.[MAIN_CHAT_PROFILE_ENV_VAR]
+            ?? this.options.env?.[MAIN_CHAT_PROFILE_ENV_VAR]
+            ?? this.options.requestEnv?.[MAIN_CHAT_PROFILE_ENV_VAR]
+            ?? process.env[MAIN_CHAT_PROFILE_ENV_VAR];
+        const candidate = [typed?.profile, this.options.profile, fromEnv].find(
+            (value) => typeof value === 'string' && value.trim()
+        );
         return (candidate as string | undefined)?.trim() || DEFAULT_MAIN_CHAT_PROFILE;
     }
 
