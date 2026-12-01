@@ -1,0 +1,218 @@
+<section class="cockpit-overview" aria-label="3-Pillar Sync Architecture and SDLC Coverage">
+    <!-- Scope of the counts below: in git-diff mode only the gap list is narrowed, these counters stay whole-repo -->
+    @if (scanScope() === 'git-diff') {
+        <div class="scope-row">
+            <span class="scope-note" role="note" [attr.aria-label]="scopeNoteTitle" [title]="scopeNoteTitle">
+                <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                    <path d="M2.5 4.5h2.5l2 7 2-7h2.5M11.5 4.5h2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>Counts: full repo</span>
+            </span>
+        </div>
+    }
+
+    <!-- Top: 3-Pillar Health Ribbon (Clean 3-column horizontal bar, zero nested clutter) -->
+    <div class="pillars-bar" role="tablist" aria-label="Filter by reconciliation pillar">
+        <!-- Pillar 1: Source Code -->
+        <button
+            type="button"
+            role="tab"
+            class="pillar-cell"
+            [class.active]="activePillar() === 'code'"
+            [attr.aria-selected]="activePillar() === 'code'"
+            (click)="selectPillar('code')"
+        >
+            <div class="pillar-top">
+                <span class="pillar-label">
+                    <svg class="icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    Source Code
+                </span>
+                <span class="status-chip" [class.chip-ok]="codeDriftCount() === 0" [class.chip-warn]="codeDriftCount() > 0">
+                    <span class="dot" aria-hidden="true"></span>
+                    {{ codeDriftCount() }} drift
+                </span>
+            </div>
+            <div class="pillar-meta"><code>GAP-A · B · D</code> &mdash; AST routes, schemas &amp; spikes</div>
+        </button>
+
+        <!-- Pillar 2: Artifacts, SDLC, Rules & Skills -->
+        <button
+            type="button"
+            role="tab"
+            class="pillar-cell"
+            [class.active]="activePillar() === 'sdlc'"
+            [attr.aria-selected]="activePillar() === 'sdlc'"
+            (click)="selectPillar('sdlc')"
+        >
+            <div class="pillar-top">
+                <span class="pillar-label">
+                    <svg class="icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <path d="M3 2.5h7l3 3v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z" stroke-linejoin="round" />
+                        <path d="M5 8h6M5 10.5h4" stroke-linecap="round" />
+                    </svg>
+                    Artifacts &middot; SDLC &middot; Rules
+                </span>
+                <span class="status-chip" [class.chip-ok]="missingSdlcCount() === 0" [class.chip-danger]="missingSdlcCount() > 0">
+                    <span class="dot" aria-hidden="true"></span>
+                    {{ missingSdlcCount() }} gaps
+                </span>
+            </div>
+            <div class="pillar-meta">
+                <code>GAP-C · E</code> &mdash; <strong class="num">{{ postgresStats()?.diskMarkdownCount ?? 0 }}</strong> governed <code>.md</code> files
+            </div>
+        </button>
+
+        <!-- Pillar 3: PostgreSQL Knowledge Index -->
+        <button
+            type="button"
+            role="tab"
+            class="pillar-cell"
+            [class.active]="activePillar() === 'postgres'"
+            [attr.aria-selected]="activePillar() === 'postgres'"
+            (click)="selectPillar('postgres')"
+        >
+            <div class="pillar-top">
+                <span class="pillar-label">
+                    <svg class="icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <ellipse cx="8" cy="3.5" rx="5.5" ry="2" />
+                        <path d="M2.5 3.5v9c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2v-9" />
+                        <path d="M2.5 8c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2" />
+                    </svg>
+                    PostgreSQL Index
+                </span>
+                <span class="status-chip" [class.chip-ok]="postgresDriftCount() === 0" [class.chip-warn]="postgresDriftCount() > 0">
+                    <span class="dot" aria-hidden="true"></span>
+                    {{ postgresDriftCount() }} sync drift
+                </span>
+            </div>
+            <div class="pillar-meta">
+                <code>GAP-F</code> &mdash; <strong class="num">{{ postgresStats()?.indexedDocsCount ?? 0 }}</strong> rows in <code>knowledge_doc</code>@if ((postgresStats()?.ghostDbCount ?? 0) > 0) { &middot; <span class="ghost-note">{{ postgresStats()?.ghostDbCount }} ghost</span> }
+            </div>
+        </button>
+    </div>
+
+    <!-- Bottom: Compact Balanced 4-Column SDLC S1-S17 Coverage Strip -->
+    <div class="pipeline-strip">
+        <div class="pipeline-bar-head">
+            <button
+                type="button"
+                class="pipeline-toggle"
+                (click)="pipelineExpanded.set(!pipelineExpanded())"
+                [attr.aria-expanded]="pipelineExpanded()"
+            >
+                <svg
+                    class="icon-xs chevron"
+                    [class.rotated]="pipelineExpanded()"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    aria-hidden="true"
+                >
+                    <path d="M6 3.5L10.5 8 6 12.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span class="pipeline-title">SDLC Pipeline Coverage (S1&ndash;S17)</span>
+                <span class="pipeline-ratio">{{ coveredCount() }}/17 covered@if (scanScope() === 'git-diff') { <span class="ratio-scope"> &middot; full repo</span> }</span>
+            </button>
+
+            <div class="pipeline-right">
+                <div class="legend" aria-hidden="true">
+                    <span class="legend-item"><span class="dot dot-covered"></span>Covered</span>
+                    <span class="legend-item"><span class="dot dot-drift"></span>Drift</span>
+                    <span class="legend-item"><span class="dot dot-missing"></span>Missing</span>
+                </div>
+                @if (activePillar() !== 'all') {
+                    <button type="button" class="clear-pillar-btn" (click)="pillarChange.emit('all')">
+                        Show all pillars
+                    </button>
+                }
+            </div>
+        </div>
+
+        @if (pipelineExpanded()) {
+            <div class="pipeline-groups-4col">
+                <div class="stage-col stage-col-a">
+                    <div class="col-label">A &middot; Requirements (S1&ndash;S7)</div>
+                    <div class="stage-chips">
+                        @for (s of groupAStages(); track s.stage) {
+                            <button
+                                type="button"
+                                class="stage-chip"
+                                [class]="'stage-chip ' + stageClass(s)"
+                                (click)="stageSelect.emit(s)"
+                                [title]="stageTitle(s)"
+                            >
+                                <span class="dot" aria-hidden="true"></span>
+                                <span class="st-code">{{ s.stage }}</span>
+                                <span class="st-name">{{ s.name }}</span>
+                                <span class="st-num">{{ s.docCount }}</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+
+                <div class="stage-col stage-col-b">
+                    <div class="col-label">B &middot; Technical (S8&ndash;S10)</div>
+                    <div class="stage-chips">
+                        @for (s of groupBStages(); track s.stage) {
+                            <button
+                                type="button"
+                                class="stage-chip"
+                                [class]="'stage-chip ' + stageClass(s)"
+                                (click)="stageSelect.emit(s)"
+                                [title]="stageTitle(s)"
+                            >
+                                <span class="dot" aria-hidden="true"></span>
+                                <span class="st-code">{{ s.stage }}</span>
+                                <span class="st-name">{{ s.name }}</span>
+                                <span class="st-num">{{ s.docCount }}</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+
+                <div class="stage-col stage-col-c">
+                    <div class="col-label">C &middot; Breakdown (S11&ndash;S13)</div>
+                    <div class="stage-chips">
+                        @for (s of groupCStages(); track s.stage) {
+                            <button
+                                type="button"
+                                class="stage-chip"
+                                [class]="'stage-chip ' + stageClass(s)"
+                                (click)="stageSelect.emit(s)"
+                                [title]="stageTitle(s)"
+                            >
+                                <span class="dot" aria-hidden="true"></span>
+                                <span class="st-code">{{ s.stage }}</span>
+                                <span class="st-name">{{ s.name }}</span>
+                                <span class="st-num">{{ s.docCount }}</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+
+                <div class="stage-col stage-col-d">
+                    <div class="col-label">D &middot; Delivery (S14&ndash;S17)</div>
+                    <div class="stage-chips">
+                        @for (s of groupDStages(); track s.stage) {
+                            <button
+                                type="button"
+                                class="stage-chip"
+                                [class]="'stage-chip ' + stageClass(s)"
+                                (click)="stageSelect.emit(s)"
+                                [title]="stageTitle(s)"
+                            >
+                                <span class="dot" aria-hidden="true"></span>
+                                <span class="st-code">{{ s.stage }}</span>
+                                <span class="st-name">{{ s.name }}</span>
+                                <span class="st-num">{{ s.docCount }}</span>
+                            </button>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</section>

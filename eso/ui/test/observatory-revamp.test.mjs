@@ -15,29 +15,24 @@ import { toPostTurnGaps } from '../apps/control-plane/src/app/features/observato
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OBS_DIR = path.resolve(HERE, '../apps/control-plane/src/app/features/observatory');
 const OBS2_DIR = path.resolve(HERE, '../apps/control-plane/src/app/features/observatory-v2');
-const DETAIL_PAGE_SRC = fs.readFileSync(path.join(OBS_DIR, 'pages/request-detail.page.ts'), 'utf8');
-const MASTER_PAGE_SRC = fs.readFileSync(path.join(OBS_DIR, 'pages/observatory.page.ts'), 'utf8');
-const VERDICT_PANEL_SRC = fs.readFileSync(
-    path.join(OBS_DIR, 'pages/request-detail/components/verdict-panel.component.ts'),
-    'utf8',
-);
-const EE_PANEL_SRC = fs.readFileSync(
-    path.join(OBS_DIR, 'pages/request-detail/components/evidence-effectiveness-panel.component.ts'),
-    'utf8',
-);
-const GLANCE_CARDS_SRC = fs.readFileSync(
-    path.join(OBS_DIR, 'pages/request-detail/components/glance-cards.component.ts'),
-    'utf8',
-);
+const readBundle = (tsPath) => {
+    const base = tsPath.replace(/\.ts$/, '');
+    return [tsPath, `${base}.html`, `${base}.scss`]
+        .filter((p) => fs.existsSync(p))
+        .map((p) => fs.readFileSync(p, 'utf8'))
+        .join('\n');
+};
+const DETAIL_PAGE_SRC = readBundle(path.join(OBS_DIR, 'pages/request-detail.page.ts'));
+const MASTER_PAGE_SRC = readBundle(path.join(OBS_DIR, 'pages/observatory.page.ts'));
+const VERDICT_PANEL_SRC = readBundle(path.join(OBS_DIR, 'pages/request-detail/components/verdict-panel.component.ts'));
+const EE_PANEL_SRC = readBundle(path.join(OBS_DIR, 'pages/request-detail/components/evidence-effectiveness-panel.component.ts'));
+const GLANCE_CARDS_SRC = readBundle(path.join(OBS_DIR, 'pages/request-detail/components/glance-cards.component.ts'));
 const GLOBAL_STYLES_SRC = fs.readFileSync(path.resolve(HERE, '../src/styles.css'), 'utf8');
 const ROUTES_SRC = fs.readFileSync(
     path.resolve(HERE, '../apps/control-plane/src/app/routes.ts'),
     'utf8',
 );
-const SHELL_SRC = fs.readFileSync(
-    path.resolve(HERE, '../apps/control-plane/src/app/layout/shell/shell.component.ts'),
-    'utf8',
-);
+const SHELL_SRC = readBundle(path.resolve(HERE, '../apps/control-plane/src/app/layout/shell/shell.component.ts'));
 
 function walkTsFiles(dir) {
     const out = [];
@@ -520,8 +515,8 @@ test('Modals share one sheet primitive: no component re-declares its own mobile 
     // sheet pinned to the bottom edge — three dialogs, three behaviours. They now all carry
     // `.eso-sheet`, which owns sizing, the backdrop and the mobile bottom-sheet rule.
     const modals = {
-        'step-guide.component.ts': fs.readFileSync(path.join(OBS_DIR, 'pages/request-detail/components/step-guide.component.ts'), 'utf8'),
-        'verdict-guide.component.ts': fs.readFileSync(path.join(OBS_DIR, 'pages/request-detail/components/verdict-guide.component.ts'), 'utf8'),
+        'step-guide.component.ts': readBundle(path.join(OBS_DIR, 'pages/request-detail/components/step-guide.component.ts')),
+        'verdict-guide.component.ts': readBundle(path.join(OBS_DIR, 'pages/request-detail/components/verdict-guide.component.ts')),
         'evidence-effectiveness-panel.component.ts': EE_PANEL_SRC,
     };
     for (const [name, src] of Object.entries(modals)) {

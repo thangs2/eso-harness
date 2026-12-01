@@ -1,0 +1,182 @@
+<main class="flows-page">
+    <header class="flows-head">
+        <div class="flows-title">
+            <p class="eyebrow">Consumer setup / Flows</p>
+            <div class="title-row">
+                <h1>Worker flow</h1>
+                @if (active(); as flow) {
+                    <span class="title-badge" [class.title-badge-warn]="flow.status === 'draft'">{{ flow.status }} v{{ flow.version }}</span>
+                    @if (isActiveDefault()) { <span class="title-badge title-badge-accent">default</span> }
+                }
+            </div>
+            <p class="subtitle">Define how workers hand work to each other. Flow versions are independent of Stack versions. Hosts execute flows; ESO only defines and publishes them.</p>
+        </div>
+        <div class="flows-head-actions">
+            <button mat-stroked-button type="button" [disabled]="!active()" (click)="saveDraft()">Save draft</button>
+            <button mat-flat-button color="primary" type="button" [disabled]="publishing() || !active()" (click)="publish()">{{ publishing() ? 'Publishing…' : 'Publish' }}</button>
+        </div>
+    </header>
+
+    <section class="flow-picker" aria-label="Flows">
+        <div class="picker-label"><p class="eyebrow">Flows</p><strong>{{ summaries().length }} defined</strong></div>
+        <div class="picker-items">
+            @if (summaries().length === 0) {
+                <span class="muted">No flow yet.</span>
+            } @else {
+                @for (flow of summaries(); track flow.id) {
+                    <button type="button" class="flow-pill" [class.active]="flow.id === activeId()" (click)="selectFlow(flow.id)">
+                        <span class="flow-pill-main"><strong>{{ flow.name }}</strong><small>{{ flow.id }} · v{{ flow.version }}</small></span>
+                        <span class="flow-pill-meta"><span class="status-dot" [class.draft]="flow.status === 'draft'"></span>{{ flow.status }}@if (flow.isDefault) { · default }</span>
+                    </button>
+                }
+            }
+        </div>
+        <button mat-stroked-button class="new-flow" type="button" (click)="createFlow()" [disabled]="creating()">+ New flow</button>
+    </section>
+
+    @if (active(); as flow) {
+        <section class="flow-workbench">
+            <header class="workbench-head">
+                <div class="workbench-title">
+                    <span class="workbench-code">{{ flow.id }}</span>
+                    @if (renaming()) {
+                        <div class="rename-row">
+                            <input class="rename-input" [value]="renameDraft()" (input)="renameDraft.set($any($event.target).value)" (keydown.enter)="saveRename()" (keydown.escape)="cancelRename()" aria-label="Flow name" autofocus>
+                            <button mat-flat-button color="primary" type="button" (click)="saveRename()" [disabled]="renameSaving() || !renameDraft().trim()">{{ renameSaving() ? 'Saving…' : 'Save' }}</button>
+                            <button mat-stroked-button type="button" (click)="cancelRename()" [disabled]="renameSaving()">Cancel</button>
+                        </div>
+                    } @else {
+                        <h2>{{ flow.name }} <button type="button" class="rename-trigger" (click)="startRename()">Rename</button></h2>
+                    }
+                    <div class="workbench-meta"><span>{{ flow.nodes.length }} nodes</span><span>{{ flow.edges.length }} edges</span><span>{{ flow.status }} v{{ flow.version }}</span></div>
+                </div>
+                <div class="workbench-actions">
+                    <div class="tool-group">
+                        <button mat-stroked-button type="button" (click)="undo()" [disabled]="history().length === 0">Undo</button>
+                        <button mat-stroked-button type="button" (click)="redo()" [disabled]="future().length === 0">Redo</button>
+                    </div>
+                    <div class="tool-group">
+                        <button mat-stroked-button type="button" (click)="fitCanvas()">Fit</button>
+                        <button mat-stroked-button type="button" (click)="snapGrid()">Snap grid</button>
+                        <button mat-stroked-button type="button" (click)="autoArrange()">Auto arrange</button>
+                    </div>
+                    <div class="tool-group">
+                        <button mat-stroked-button type="button" (click)="setDefault()" [disabled]="isActiveDefault() || flow.status !== 'published'">{{ isActiveDefault() ? 'Default flow' : 'Set default' }}</button>
+                        <button mat-stroked-button type="button" (click)="validate()" [disabled]="validating()">{{ validating() ? 'Validating…' : 'Validate' }}</button>
+                        @if (flow.status === 'draft') { <button mat-stroked-button color="warn" type="button" (click)="deleteDraftConfirm.set(true)" [disabled]="deletingDraft()">Delete draft</button> }
+                    </div>
+                </div>
+            </header>
+
+            @if (deleteDraftConfirm()) {
+                <div class="flow-delete-confirm" role="alert">
+                    <span>Delete draft <strong>{{ flow.name }}</strong>? Published versions are not affected.</span>
+                    <div class="flow-delete-actions">
+                        <button mat-stroked-button type="button" (click)="deleteDraftConfirm.set(false)" [disabled]="deletingDraft()">Cancel</button>
+                        <button mat-flat-button color="warn" type="button" (click)="deleteDraft()" [disabled]="deletingDraft()">{{ deletingDraft() ? 'Deleting…' : 'Delete draft' }}</button>
+                    </div>
+                </div>
+            }
+
+            @if (proposal(); as proposal) {
+                <div class="flow-proposal">
+                    <div><strong>SLP flow proposal</strong><span>{{ proposal.sourceFile }} · {{ proposal.flow?.nodes.length }} nodes · {{ proposal.flow?.edges.length }} edges</span>@if (proposal.warnings?.length) { <small>{{ proposal.warnings.join(' · ') }}</small> }</div>
+                    <button mat-flat-button color="primary" type="button" [disabled]="proposalApplying()" (click)="applyProposal()">{{ proposalApplying() ? 'Applying…' : 'Create draft' }}</button>
+                </div>
+            }
+
+            @if (validation(); as result) {
+                <div class="flow-validation" [class.flow-validation-ok]="result.ok">
+                    <strong>{{ result.ok ? 'Flow is valid' : 'Flow has errors' }}</strong>
+                    @if (result.errors.length) { <span>{{ result.errors.join(' · ') }}</span> }
+                    @if (result.warnings.length) { <span class="muted">{{ result.warnings.join(' · ') }}</span> }
+                </div>
+            }
+
+            <div class="workbench-body">
+                <section class="canvas-area">
+                    <div class="canvas-toolbar">
+                        <span><strong>Flow canvas</strong> · drag nodes, drag a port to connect</span>
+                        <span class="canvas-grid-note">grid 24px</span>
+                    </div>
+                    <div class="flow-canvas-wrap">
+                        <f-flow fDraggable [hCellSize]="24" [vCellSize]="24" [fCellSizeWhileDragging]="true" (fFullRendered)="fitCanvas()" (fMoveNodes)="onMoveNodes($event)" (fCreateConnection)="onCreateConnection($event)">
+                            <f-canvas fZoom>
+                                <f-connection-for-create />
+                                <ng-container ngProjectAs="[fConnections]">
+                                    @for (edge of flow.edges; track edge.id) {
+                                        <f-connection [fConnectionId]="edge.id" [fSourceId]="'out-' + edge.from" [fTargetId]="'in-' + edge.to" fType="straight" fBehavior="fixed" [class.edge-pass]="edge.on === 'PASS'" [class.edge-fail]="edge.on === 'FAIL'" [class.edge-always]="edge.on === 'always'" [class.edge-dim]="isEdgeDimmed(edge)">
+                                            <f-connection-marker-arrow></f-connection-marker-arrow>
+                                            <div fConnectionContent [position]="0.5" class="flow-edge-chip" [class.edge-chip-fail]="edge.on === 'FAIL'" [class.edge-chip-always]="edge.on === 'always'">{{ edge.on }}</div>
+                                        </f-connection>
+                                    }
+                                </ng-container>
+                                <ng-container ngProjectAs="[fNodes]">
+                                    @for (node of flow.nodes; track node.workerId) {
+                                        <div fNode fDragHandle [fNodeId]="node.workerId" class="flow-node" [class.flow-node-gate]="workerLayer(node.workerId) === 'gate'" [class.flow-node-selected]="selectedNode() === node.workerId" [fNodePosition]="{ x: node.x, y: node.y }" (click)="selectedNode.set(node.workerId)" [title]="workerRole(node.workerId) + ' · ' + workerScope(node.workerId)">
+                                            <span class="flow-node-rail"></span>
+                                            <span class="flow-node-avatar">{{ workerInitial(node.workerId) }}</span>
+                                            <span class="flow-node-copy"><strong>{{ workerLabel(node.workerId) }}</strong><small>{{ workerLayer(node.workerId) }} · {{ workerStatus(node.workerId) }}</small></span>
+                                            <div class="flow-port flow-port-in" fConnector fConnectorType="target" [fConnectorId]="'in-' + node.workerId" title="Input"></div>
+                                            <div class="flow-port flow-port-out" fConnector fConnectorType="source" [fConnectorId]="'out-' + node.workerId" title="Drag to connect"></div>
+                                        </div>
+                                    }
+                                </ng-container>
+                            </f-canvas>
+                        </f-flow>
+                        <div class="flow-canvas-hint">Drag nodes · drag a port to connect · select an edge to edit</div>
+                    </div>
+                    <footer class="canvas-footer">
+                        <div class="edge-legend"><span><i class="edge-dot pass"></i>PASS</span><span><i class="edge-dot fail"></i>FAIL</span><span><i class="edge-dot always"></i>always</span></div>
+                        <span class="canvas-status">{{ flow.nodes.length }} workers · {{ flow.edges.length }} edges · {{ flow.status }}</span>
+                    </footer>
+                </section>
+
+                <aside class="edge-panel">
+                    @if (selectedNode(); as nodeId) {
+                        <section class="node-card">
+                            <header><div><p class="eyebrow">Selected worker</p><h3>{{ workerLabel(nodeId) }}</h3></div><span class="layer-badge">{{ workerLayer(nodeId) === 'gate' ? 'GATE' : 'PEER' }}</span></header>
+                            <dl><div><dt>Role</dt><dd>{{ workerRole(nodeId) }}</dd></div><div><dt>Status</dt><dd>{{ workerStatus(nodeId) }}</dd></div><div><dt>Scope</dt><dd>{{ workerScope(nodeId) }}</dd></div></dl>
+                        </section>
+                    }
+                    <header class="edge-panel-head"><div><p class="eyebrow">Inspector</p><h3>Edges <span>{{ flow.edges.length }}</span></h3></div><span class="muted">{{ selectedEdge() ? '1 selected' : 'select one' }}</span></header>
+                    <div class="edge-list">
+                        @if (flow.edges.length === 0) {
+                            <p class="muted">No edges. Drag from a source port to a target port.</p>
+                        } @else {
+                            @for (edge of flow.edges; track edge.id; let i = $index) {
+                                <button type="button" class="edge-row" [class.active]="selectedEdge() === edge.id" (click)="selectedEdge.set(edge.id)">
+                                    <span class="edge-index">{{ i + 1 }}</span>
+                                    <span class="edge-route"><strong>{{ workerLabel(edge.from) }}</strong><i>→</i><strong>{{ workerLabel(edge.to) }}</strong></span>
+                                    <span class="edge-badge" [class.fail]="edge.on === 'FAIL'" [class.always]="edge.on === 'always'">{{ edge.on }}</span>
+                                </button>
+                            }
+                        }
+                    </div>
+                    @if (selectedEdgeView(); as edge) {
+                        <section class="edge-editor">
+                            <header><div><p class="eyebrow">Selected edge</p><h4>{{ workerLabel(edge.from) }} → {{ workerLabel(edge.to) }}</h4></div><button mat-button type="button" (click)="removeEdge(edge.id)">Remove</button></header>
+                            <div class="edge-fields">
+                                <mat-form-field appearance="outline" subscriptSizing="dynamic"><mat-label>Outcome</mat-label>
+                                    <mat-select [ngModel]="edge.on" (ngModelChange)="updateEdge(edge.id, 'on', $event)">
+                                        <mat-option value="PASS">PASS</mat-option>
+                                        <mat-option value="FAIL">FAIL</mat-option>
+                                        <mat-option value="always">always</mat-option>
+                                    </mat-select>
+                                </mat-form-field>
+                                <mat-form-field appearance="outline" subscriptSizing="dynamic"><mat-label>Guard</mat-label>
+                                    <input matInput [ngModel]="edge.condition?.equals || ''" (ngModelChange)="updateGuard(edge.id, $event)" placeholder="optional">
+                                </mat-form-field>
+                            </div>
+                            <code class="edge-id">{{ edge.id }}</code>
+                        </section>
+                    }
+                </aside>
+            </div>
+        </section>
+    } @else if (!loading()) {
+        <section class="flow-empty"><h2>No flow selected</h2><p>Create a flow to start from the consumer's workers.</p></section>
+    }
+
+    @if (error()) { <p class="flow-error" role="alert">@if (errorCode()) { <strong>{{ errorCode() }}</strong> — }{{ error() }}</p> }
+</main>

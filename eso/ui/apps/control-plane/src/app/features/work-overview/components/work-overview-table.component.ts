@@ -10,37 +10,7 @@ import type { WorkOverviewItem } from '../models/work-overview.model.js';
     selector: 'eso-work-overview-table',
     standalone: true,
     changeDetection: ChangeDetectionStrategy.OnPush,
-    template: `
-        <table class="turns-table" role="table" aria-label="Turn list">
-            <thead>
-                <tr>
-                    <th scope="col">Work</th>
-                    <th scope="col">Level</th>
-                    <th scope="col">Missing</th>
-                    <th scope="col">Action</th>
-                </tr>
-            </thead>
-            <tbody>
-                @for (item of items(); track item.turnId) {
-                    <tr [attr.data-turn-id]="item.turnId" [class]="item.distinctStyling">
-                        <td class="col-work">{{ item.work }}</td>
-                        <td class="col-level">{{ item.level }}</td>
-                        <td class="col-missing">{{ item.missingBadge }}</td>
-                        <td class="col-actions">
-                            <button
-                                type="button"
-                                class="btn-why"
-                                [attr.data-turn-id]="item.turnId"
-                                (click)="whyTriggered.emit(item.turnId)"
-                            >
-                                Why
-                            </button>
-                        </td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    `,
+    templateUrl: './work-overview-table.component.html',
 })
 export class WorkOverviewTableComponent {
     readonly items = input.required<WorkOverviewItem[]>();

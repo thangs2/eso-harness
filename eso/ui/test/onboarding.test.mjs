@@ -10,10 +10,18 @@ import { fileURLToPath } from 'node:url';
 // template (states, copy, reset of `submitting`), and those are exactly the invariants we own.
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (relative) => readFileSync(resolve(__dirname, relative), 'utf8');
+const readBundle = (relative) => {
+    const tsPath = resolve(__dirname, relative);
+    const base = tsPath.replace(/\.ts$/, '');
+    return [tsPath, `${base}.html`, `${base}.scss`]
+        .filter((p) => existsSync(p))
+        .map((p) => readFileSync(p, 'utf8'))
+        .join('\n');
+};
 
 const MODEL = read('../apps/control-plane/src/app/features/onboarding/models/onboarding.model.ts');
 const SERVICE = read('../apps/control-plane/src/app/features/onboarding/data/onboarding.service.ts');
-const PAGE = read('../apps/control-plane/src/app/features/onboarding/pages/onboarding.page.ts');
+const PAGE = readBundle('../apps/control-plane/src/app/features/onboarding/pages/onboarding.page.ts');
 
 describe('L5.3 / US-39 / AC-39 — Onboarding UI: Select Consumer & Provisioning Preview', () => {
 

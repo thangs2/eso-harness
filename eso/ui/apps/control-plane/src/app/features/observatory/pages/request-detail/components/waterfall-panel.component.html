@@ -1,0 +1,70 @@
+<section class="panel waterfall">
+    <div class="waterfall-toolbar">
+        <div class="chips">
+            <button type="button" class="chip" [class.on]="selectedStage() === 'ALL'" (click)="selectedStage.set('ALL')">All <span class="chip-count">{{ allCount() }}</span></button>
+            <button type="button" class="chip chip-tool" [class.on]="selectedStage() === 'TOOL'" (click)="selectedStage.set('TOOL')">Tool <span class="chip-count">{{ toolCount() }}</span></button>
+            <button type="button" class="chip chip-prompt" [class.on]="selectedStage() === 'PROMPT'" (click)="selectedStage.set('PROMPT')">Prompt <span class="chip-count">{{ promptCount() }}</span></button>
+            <button type="button" class="chip chip-fail" [class.on]="selectedStage() === 'FAIL'" (click)="selectedStage.set('FAIL')">Fail <span class="chip-count">{{ failCount() }}</span></button>
+        </div>
+        <div class="wf-summary"><span class="summary-chip">Files <strong>{{ fileRows().length }}</strong></span><span class="summary-chip">Tool calls <strong>{{ toolRows().length }}</strong></span><span class="summary-chip">LLM calls <strong>{{ llmRows().length }}</strong></span></div>
+        <eso-section-hint [summary]="hint.summary" [items]="hint.items" />
+        <input class="search font-mono" [value]="eventQuery()" (input)="onQueryInput($event)" placeholder="Filter event / worker…">
+    </div>
+    <div class="wf-layout" [class.no-rail]="!hasRail()">
+        <div class="wf-main">
+            <div class="event-table-head" aria-hidden="true"><span>Time</span><span>Event</span><span>Worker</span><span>Outcome</span><span>Duration</span></div>
+            @for (event of waterfallEvents(); track event.observationId) {
+                <article class="event-row border-l-4" [attr.data-kind]="eventKind(event)" [class.border-l-sky-500]="eventKind(event) === 'PROMPT'" [class.border-l-emerald-500]="eventKind(event) === 'TOOL'" [class.border-l-amber-500]="eventKind(event) === 'FAIL'" [class.border-l-indigo-500]="eventKind(event) !== 'PROMPT' && eventKind(event) !== 'TOOL' && eventKind(event) !== 'FAIL'" [class.bad]="event.outcome === 'FAIL' || event.outcome === 'BLOCKED'">
+                    <div class="event-grid">
+                        <time [title]="formatAt(event.at)">{{ formatClock(event.at) }}</time>
+                        <span class="event-main"><span class="event-pill" [attr.data-kind]="eventKind(event)">{{ eventKind(event) }}</span><code [title]="event.event">{{ event.event }}</code></span>
+                        <span class="event-worker" [title]="event.workerId || '—'">{{ workerLabel(event.workerId) }}</span>
+                        <span class="badge" [class.ok]="event.outcome === 'PASS' || event.outcome === 'COMPLETED'" [class.bad]="event.outcome === 'FAIL' || event.outcome === 'BLOCKED'">{{ event.outcome || '—' }}</span>
+                        <span class="event-duration">{{ eventDuration(event) }}</span>
+                    </div>
+                    <details class="event-evidence" (toggle)="onEvidenceToggle($event)"><summary><span class="inspect-tag">Inspect</span> Evidence JSON</summary><pre>{{ evidenceText(event.evidence) }}</pre></details>
+                </article>
+            } @empty {
+                <p class="hint waterfall-empty">{{ (eventQuery() || selectedStage() !== 'ALL') ? 'No events match this filter.' : 'No events recorded for this request.' }}</p>
+            }
+        </div>
+        @if (hasRail()) {
+            <aside class="wf-rail" aria-label="Execution context">
+                @if (fileRows().length) {
+                    <section class="rail-card">
+                        <header class="rail-head"><h3>Files touched ({{ fileRows().length }})</h3><span>reads / edits</span></header>
+                        <div class="rail-list">
+                            @for (file of fileRows(); track file.path) {
+                                <div class="rail-row"><code [title]="file.title">{{ file.path }}</code><span class="rail-meta">{{ file.meta }}</span></div>
+                            }
+                        </div>
+                    </section>
+                }
+                @if (toolRows().length) {
+                    <section class="rail-card">
+                        <header class="rail-head"><h3>Tool call breakdown ({{ toolRows().length }})</h3></header>
+                        <div class="rail-tools">
+                            @for (tool of toolRows(); track tool.tool) {
+                                <span class="tool-chip"><span>{{ tool.tool }}</span><strong>×{{ tool.count }}</strong></span>
+                            }
+                        </div>
+                    </section>
+                }
+                @if (llmRows().length) {
+                    <section class="rail-card">
+                        <header class="rail-head"><h3>LLM emissions ({{ llmRows().length }})</h3></header>
+                        <div class="rail-list">
+                            @for (call of llmRows(); track call.index) {
+                                <div class="llm-row">
+                                    <div class="llm-head"><span [title]="call.title">#{{ call.index }} · {{ call.label }}</span><span class="rail-meta">{{ call.tokens == null ? 'tokens not reported' : (call.estimated ? '~' : '') + call.tokens + ' tok' }}</span></div>
+                                    <div class="llm-track" role="progressbar" [attr.aria-valuenow]="call.bar" aria-valuemin="0" aria-valuemax="100"><span class="llm-bar" [style.width.%]="call.bar"></span></div>
+                                    <div class="llm-bar-footer"><small class="llm-pct">{{ call.bar }}%</small></div>
+                                </div>
+                            }
+                        </div>
+                    </section>
+                }
+            </aside>
+        }
+    </div>
+</section>

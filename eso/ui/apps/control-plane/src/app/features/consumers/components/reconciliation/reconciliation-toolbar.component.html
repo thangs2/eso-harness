@@ -1,0 +1,61 @@
+<div class="workbench-toolbar" role="search" aria-label="Filter discrepancies">
+    <div class="search-field">
+        <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="M10.5 10.5L14 14" stroke-linecap="round" />
+        </svg>
+        <input
+            id="recon-search-input"
+            name="reconSearch"
+            type="search"
+            class="search-input"
+            placeholder="Filter by symbol, file path, or target..."
+            [ngModel]="searchQuery()"
+            (ngModelChange)="searchQueryChange.emit($event)"
+            aria-label="Filter discrepancies"
+        />
+    </div>
+
+    <div class="toolbar-right">
+        <div class="severity-group" role="group" aria-label="Filter by severity">
+            <button
+                type="button"
+                class="sev-btn"
+                [class.active]="filterSeverity() === 'all'"
+                (click)="filterSeverityChange.emit('all')"
+            >
+                All
+            </button>
+            <button
+                type="button"
+                class="sev-btn"
+                [class.active]="filterSeverity() === 'critical'"
+                (click)="filterSeverityChange.emit('critical')"
+            >
+                Critical
+            </button>
+            <button
+                type="button"
+                class="sev-btn"
+                [class.active]="filterSeverity() === 'warning'"
+                (click)="filterSeverityChange.emit('warning')"
+            >
+                Warning
+            </button>
+            <button
+                type="button"
+                class="sev-btn"
+                [class.active]="filterSeverity() === 'info'"
+                (click)="filterSeverityChange.emit('info')"
+            >
+                Info
+            </button>
+        </div>
+
+        @if (hasActiveFilters()) {
+            <button type="button" class="reset-btn" (click)="resetFilters.emit()">
+                Reset
+            </button>
+        }
+    </div>
+</div>

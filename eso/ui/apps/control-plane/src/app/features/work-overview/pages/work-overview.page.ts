@@ -16,32 +16,7 @@ import { WorkOverviewService } from '../data/work-overview.service.js';
     standalone: true,
     imports: [RouterLink, StateFrameComponent, WorkOverviewTableComponent],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    template: `
-        <div class="s1-page-container">
-            <header class="page-header">
-                <div>
-                    <p class="eyebrow">ESO Control Plane</p>
-                    <h1>Work overview</h1>
-                    <p class="subtitle">Project: {{ store.project() }} · {{ store.totalItems() }} turn</p>
-                </div>
-                <div class="actions-row">@if (store.project() && store.project() !== 'all') { <a class="btn-ghost" [routerLink]="['/consumers', store.project()]">Open consumer</a> }<span class="readonly-badge">Read-only</span></div>
-            </header>
-
-
-            <eso-state-frame
-                [state]="store.state()"
-                [errorMessage]="store.errorMessage()"
-                emptyMessage="No turns yet"
-                (retry)="onReload()"
-                (action)="onFrameAction($event)"
-            >
-                <eso-work-overview-table
-                    [items]="store.items()"
-                    (whyTriggered)="onWhyTriggered($event)"
-                ></eso-work-overview-table>
-            </eso-state-frame>
-        </div>
-    `,
+    templateUrl: './work-overview.page.html',
 })
 export class WorkOverviewPage implements OnInit {
     readonly store = inject(WorkOverviewStore);

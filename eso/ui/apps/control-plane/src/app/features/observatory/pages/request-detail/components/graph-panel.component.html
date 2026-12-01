@@ -1,0 +1,368 @@
+<section class="panel graph-panel" aria-label="Graphs and Topology Studio">
+    <!-- CANVAS SELECTOR TOOLBAR -->
+    <div class="canvas-switcher-bar">
+        <div class="switcher-left">
+            <span class="switcher-label">Select Canvas:</span>
+            <button
+                type="button"
+                class="canvas-btn"
+                [class.active]="activeCanvas() === 'flow'"
+                (click)="switchCanvas('flow')"
+            >
+                <span class="btn-dot flow-dot"></span>
+                <span>Execution Flow (G6)</span>
+                <span class="canvas-badge">{{ flowNodeCount() }} nodes</span>
+            </button>
+            <button
+                type="button"
+                class="canvas-btn"
+                [class.active]="activeCanvas() === 'blueprint'"
+                (click)="switchCanvas('blueprint')"
+            >
+                <span class="btn-dot blueprint-dot"></span>
+                <span>Decision Blueprint (SVG)</span>
+                <span class="canvas-badge">§1–§4</span>
+            </button>
+            <button
+                type="button"
+                class="canvas-btn"
+                [class.active]="activeCanvas() === 'eso'"
+                (click)="switchCanvas('eso')"
+            >
+                <span class="btn-dot eso-dot"></span>
+                <span>ESO Topology (System)</span>
+                <span class="canvas-badge ok">ESO Active</span>
+            </button>
+        </div>
+        <div class="switcher-right">
+            <span class="switcher-hint">Pan: drag canvas · Zoom: scroll · Drag elements</span>
+        </div>
+    </div>
+
+    <!-- CANVAS 1: EXECUTION FLOW (G6) -->
+    @if (activeCanvas() === 'flow') {
+        <div class="canvas-host-box flow-canvas-wrap">
+            <div class="canvas-header-strip">
+                <span class="strip-title">Execution Flow (G6) · AntV Interactive Graph</span>
+                <div class="strip-legend">
+                    <span class="legend-chip"><i class="chip-dot prompt"></i>Prompt</span>
+                    <span class="legend-chip"><i class="chip-dot rule"></i>Playbook / Rule</span>
+                    <span class="legend-chip"><i class="chip-dot hub"></i>Stage Hub</span>
+                    <span class="legend-chip"><i class="chip-dot tool"></i>Tool Execution</span>
+                    <span class="legend-chip"><i class="chip-dot pass"></i>Verdict &amp; Ledger</span>
+                </div>
+            </div>
+
+            <div class="g6-canvas-wrapper">
+                <div #g6Container class="g6-graph-host"></div>
+            </div>
+
+            @if (selectedNode(); as sn) {
+                <div class="node-detail-drawer">
+                    <div class="nd-item">
+                        <span class="nd-label">Node:</span>
+                        <strong>{{ sn.title }}</strong>
+                    </div>
+                    <div class="nd-item">
+                        <span class="nd-label">Kind:</span>
+                        <span class="role-chip">{{ sn.type }}</span>
+                    </div>
+                    <div class="nd-item">
+                        <span class="nd-label">Telemetry:</span>
+                        <code>{{ sn.meta }}</code>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+
+    <!-- CANVAS 2: DECISION BLUEPRINT (SVG 4 PLANES) -->
+    @if (activeCanvas() === 'blueprint') {
+        <div class="canvas-host-box blueprint-canvas-wrap">
+            <div class="canvas-header-strip">
+                <span class="strip-title">Decision Blueprint · 4 Planes Architecture (SoT V2-HIGH-LEVEL-DESIGN)</span>
+                <div class="strip-legend">
+                    <span class="legend-chip"><i class="chip-dot" style="background:#64748b"></i>Gray = Baseline Architecture</span>
+                    <span class="legend-chip"><i class="chip-dot" style="background:#34d399"></i>Green = Active Adjudication Path</span>
+                </div>
+            </div>
+
+            <div class="svg-viewport">
+                <svg class="blueprint-svg" viewBox="0 0 1020 440" preserveAspectRatio="xMidYMid meet">
+                    <!-- §1 AGENT IAM & HOST PLACEMENT (IAM PLANE) -->
+                    <g class="band-group">
+                        <rect x="10" y="10" width="1000" height="90" rx="8" class="band-bg" />
+                        <text x="24" y="32" class="band-label">§1 AGENT IAM &amp; HOST PLACEMENT (IAM PLANE)</text>
+                        <g transform="translate(30, 42)">
+                            <rect width="180" height="44" rx="6" class="bp-box active" />
+                            <text x="90" y="22" class="bp-box-text active" text-anchor="middle">User Request</text>
+                            <text x="90" y="36" class="bp-box-sub" text-anchor="middle">{{ promptWorker() }}</text>
+                        </g>
+                        <path d="M 210 64 L 260 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(260, 42)">
+                            <rect width="200" height="44" rx="6" class="bp-box active" />
+                            <text x="100" y="22" class="bp-box-text active" text-anchor="middle">Preflight &amp; Law Gate</text>
+                            <text x="100" y="36" class="bp-box-sub" text-anchor="middle">core.law-gate · AGENTS.md</text>
+                        </g>
+                        <path d="M 460 64 L 510 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(510, 42)">
+                            <rect width="210" height="44" rx="6" class="bp-box active" />
+                            <text x="105" y="22" class="bp-box-text active" text-anchor="middle">Actor Profile &amp; Scope</text>
+                            <text x="105" y="36" class="bp-box-sub" text-anchor="middle">role · bar · allowed_files</text>
+                        </g>
+                        <path d="M 720 64 L 770 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(770, 42)">
+                            <rect width="210" height="44" rx="6" class="bp-box active" />
+                            <text x="105" y="22" class="bp-box-text active" text-anchor="middle">Host Placement</text>
+                            <text x="105" y="36" class="bp-box-sub" text-anchor="middle">Cursor · AGY · DSH · Claude</text>
+                        </g>
+                    </g>
+
+                    <!-- §2 THREE WORLDS & CONTEXT RETRIEVAL (KNOWLEDGE PLANE) -->
+                    <g class="band-group" transform="translate(0, 110)">
+                        <rect x="10" y="10" width="1000" height="90" rx="8" class="band-bg" />
+                        <text x="24" y="32" class="band-label">§2 THREE WORLDS &amp; CONTEXT RETRIEVAL (KNOWLEDGE PLANE)</text>
+                        <g transform="translate(30, 42)">
+                            <rect width="220" height="44" rx="6" class="bp-box active" />
+                            <text x="110" y="22" class="bp-box-text active" text-anchor="middle">World 1: Architecture</text>
+                            <text x="110" y="36" class="bp-box-sub" text-anchor="middle">codegraph · call trees · AST</text>
+                        </g>
+                        <path d="M 250 64 L 290 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(290, 42)">
+                            <rect width="200" height="44" rx="6" class="bp-box active" />
+                            <text x="100" y="22" class="bp-box-text active" text-anchor="middle">World 2: Knowledge</text>
+                            <text x="100" y="36" class="bp-box-sub" text-anchor="middle">docgraph · docs · rules · skills</text>
+                        </g>
+                        <path d="M 490 64 L 530 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(530, 42)">
+                            <rect width="210" height="44" rx="6" class="bp-box active" />
+                            <text x="105" y="22" class="bp-box-text active" text-anchor="middle">World 3: Work &amp; History</text>
+                            <text x="105" y="36" class="bp-box-sub" text-anchor="middle">agentmemory · sessions · ticket</text>
+                        </g>
+                        <path d="M 740 64 L 780 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(780, 42)">
+                            <rect width="200" height="44" rx="6" class="bp-box active" />
+                            <text x="100" y="22" class="bp-box-text active" text-anchor="middle">Gap &amp; Existence Claim</text>
+                            <text x="100" y="36" class="bp-box-sub" text-anchor="middle">{{ existenceStatus() }}</text>
+                        </g>
+                    </g>
+
+                    <!-- §3 TURN ADJUDICATION & VERDICT (DECISION PLANE) -->
+                    <g class="band-group" transform="translate(0, 220)">
+                        <rect x="10" y="10" width="1000" height="90" rx="8" class="band-bg" />
+                        <text x="24" y="32" class="band-label">§3 TURN ADJUDICATION &amp; VERDICT (DECISION PLANE)</text>
+                        <g transform="translate(30, 42)">
+                            <rect width="220" height="44" rx="6" class="bp-box active" />
+                            <text x="110" y="22" class="bp-box-text active" text-anchor="middle">Evidence Basis</text>
+                            <text x="110" y="36" class="bp-box-sub" text-anchor="middle">basis: {{ evidenceBasis() }}</text>
+                        </g>
+                        <path d="M 250 64 L 320 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(320, 42)">
+                            <rect width="200" height="44" rx="6" class="bp-box active" />
+                            <text x="100" y="22" class="bp-box-text active" text-anchor="middle">5-Level Judgement</text>
+                            <text x="100" y="36" class="bp-box-sub" text-anchor="middle">level: {{ verdictLevel() }}</text>
+                        </g>
+                        <path d="M 520 64 L 590 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(590, 42)">
+                            <rect width="190" height="44" rx="6" class="bp-box active" />
+                            <text x="95" y="22" class="bp-box-text active" text-anchor="middle">Turn Verdict Resolver</text>
+                            <text x="95" y="36" class="bp-box-sub" text-anchor="middle">Score: {{ verdictScore() }}/100</text>
+                        </g>
+                        <path d="M 780 64 L 830 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(830, 42)">
+                            <rect width="150" height="44" rx="6" class="bp-box active" />
+                            <text x="75" y="22" class="bp-box-text active" text-anchor="middle">Enforcement Mode</text>
+                            <text x="75" y="36" class="bp-box-sub" text-anchor="middle">mode = {{ enforcementMode() }}</text>
+                        </g>
+                    </g>
+
+                    <!-- §4 EVIDENCE LEDGER & LEARNING LOOP (EVIDENCE PLANE) -->
+                    <g class="band-group" transform="translate(0, 330)">
+                        <rect x="10" y="10" width="1000" height="90" rx="8" class="band-bg" />
+                        <text x="24" y="32" class="band-label">§4 EVIDENCE LEDGER &amp; LEARNING LOOP (EVIDENCE PLANE)</text>
+                        <g transform="translate(30, 42)">
+                            <rect width="210" height="44" rx="6" class="bp-box active" />
+                            <text x="105" y="22" class="bp-box-text active" text-anchor="middle">Write Gate Guard</text>
+                            <text x="105" y="36" class="bp-box-sub" text-anchor="middle">{{ writeGateStatus() }}</text>
+                        </g>
+                        <path d="M 240 64 L 300 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(300, 42)">
+                            <rect width="200" height="44" rx="6" class="bp-box active" />
+                            <text x="100" y="22" class="bp-box-text active" text-anchor="middle">Event Store (Append-Only)</text>
+                            <text x="100" y="36" class="bp-box-sub" text-anchor="middle">{{ eventCount() }} events (ctx DB)</text>
+                        </g>
+                        <path d="M 500 64 L 560 64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+                        <g transform="translate(560, 42)">
+                            <rect width="200" height="44" rx="6" class="bp-box active" />
+                            <text x="100" y="22" class="bp-box-text active" text-anchor="middle">HMAC Receipt Seal</text>
+                            <text x="100" y="36" class="bp-box-sub" text-anchor="middle">{{ receiptStatus() }}</text>
+                        </g>
+                        <path d="M 760 64 L 820 64" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)" />
+                        <g transform="translate(820, 42)">
+                            <rect width="160" height="44" rx="6" class="bp-box" />
+                            <text x="80" y="22" class="bp-box-text" text-anchor="middle">P5 Learning Loop</text>
+                            <text x="80" y="36" class="bp-box-sub" text-anchor="middle">{{ learningStatus() }}</text>
+                        </g>
+                    </g>
+                </svg>
+            </div>
+        </div>
+    }
+
+    <!-- CANVAS 3: ESO SYSTEM TOPOLOGY -->
+    @if (activeCanvas() === 'eso') {
+        <div class="canvas-host-box eso-canvas-wrap">
+            <div class="canvas-header-strip">
+                <span class="strip-title">ESO System Topology (§V1 Host &amp; Gateway · §V2 Knowledge &amp; Graph · §V3 Evidence &amp; Ledger)</span>
+                <div class="strip-legend">
+                    <span class="legend-chip"><i class="chip-dot ok"></i>Active Subsystems</span>
+                </div>
+            </div>
+
+            <div class="svg-viewport">
+                <svg class="eso-svg" viewBox="0 0 1020 340" preserveAspectRatio="xMidYMid meet">
+                    <!-- Three vertical columns: Host & Gateway -> Knowledge & Graph -> Evidence & Ledger -->
+                    <g transform="translate(20, 20)">
+                        <rect width="300" height="300" rx="10" class="eso-plane-box" />
+                        <text x="150" y="36" class="eso-plane-title" text-anchor="middle">§V1 HOST &amp; GOVERNANCE GATEWAY</text>
+                        <g transform="translate(30, 60)">
+                            <rect width="240" height="48" rx="6" class="eso-node active" />
+                            <text x="120" y="24" class="eso-node-text" text-anchor="middle">Host Connectors &amp; Placement</text>
+                            <text x="120" y="38" class="eso-node-sub" text-anchor="middle">Cursor · Antigravity · DSH · Claude</text>
+                        </g>
+                        <g transform="translate(30, 130)">
+                            <rect width="240" height="48" rx="6" class="eso-node active" />
+                            <text x="120" y="24" class="eso-node-text" text-anchor="middle">Agent IAM &amp; Scope Guard</text>
+                            <text x="120" y="38" class="eso-node-sub" text-anchor="middle">{{ writeGateStatus() }}</text>
+                        </g>
+                        <g transform="translate(30, 200)">
+                            <rect width="240" height="48" rx="6" class="eso-node active" />
+                            <text x="120" y="24" class="eso-node-text" text-anchor="middle">Request Orchestrator API</text>
+                            <text x="120" y="38" class="eso-node-sub" text-anchor="middle">Ingest &amp; Observatory (eso/cp)</text>
+                        </g>
+                    </g>
+
+                    <!-- Arrows Host -> Knowledge -->
+                    <path d="M 320 170 L 360 170" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+
+                    <g transform="translate(360, 20)">
+                        <rect width="300" height="300" rx="10" class="eso-plane-box" />
+                        <text x="150" y="36" class="eso-plane-title" text-anchor="middle">§V2 KNOWLEDGE &amp; REASONING GRAPH</text>
+                        <g transform="translate(30, 60)">
+                            <rect width="240" height="48" rx="6" class="eso-node active" />
+                            <text x="120" y="24" class="eso-node-text" text-anchor="middle">Three Worlds Store</text>
+                            <text x="120" y="38" class="eso-node-sub" text-anchor="middle">Architecture · Knowledge · Work</text>
+                        </g>
+                        <g transform="translate(30, 130)">
+                            <rect width="240" height="48" rx="6" class="eso-node active" />
+                            <text x="120" y="24" class="eso-node-text" text-anchor="middle">AST &amp; Graph Extractors</text>
+                            <text x="120" y="38" class="eso-node-sub" text-anchor="middle">codegraph · docgraph indexer</text>
+                        </g>
+                        <g transform="translate(30, 200)">
+                            <rect width="240" height="48" rx="6" class="eso-node active" />
+                            <text x="120" y="24" class="eso-node-text" text-anchor="middle">Judgement &amp; Adjudication</text>
+                            <text x="120" y="38" class="eso-node-sub" text-anchor="middle">Verdict: {{ verdictLevel() }} ({{ verdictScore() }}/100)</text>
+                        </g>
+                    </g>
+
+                    <!-- Arrows Knowledge -> Evidence Plane -->
+                    <path d="M 660 170 L 700 170" stroke="#34d399" stroke-width="2" marker-end="url(#arrow-active)" />
+
+                    <g transform="translate(700, 20)">
+                        <rect width="300" height="300" rx="10" class="eso-plane-box" />
+                        <text x="150" y="36" class="eso-plane-title" text-anchor="middle">§V3 EVIDENCE &amp; LEDGER PLANE</text>
+                        <g transform="translate(30, 60)">
+                            <rect width="240" height="48" rx="6" class="eso-node active" />
+                            <text x="120" y="24" class="eso-node-text" text-anchor="middle">Append-Only Event Store</text>
+                            <text x="120" y="38" class="eso-node-sub" text-anchor="middle">Postgres ctx DB ({{ eventCount() }} events)</text>
+                        </g>
+                        <g transform="translate(30, 130)">
+                            <rect width="240" height="48" rx="6" class="eso-node active" />
+                            <text x="120" y="24" class="eso-node-text" text-anchor="middle">HMAC Receipt Sealer</text>
+                            <text x="120" y="38" class="eso-node-sub" text-anchor="middle">{{ receiptStatus() }}</text>
+                        </g>
+                        <g transform="translate(30, 200)">
+                            <rect width="240" height="48" rx="6" class="eso-node active" />
+                            <text x="120" y="24" class="eso-node-text" text-anchor="middle">Learning &amp; Skill Promotion</text>
+                            <text x="120" y="38" class="eso-node-sub" text-anchor="middle">P5 Loop · {{ learningStatus() }}</text>
+                        </g>
+                    </g>
+                </svg>
+            </div>
+        </div>
+    }
+
+    <!-- LEGACY FLOW-CHAIN (COMPATIBILITY) -->
+    <header class="panel-head"><div><p class="eyebrow">Trace flow</p><h2>Worker handoff</h2></div><span class="muted">{{ eventCount() }} events</span></header>
+    <div class="flow-chain">
+        <div class="flow-node prompt"><strong>Prompt</strong><small>{{ workerId() || '—' }}</small></div>
+        @for (stage of detail().pipeline; track stage.workerId) {
+            <span class="flow-arrow">→</span>
+            <div class="flow-node" [class.ok]="stage.status === 'PASS'" [class.bad]="stage.status === 'FAIL' || stage.status === 'BLOCKED'"><strong>{{ stage.label }}</strong><small>{{ stage.status }}</small></div>
+        }
+    </div>
+
+    <!-- RUNTIME COMPARE (CONFIGURED VS OBSERVED) -->
+    <div class="runtime-compare">
+        <section class="runtime-column" aria-label="Configured pipeline">
+            <header class="runtime-column-head"><h3>Configured</h3><small>{{ configuredGraph().length }} step(s)</small></header>
+            @for (step of configuredGraph(); track step.workerId; let index = $index) {
+                <div class="runtime-row">
+                    <span class="runtime-no">{{ index + 1 }}</span>
+                    <span class="runtime-name"><strong>{{ step.label }}</strong><small><span class="role-chip">{{ workerRole(step.workerId) }}</span> · <code>{{ step.workerId }}</code></small></span>
+                    <span class="badge" [class.ok]="step.status === 'PASS'" [class.warn]="step.status === 'FAIL' || step.status === 'BLOCKED'" [class.muted]="!step.status">{{ step.status || '—' }}</span>
+                </div>
+            } @empty {
+                <p class="hint">No configured pipeline steps (host did not return a pipeline).</p>
+            }
+        </section>
+        <section class="runtime-column" aria-label="Observed worker path">
+            <header class="runtime-column-head"><h3>Observed</h3><small>{{ observedGraph().length }} worker(s)</small></header>
+            @for (worker of observedGraph(); track worker.workerId; let index = $index) {
+                <div class="runtime-row">
+                    <span class="runtime-no">{{ index + 1 }}</span>
+                    <span class="runtime-name"><strong>{{ worker.label }}</strong><small><span class="role-chip">{{ workerRole(worker.workerId) }}</span> · {{ worker.event }} · {{ formatAt(worker.at) }}</small></span>
+                    <span class="badge" [class.ok]="worker.outcome === 'PASS'" [class.warn]="worker.outcome === 'FAIL' || worker.outcome === 'BLOCKED'" [class.muted]="!worker.outcome || worker.outcome === '—'">{{ worker.outcome }}</span>
+                </div>
+            } @empty {
+                <p class="hint">No observed worker path (host did not report worker events)</p>
+            }
+        </section>
+    </div>
+
+    <!-- DIVERGENCE ANALYSIS -->
+    <div class="runtime-divergence" [attr.data-kind]="divergence().kind" aria-label="Configured vs observed divergence">
+        <div class="divergence-head">
+            <span class="eyebrow">Divergence</span>
+            @switch (divergence().kind) {
+                @case ('matches') { <span class="badge ok">matches</span> }
+                @case ('missing') { <span class="badge warn">missing</span> }
+                @case ('extra') { <span class="badge bad">extra</span> }
+                @case ('reordered') { <span class="badge info">reordered</span> }
+                @default { <span class="badge muted">no data</span> }
+            }
+            <small class="hint">{{ divergence().configuredCount }} configured · {{ divergence().observedCount }} observed</small>
+        </div>
+        <div class="divergence-tone-cards">
+            <div class="tone-card" [class.active-tone]="divergence().kind === 'matches'"><span class="tone-dot ok"></span><span class="tone-label">Matches</span><strong class="font-mono">{{ divergence().kind === 'matches' ? 'YES' : '—' }}</strong></div>
+            <div class="tone-card" [class.active-tone]="divergence().missing.length > 0"><span class="tone-dot warn"></span><span class="tone-label">Missing</span><strong class="font-mono">{{ divergence().missing.length }}</strong></div>
+            <div class="tone-card" [class.active-tone]="divergence().extra.length > 0"><span class="tone-dot bad"></span><span class="tone-label">Extra</span><strong class="font-mono">{{ divergence().extra.length }}</strong></div>
+            <div class="tone-card" [class.active-tone]="divergence().kind === 'reordered'"><span class="tone-dot info"></span><span class="tone-label">Reordered</span><strong class="font-mono">{{ divergence().kind === 'reordered' ? 'YES' : '—' }}</strong></div>
+        </div>
+        @if (divergence().kind === 'matches') {
+            <p class="divergence-line">matches — configured order equals observed order.</p>
+        } @else if (divergence().kind === 'empty') {
+            <p class="divergence-line">No configured or observed worker path to compare.</p>
+        } @else {
+            @if (divergence().missing.length) {
+                <p class="divergence-line missing"><span class="divergence-key">missing</span> configured but never observed: {{ divergence().missing.join(', ') }}</p>
+            }
+            @if (divergence().extra.length) {
+                <p class="divergence-line extra"><span class="divergence-key">extra</span> observed but not configured: {{ divergence().extra.join(', ') }}</p>
+            }
+            @if (divergence().kind === 'reordered') {
+                <p class="divergence-line">Same workers, different order.</p>
+            }
+        }
+    </div>
+</section>

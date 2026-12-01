@@ -1,0 +1,50 @@
+<dialog #dialog class="guide eso-sheet" style="--eso-sheet-width: 46rem" aria-labelledby="step-guide-title" (click)="onBackdrop($event)">
+    <article class="guide-panel eso-sheet-panel">
+        <header class="guide-head">
+            <div>
+                <p class="guide-eyebrow">Pipeline step {{ step()?.stepNumber }}</p>
+                <h2 id="step-guide-title">{{ step()?.label }} — how this step works</h2>
+            </div>
+            <button type="button" class="guide-close" aria-label="Close step explanation" (click)="close()">×</button>
+        </header>
+        @if (step(); as s) {
+            <div class="guide-body">
+                <section>
+                    <h3>What this step answers</h3>
+                    <p>{{ guide().question }}</p>
+                    <p class="guide-current">This trace: <strong>{{ s.status }}</strong> · {{ s.sub }}</p>
+                </section>
+                <section>
+                    <h3>What ESO reads</h3>
+                    <ul>@for (item of guide().reads; track item) { <li>{{ item }}</li> }</ul>
+                </section>
+                <section>
+                    <h3>What the states mean</h3>
+                    <dl class="guide-grid">
+                        @for (item of guide().states; track item.label) {
+                            <div><dt>{{ item.label }}</dt><dd>{{ item.text }}</dd></div>
+                        }
+                    </dl>
+                </section>
+                @if (s.subcards.length) {
+                    <section>
+                        <h3>The values on this card</h3>
+                        <dl class="guide-grid">
+                            @for (sub of s.subcards; track sub.label) {
+                                <div><dt>{{ sub.label }}</dt><dd><strong>{{ sub.value }}</strong> — {{ sub.detail }}</dd></div>
+                            }
+                        </dl>
+                    </section>
+                }
+                <section>
+                    <h3>What it does not do</h3>
+                    <ul>@for (item of guide().limits; track item) { <li>{{ item }}</li> }</ul>
+                </section>
+                <section>
+                    <h3>How to change this trace</h3>
+                    <p>{{ guide().change }}</p>
+                </section>
+            </div>
+        }
+    </article>
+</dialog>

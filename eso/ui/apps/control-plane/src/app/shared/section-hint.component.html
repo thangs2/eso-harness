@@ -1,0 +1,14 @@
+<details class="section-hint" #hint>
+    <summary [attr.aria-label]="'Explain this section: ' + summary()" [title]="summary()">?</summary>
+    <div class="hint-body" role="note">
+        <button type="button" class="hint-close" aria-label="Close explanation" (click)="hint.open = false">×</button>
+        <p class="hint-summary">{{ summary() }}</p>
+        @if (items().length) {
+            <dl class="hint-list">
+                @for (item of items(); track item.label) {
+                    <div><dt>{{ item.label }}</dt><dd>{{ item.text }}</dd></div>
+                }
+            </dl>
+        }
+    </div>
+</details>

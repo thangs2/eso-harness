@@ -18,8 +18,16 @@ import { toFlowSteps } from '../apps/control-plane/src/app/features/observatory/
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COMPONENTS = path.resolve(HERE, '../apps/control-plane/src/app/features/observatory/pages/request-detail/components');
-const STEPPER = fs.readFileSync(path.join(COMPONENTS, 'pipeline-stepper.component.ts'), 'utf8');
-const FLOW = fs.readFileSync(path.join(COMPONENTS, 'pipeline-flow.component.ts'), 'utf8');
+const readBundle = (file) => {
+    const tsPath = path.join(COMPONENTS, file);
+    const base = tsPath.replace(/\.ts$/, '');
+    return [tsPath, `${base}.html`, `${base}.scss`]
+        .filter((p) => fs.existsSync(p))
+        .map((p) => fs.readFileSync(p, 'utf8'))
+        .join('\n');
+};
+const STEPPER = readBundle('pipeline-stepper.component.ts');
+const FLOW = readBundle('pipeline-flow.component.ts');
 const TYPES = fs.readFileSync(path.resolve(HERE, '../libs/api-client/types.ts'), 'utf8');
 
 function stage(over = {}) {

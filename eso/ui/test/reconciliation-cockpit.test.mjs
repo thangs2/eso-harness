@@ -547,12 +547,13 @@ describe('Reconciliation count invariants (category counts == ledger rows)', () 
 
         // The metrics component only binds summary fields (one source for all tabs).
         const metricsSrc = fs.readFileSync(METRICS_TS_PATH, 'utf8');
+        const metricsHtml = fs.readFileSync(METRICS_TS_PATH.replace(/\.ts$/, '.html'), 'utf8');
         const classAt = metricsSrc.search(/^export class\s/m);
         const componentDecl = metricsSrc.slice(0, classAt);
         expect(componentDecl).toContain('selector: \'eso-reconciliation-metrics\'');
         expect(metricsSrc).toContain('summary = input.required<ReconciliationScanSummaryDto>()');
-        expect(metricsSrc).toContain('role="tab"');
-        expect(metricsSrc.match(/aria-selected/g)?.length ?? 0).toBeGreaterThanOrEqual(7);
+        expect(metricsHtml).toContain('role="tab"');
+        expect(metricsHtml.match(/aria-selected/g)?.length ?? 0).toBeGreaterThanOrEqual(7);
 
         // Page pillar counts must use the service helper, not ad-hoc sums.
         const pageSrc = fs.readFileSync(PAGE_TS_PATH, 'utf8');

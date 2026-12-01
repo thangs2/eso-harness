@@ -1,0 +1,50 @@
+<header class="stepper-head">
+    <div class="stepper-heading">
+        <p class="stepper-eyebrow">Pipeline v2</p>
+        <p class="stepper-hint">Select a step to open its evidence</p>
+    </div>
+    <div class="stepper-actions">
+        <p class="stepper-count">
+            <span class="count-value">{{ evidencedDeclared() ? evidenced() + '/' + stages().length : 'n/a' }}</span>
+            <span class="count-label">{{ evidencedDeclared() ? 'steps with evidence' : 'evidence not declared' }}</span>
+        </p>
+        <eso-section-hint [summary]="hint.summary" [items]="hint.items" />
+    </div>
+</header>
+<nav class="pipeline-stepper" aria-label="Pipeline stages">
+    @for (stage of stages(); track stage.id; let index = $index) {
+        <button
+            type="button"
+            class="pipeline-step"
+            [class.ok]="stage.evidenced === true && stage.status !== 'warn'"
+            [class.bad]="stage.status === 'warn'"
+            [class.info]="stage.evidenced === true && stage.status === 'info'"
+            [class.muted]="stage.evidenced !== true || stage.status === 'muted'"
+            [attr.data-evidenced]="stage.evidenced === true"
+            [class.active]="selectedStepId() === stage.id"
+            [attr.aria-current]="selectedStepId() === stage.id ? 'step' : null"
+            [attr.aria-label]="'Step ' + stage.stepNumber + ': ' + stage.title + ' — ' + stage.sub + '. Open its evidence'"
+            [title]="'Step ' + stage.stepNumber + ': ' + stage.title + ' — click to open its evidence'"
+            (click)="select(stage.id)"
+            (keydown)="onKeydown($event, index)"
+        >
+            <span class="stage-badge">
+                <svg class="stage-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path [attr.d]="iconPath(stage.id)" />
+                </svg>
+                <span class="stage-no">{{ stage.stepNumber }}</span>
+            </span>
+            <span class="pipeline-step-copy">
+                <span class="pipeline-step-title">{{ stage.title }}</span>
+                <span class="pipeline-step-sub">{{ displaySub(stage.sub) }}</span>
+            </span>
+        </button>
+    }
+</nav>
+<footer class="stepper-legend" aria-label="Step evidence legend">
+    <span class="legend-item"><i class="legend-dot ok"></i>Evidence found</span>
+    <span class="legend-item"><i class="legend-dot warn"></i>Finding needs attention</span>
+    <span class="legend-item"><i class="legend-dot missing"></i>No proof for this step</span>
+    <span class="legend-hint">Ring = this step's finding · count = steps with evidence</span>
+    <span class="legend-hint">Click a step, or use ← → · Enter opens its evidence</span>
+</footer>

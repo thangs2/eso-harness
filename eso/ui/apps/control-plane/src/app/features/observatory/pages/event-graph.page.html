@@ -1,0 +1,35 @@
+<main class="graph-page">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">Observatory · 3D event graph</p>
+            <h1>Event graph 3D</h1>
+            <p class="subtitle">x = time · y = worker · z = trace depth. Same event store as the 2D timeline. Read-only.</p>
+        </div>
+        <div class="header-actions">
+            <a mat-stroked-button routerLink="/observatory">Observatory</a>
+            <button mat-stroked-button type="button" (click)="resetView()">Reset view</button>
+            <button mat-stroked-button type="button" (click)="load()" [disabled]="loading()">{{ loading() ? 'Loading…' : 'Refresh' }}</button>
+        </div>
+    </header>
+
+    <section class="controls">
+        <label>Consumer
+            <select (change)="selectConsumer($any($event.target).value)">
+                @for (consumer of consumers(); track consumer.id) { <option [value]="consumer.id" [selected]="consumer.id === consumerId()">{{ consumer.id }}</option> }
+            </select>
+        </label>
+        <label class="inline"><input type="checkbox" [checked]="autoRotate()" (change)="autoRotate.set($any($event.target).checked)"> Auto-rotate</label>
+        <span class="hint">Drag to rotate · scroll to zoom</span>
+        <span class="legend"><i class="dot pass"></i>completed <i class="dot fail"></i>failed <i class="dot prompt"></i>request</span>
+    </section>
+
+    @if (error(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
+
+    <section class="canvas-panel">
+        <canvas #canvas class="graph-canvas" (pointerdown)="onPointerDown($event)" (pointermove)="onPointerMove($event)" (pointerup)="onPointerUp()" (pointercancel)="onPointerUp()" (wheel)="onWheel($event)"></canvas>
+        @if (!loading() && observations().length === 0) {
+            <p class="canvas-empty">No events in the loaded window.</p>
+        }
+        <div class="canvas-foot"><span>{{ observations().length }} events · {{ traceCount() }} traces · {{ workerCount() }} workers</span><span>same event store as 2D</span></div>
+    </section>
+</main>

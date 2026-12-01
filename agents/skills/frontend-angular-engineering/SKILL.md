@@ -7,6 +7,7 @@ description: ESO Angular 22 engineering standard — standalone, OnPush, signals
 
 ## 1. Component
 
+- **Bắt buộc tách 3 file `.ts` / `.html` / `.scss`** (`templateUrl` + `styleUrl`) cho mọi page và component Angular; **không** viết inline `template:` hoặc `styles:`.
 - Standalone component; `ChangeDetectionStrategy.OnPush`.
 - State bằng `signal/computed`; input mới dùng `input()` signal, không `@Input` + `computed` (computed không track plain input).
 - Không logic nặng trong template; đưa sang computed/method nhỏ.

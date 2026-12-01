@@ -1,0 +1,141 @@
+<main class="observatory-page">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">Operate · observatory</p>
+            <h1>Observatory</h1>
+            <p class="subtitle">Live surface for a consumer: worker graph, traces, requests, and failures. Select a node or trace to drill in.</p>
+        </div>
+        <div class="header-actions">
+            <a mat-stroked-button [routerLink]="['/office']" [queryParams]="{ consumer: consumerId() }">3D graph</a>
+            <button mat-stroked-button type="button" [disabled]="loading()" (click)="load()">{{ loading() ? 'Refreshing…' : 'Refresh' }}</button>
+        </div>
+    </header>
+
+    <section class="context-bar">
+        <header class="context-head">
+            <div><p class="eyebrow">Consumer context</p><p class="context-hint">Config snapshot currently used by the host for this consumer.</p></div>
+            <span class="context-readonly">read-only config</span>
+        </header>
+        <div class="context-grid">
+            <div class="context-field consumer-field">
+                <span class="field-label">Consumer</span>
+                <mat-form-field appearance="outline" subscriptSizing="dynamic" density="-4" class="consumer-select">
+                    <mat-select [value]="consumerId()" (selectionChange)="selectConsumer($event.value)" aria-label="Consumer" panelClass="eso-select-panel">
+                        @for (consumer of consumers(); track consumer.id) {
+                            <mat-option [value]="consumer.id">{{ consumer.id }}</mat-option>
+                        }
+                    </mat-select>
+                </mat-form-field>
+            </div>
+            @if (consumer(); as item) {
+                <div class="context-field workspace-field">
+                    <span class="field-label">Workspace</span>
+                    <code class="field-value path" [title]="item.root">{{ item.root }}</code>
+                </div>
+                <div class="context-field">
+                    <span class="field-label">Status</span>
+                    <span class="state-pill" [class.state-ok]="item.status === 'ready'" [class.state-warn]="item.status !== 'ready'">
+                        <i></i>{{ item.status }}<em>v{{ item.version }}</em>
+                    </span>
+                </div>
+                <div class="context-field">
+                    <span class="field-label">Observation</span>
+                    <span class="state-pill" [class.state-ok]="observationConsent()" [class.state-muted]="!observationConsent()">
+                        <i></i>{{ observationConsent() ? 'consent on' : 'off / unknown' }}
+                    </span>
+                </div>
+                <div class="context-field">
+                    <span class="field-label">Flow</span>
+                    <span class="field-value flow-value">{{ flow()?.name || '—' }} @if (flow()?.version) { <em>v{{ flow()?.version }}</em> }</span>
+                </div>
+            }
+        </div>
+    </section>
+
+    @if (error(); as message) { <p class="form-error" role="alert">@if (errorCode()) { <strong>{{ errorCode() }}</strong> — }{{ message }}</p> }
+
+    <section class="kpis" aria-label="Observatory summary">
+        <div><span>Events</span><strong>{{ observations().length }}</strong><small>latest 500</small></div>
+        <div><span>Traces</span><strong>{{ traces().length }}</strong><small>work chains</small></div>
+        <div><span>Requests</span><strong>{{ prompts().length }}</strong><small>prompt.submitted</small></div>
+        <div><span>Failures</span><strong>{{ failureCount() }}</strong><small>FAIL + BLOCKED</small></div>
+        <div><span>Last event</span><strong class="time">{{ lastEventAt() || '—' }}</strong><small>host-reported</small></div>
+    </section>
+
+    <section class="top-grid">
+        <article class="panel graph-panel">
+            <header class="panel-head">
+                <div><p class="eyebrow">Worker graph</p><h2>{{ flow()?.name || 'No published flow' }}</h2><p class="panel-sub">{{ graphView() === 'workers' ? 'Flow · processing path from the Seven-Star Formation' : 'Office floor · Lead brain at the center' }}</p></div>
+                <div class="view-actions"><div class="view-switch" role="group" aria-label="Worker graph view mode">
+                    <button type="button" [class.active]="graphView() === 'workers'" (click)="graphView.set('workers')">Workers</button>
+                    <button type="button" [class.active]="graphView() === 'offices'" (click)="graphView.set('offices')">3D offices</button>
+                </div></div>
+            </header>
+            @if (!flow() || graph().nodes.length === 0) {
+                <p class="muted">No published flow for this consumer.</p>
+            } @else if (graphView() === 'workers') {
+                <eso-workers-flow
+                    [workers]="officeWorkers()"
+                    [edges]="flowEdges()"
+                    [events]="pulseEvents()"
+                    [pulseIndex]="pulseIndex()"
+                    [playing]="pulsePlaying()"
+                    [selectedWorker]="selectedWorker()"
+                    (selectWorker)="selectNode($event)" />
+            } @else {
+                <eso-office-2d5d
+                    [workers]="officeWorkers()"
+                    [edges]="flowEdges()"
+                    [events]="pulseEvents()"
+                    [pulseIndex]="pulseIndex()"
+                    [playing]="pulsePlaying()"
+                    [selectedWorker]="selectedWorker()"
+                    (selectWorker)="selectNode($event)" />
+            }
+        </article>
+
+        <aside class="panel side-panel" id="live-pulse">
+            <header class="panel-head">
+                <div><p class="eyebrow">Live pulse</p><h2>{{ pulseTrace() || 'Play a request' }}</h2></div>
+                @if (pulsePlaying()) { <button type="button" class="stop-btn" (click)="stopPulse()">Stop</button> }
+            </header>
+            <form class="pulse-form" (submit)="playPulse($event)">
+                <input [value]="pulseQuery()" (input)="pulseQuery.set($any($event.target).value)" placeholder="Trace ID / request text / turn…" aria-label="Request or trace to play">
+                <button type="submit" class="play-btn" [disabled]="pulsePlaying()" aria-label="Play trace">{{ pulsePlaying() ? '…' : '▶' }}</button>
+            </form>
+            @if (pulseError(); as message) { <p class="pulse-error" role="alert">@if (pulseErrorCode()) { <strong>{{ pulseErrorCode() }}</strong> — }{{ message }}</p> }
+            @if (pulseEvents().length > 0) {
+                <div class="pulse-meta">
+                    <span>{{ displayEvents().length }} / {{ pulseEvents().length }} events</span>
+                    <span class="pulse-live-dot" [class.on]="pulsePlaying()"></span>
+                    <span>{{ pulsePlaying() ? 'playing' : 'ready' }}</span>
+                </div>
+                <div class="pulse-progress"><i [style.width.%]="pulseProgress()"></i></div>
+            }
+            @if (displayEvents().length === 0) {
+                <div class="pulse-empty"><strong>No events loaded</strong><span>Enter a trace ID or request text, then press Play.</span></div>
+            } @else {
+                <ul class="pulse-list" [class.playing]="pulsePlaying()">
+                    @for (event of displayEvents(); track event.observationId) {
+                        <li
+                            role="button"
+                            tabindex="0"
+                            (click)="openEvent(event)"
+                            (keydown.enter)="openEvent(event)"
+                            (keydown.space)="openEvent(event); $event.preventDefault()"
+                            [class.bad]="event.outcome === 'FAIL' || event.outcome === 'BLOCKED'"
+                            [class.pulse-current]="pulsePlaying() && $index === displayEvents().length - 1"
+                        >
+                            <div><code>{{ event.event }}</code><span>{{ event.workerId || '—' }}</span></div>
+                            <small>{{ event.at }}</small>
+                        </li>
+                    }
+                </ul>
+            }
+        </aside>
+    </section>
+
+    <eso-request-grid [consumerId]="consumerId()" (streamTrace)="startStream($event)" />
+
+
+</main>

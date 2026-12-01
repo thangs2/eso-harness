@@ -1,0 +1,45 @@
+:host { display: block; min-width: 0; max-width: 100%; }
+.detail-page { --surface: #131722; --surface-2: #0d1118; --surface-3: #0f1a2b; --line: #253047; --line-soft: #1e2a3e; --ink: #e2e8f0; --muted: #8b97ab; --dim: #64748b; --brand: #5aa9ff; --brand-ink: #ffffff; --warn-ink: #e0b341; --ok-ink: #4ec97a; --danger-ink: #ff6b6b; --fs-h1: 1.625rem; --fs-h1-lg: 1.75rem; --fs-title: 0.875rem; --fs-body: 0.8125rem; --fs-secondary: var(--text-xs); --fs-badge: 0.6875rem; --lh: 1.35; }
+.detail-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); row-gap: var(--space-4); width: 100%; max-width: calc(var(--content-max) + var(--page-pad) * 2); min-width: 0; overflow-x: clip; margin: 0 auto; padding: var(--page-pad); box-sizing: border-box; color: var(--ink); font-size: var(--fs-body); line-height: var(--lh); }
+.tab-panel { min-width: 0; max-width: 100%; }
+.detail-nav { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.crumb { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--muted); font-size: var(--fs-secondary); }
+.crumb a { color: var(--brand); text-decoration: none; }
+.crumb code { color: var(--brand); overflow-wrap: anywhere; }
+.crumb-sep { color: var(--dim); }
+.detail-actions { display: flex; gap: var(--space-2); }
+.pill { padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: 62.44rem; background: var(--surface-3); color: #cbd5e1; font-size: var(--fs-secondary); line-height: 1.6; text-decoration: none; }
+.pill:hover { border-color: var(--brand); color: #ffffff; }
+.tabs { display: flex; width: 100%; gap: 0; border-bottom: 1px solid var(--line); overflow-x: auto; scroll-behavior: smooth; -webkit-overflow-scrolling: touch; }
+.tabs button { display: inline-flex; flex: 1 1 auto; min-width: max-content; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-secondary); font-weight: 600; cursor: pointer; white-space: nowrap; }
+.tabs button:hover { color: var(--ink); }
+.tabs button:focus-visible { outline: .125rem solid var(--brand); outline-offset: -.125rem; }
+.tabs button.active { border-color: var(--brand); color: var(--brand); }
+.drill-tabs button[data-tab='waterfall'].active { border-color: #34d399; color: #34d399; }
+.drill-tabs button[data-tab='waterfall'].active .tab-icon { border-color: #34d399; background: rgba(52,211,153,.15); color: #34d399; }
+.drill-tabs button[data-tab='waterfall'].active .tab-count { background: rgba(52,211,153,.15); color: #34d399; border-color: rgba(52,211,153,.35); }
+
+.drill-tabs button[data-tab='topology'].active { border-color: #38bdf8; color: #38bdf8; }
+.drill-tabs button[data-tab='topology'].active .tab-icon { border-color: #38bdf8; background: rgba(56,189,248,.15); color: #38bdf8; }
+.drill-tabs button[data-tab='topology'].active .tab-count { background: rgba(56,189,248,.15); color: #38bdf8; border-color: rgba(56,189,248,.35); }
+
+.drill-tabs button[data-tab='decisions'].active { border-color: #c084fc; color: #c084fc; }
+.drill-tabs button[data-tab='decisions'].active .tab-icon { border-color: #c084fc; background: rgba(192,132,252,.15); color: #c084fc; }
+.drill-tabs button[data-tab='decisions'].active .tab-count { background: rgba(192,132,252,.15); color: #c084fc; border-color: rgba(192,132,252,.35); }
+
+.drill-tabs button[data-tab='rules'].active { border-color: #fbbf24; color: #fbbf24; }
+.drill-tabs button[data-tab='rules'].active .tab-icon { border-color: #fbbf24; background: rgba(251,191,36,.15); color: #fbbf24; }
+.drill-tabs button[data-tab='rules'].active .tab-count { background: rgba(251,191,36,.15); color: #fbbf24; border-color: rgba(251,191,36,.35); }
+
+.drill-tabs button[data-tab='telemetry'].active { border-color: #818cf8; color: #818cf8; }
+.drill-tabs button[data-tab='telemetry'].active .tab-icon { border-color: #818cf8; background: rgba(129,140,248,.15); color: #818cf8; }
+.drill-tabs button[data-tab='telemetry'].active .tab-count { background: rgba(129,140,248,.15); color: #818cf8; border-color: rgba(129,140,248,.35); }
+
+.tab-icon { display: grid; place-items: center; width: 1.125rem; height: 1.125rem; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--muted); font-size: var(--fs-badge); line-height: 1; }
+.tabs button.active .tab-icon { border-color: currentColor; background: rgba(90,169,255,.12); color: inherit; }
+.tab-label { font-size: var(--fs-secondary); }
+.tab-count { padding: .0625rem var(--space-2); border: 1px solid var(--line-soft); border-radius: 62.44rem; background: var(--surface-2); color: var(--muted); font-size: var(--fs-badge); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+.tabs button.active .tab-count { color: inherit; }
+.loading-label { color: var(--muted); }
+.error-panel { display: grid; gap: var(--space-2); padding: var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-md); color: var(--muted); }
+.error-panel strong { color: var(--ink); }

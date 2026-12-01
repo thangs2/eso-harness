@@ -1,0 +1,213 @@
+<main class="hosts-page">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">System · hosts</p>
+            <h1>Hosts</h1>
+            <p class="subtitle">Hosts are shared across consumers. A consumer binds a host in Settings → Host Bindings. ESO stores configuration and observations only. The host runtime executes in the session where the user prompts.</p>
+        </div>
+        <div class="hosts-head-actions">
+            <button mat-flat-button color="primary" type="button" (click)="openRegister()">Register host</button>
+        </div>
+    </header>
+
+    @if (error(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
+    @if (notice(); as message) { <p class="saved-banner" role="status">{{ message }}</p> }
+
+    @if (loading()) {
+        <p class="loading-label">Loading hosts…</p>
+    } @else {
+        <section class="host-summary" aria-label="Host summary">
+            <div class="stat"><span class="stat-label">Hosts</span><strong class="stat-value">{{ summary().hosts }}</strong></div>
+            <div class="stat"><span class="stat-label">Runtimes</span><strong class="stat-value">{{ summary().runtimes }}</strong></div>
+            <div class="stat"><span class="stat-label">Healthy</span><strong class="stat-value">{{ summary().healthy }}</strong></div>
+            <div class="stat"><span class="stat-label">Models</span><strong class="stat-value">{{ summary().models }}</strong></div>
+        </section>
+
+        @if (hosts().length === 0) {
+            <section class="empty-state">
+                <h3>No host registered</h3>
+                <p class="muted">Register a machine and its first runtime. Consumers can bind the host from Settings → Host Bindings.</p>
+                <button mat-stroked-button type="button" (click)="openRegister()">Register host</button>
+            </section>
+        } @else {
+            <section class="host-grid" aria-label="Registered hosts">
+                @for (host of hosts(); track host.hostId) {
+                    <article class="host-group">
+                        <header class="host-group-head">
+                            <div class="host-group-title">
+                                <code>{{ host.hostId }}</code>
+                                <span class="host-type-badge">{{ hostTypeLabel(host.hostType) }}</span>
+                                <span class="host-label">{{ host.label || 'No label' }}</span>
+                            </div>
+                            <div class="host-group-actions">
+                                <button mat-stroked-button type="button" (click)="openEditHost(host)">Edit host</button>
+                                <button mat-stroked-button type="button" (click)="openAddRuntime(host)">Add runtime</button>
+                            </div>
+                        </header>
+
+                        <div class="runtime-grid">
+                            @for (runtime of host.runtimes; track runtime.runtimeKey) {
+                                <article class="runtime-card">
+                                    <header class="runtime-head">
+                                        <div class="runtime-title">
+                                            <code>{{ runtime.runtimeId }}</code>
+                                            <span class="runtime-key">{{ runtime.runtimeKey }}</span>
+                                            @if (runtime.remoteUrl) { <span class="runtime-remote" [attr.title]="runtime.remoteUrl">remote {{ runtime.remoteUrl }}</span> }
+                                            @if (tierSummary(runtime); as tiers) { <span class="runtime-tiers">{{ tiers }}</span> }
+                                        </div>
+                                        <span class="health-badge"
+                                              [class.health-healthy]="runtime.health === 'healthy'"
+                                              [class.health-degraded]="runtime.health === 'degraded'"
+                                              [class.health-offline]="runtime.health === 'offline'">{{ healthLabel(runtime.health) }}</span>
+                                    </header>
+                                    <dl class="host-card-facts">
+                                        <div><dt>Runtime kind</dt><dd>{{ kindLabel(runtime.runtimeKind) }}</dd></div>
+                                        <div>
+                                            <dt>Models</dt>
+                                            <dd>
+                                                @if (runtime.models.length > 0) {
+                                                    <span class="host-default-model-row">
+                                                        <button type="button" class="host-default-model" (click)="openModels(runtime)">{{ defaultModelOf(runtime) }}</button>
+                                                        <button type="button" class="host-model-count" (click)="openModels(runtime)">{{ runtime.models.length }} model{{ runtime.models.length === 1 ? '' : 's' }} · view all</button>
+                                                    </span>
+                                                } @else { <span class="host-models-pending">Waiting for host runtime model report</span> }
+                                            </dd>
+                                        </div>
+                                        <div><dt>Lead eligible</dt><dd>{{ runtime.leadEligible ? 'Yes' : 'No' }}</dd></div>
+                                        <div><dt>Last heartbeat</dt><dd [attr.title]="runtime.lastHeartbeat || 'Never'">{{ heartbeatLabel(runtime.lastHeartbeat) }}</dd></div>
+                                    </dl>
+                                    <footer class="host-card-actions">
+                                        <button mat-stroked-button type="button" [disabled]="heartbeatBusy() === runtime.runtimeKey" (click)="sendHeartbeat(runtime)">{{ heartbeatBusy() === runtime.runtimeKey ? 'Sending…' : 'Heartbeat' }}</button>
+                                        <button mat-stroked-button type="button" (click)="openEditRuntime(host, runtime)">Edit runtime</button>
+                                    </footer>
+                                </article>
+                            } @empty {
+                                <p class="muted">No runtime registered on this host yet. Add one to place workers here.</p>
+                            }
+                        </div>
+                    </article>
+                }
+            </section>
+        }
+
+        <section class="host-catalog" aria-label="Host catalog">
+            <header class="host-catalog-head">
+                <div><h3>Host catalog</h3><p class="muted">Known host types without a global registration are dimmed. Register a runtime when installed.</p></div>
+            </header>
+            <div class="host-catalog-grid">
+                @for (item of catalogEntries(); track item.type) {
+                    <article class="host-catalog-card" [class.host-catalog-dim]="item.state === 'not-registered'">
+                        <div class="host-catalog-title"><strong>{{ item.label }}</strong><code>{{ item.type }}</code><span class="host-catalog-state">{{ item.state === 'active' ? 'Registered · active' : 'Not registered' }}</span></div>
+                        <p class="muted">{{ item.state === 'active' ? 'A global registration exists. Every consumer can bind this host.' : 'No global registration yet. If the host is installed, register its runtime.' }}</p>
+                        @if (item.host; as host) {
+                            <div class="host-catalog-actions">
+                                <button mat-stroked-button type="button" (click)="openEditHost(host)">Edit host</button>
+                                <button mat-stroked-button type="button" (click)="openAddRuntime(host)">Add runtime</button>
+                            </div>
+                        } @else {
+                            <button mat-stroked-button type="button" (click)="openRegisterFor(item.type)">Register host</button>
+                        }
+                    </article>
+                }
+            </div>
+        </section>
+    }
+
+    @if (modelsDialogRuntime(); as runtime) {
+        <eso-host-model-sheet [host]="runtime" [search]="modelsSearch()" (searchChange)="modelsSearch.set($event)" (closed)="closeModels()"></eso-host-model-sheet>
+    }
+
+    @if (dialogOpen()) {
+        <div class="host-dialog-backdrop" (click)="closeDialog()">
+            <section #dialogPanel class="host-dialog" role="dialog" aria-modal="true" aria-labelledby="host-dialog-title" (click)="$event.stopPropagation()" (keydown)="trapFocus($event)">
+                <header class="host-dialog-head">
+                    <div>
+                        <p class="eyebrow">{{ dialogEyebrow() }}</p>
+                        <h2 id="host-dialog-title">{{ dialogTitle() }}</h2>
+                    </div>
+                    <button mat-button type="button" (click)="closeDialog()">Cancel</button>
+                </header>
+                <div class="host-form">
+                    <div class="dialog-section full">
+                        <strong>Host</strong>
+                        <span>{{ dialogMode() === 'register' ? 'One machine. It can host several runtimes.' : 'Machine metadata. Host ID cannot change.' }}</span>
+                    </div>
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full">
+                        <mat-label>Host ID</mat-label>
+                        <input matInput #hostIdInput [ngModel]="formHostId()" (ngModelChange)="formHostId.set($event)" [readOnly]="dialogMode() !== 'register'" placeholder="host-mac-01">
+                        <mat-hint>{{ dialogMode() === 'register' ? 'Global identity for this machine, e.g. host-mac-01.' : 'Host ID is the identity key and cannot change.' }}</mat-hint>
+                    </mat-form-field>
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                        <mat-label>Host type</mat-label>
+                        <mat-select [ngModel]="formHostType()" (ngModelChange)="formHostType.set($event)">
+                            <mat-option value="">Choose a host type…</mat-option>
+                            @for (item of hostCatalog; track item.type) { <mat-option [value]="item.type">{{ item.label }}</mat-option> }
+                        </mat-select>
+                    </mat-form-field>
+                    <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                        <mat-label>Host label</mat-label>
+                        <input matInput [ngModel]="formHostLabel()" (ngModelChange)="formHostLabel.set($event)" placeholder="MacBook Pro · office">
+                    </mat-form-field>
+
+                    @if (dialogMode() !== 'host') {
+                        <div class="dialog-section full">
+                            <strong>Runtime</strong>
+                            <span>A runtime is one agent surface on this host. One host can run Cursor and AGY side by side.</span>
+                        </div>
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full">
+                            <mat-label>Runtime ID</mat-label>
+                            <input matInput [ngModel]="formRuntimeId()" (ngModelChange)="formRuntimeId.set($event)" [readOnly]="dialogMode() === 'runtime' && !!editingRuntimeId()" placeholder="cursor-agent">
+                            <mat-hint>Runtime key is <code>{{ runtimeKeyPreview() }}</code> — the placement target for workers.</mat-hint>
+                        </mat-form-field>
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                            <mat-label>Runtime kind</mat-label>
+                            <mat-select [ngModel]="formRuntimeKind()" (ngModelChange)="formRuntimeKind.set($event)">
+                                @for (kind of runtimeKinds; track kind.value) { <mat-option [value]="kind.value">{{ kind.label }}</mat-option> }
+                            </mat-select>
+                            <mat-hint>CLI = one-shot process · ACP = persistent JSON-RPC stdio · IDE native = session only</mat-hint>
+                        </mat-form-field>
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+                            <mat-label>Health</mat-label>
+                            <mat-select [ngModel]="formHealth()" (ngModelChange)="formHealth.set($event)">
+                                @for (state of healthStates; track state) { <mat-option [value]="state">{{ healthLabel(state) }}</mat-option> }
+                            </mat-select>
+                        </mat-form-field>
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full">
+                            <mat-label>Remote endpoint</mat-label>
+                            <input matInput type="url" [ngModel]="formRemoteUrl()" (ngModelChange)="formRemoteUrl.set($event)" placeholder="http://127.0.0.1:8788">
+                            <mat-hint>Optional HTTP endpoint for host-to-host Mode B. ESO stores config only.</mat-hint>
+                        </mat-form-field>
+                        <div class="dialog-section full">
+                            <strong>Model tiers (optional)</strong>
+                            <span>Map each tier to a model. ESO stores the mapping only; the host runtime picks the actual model and effort.</span>
+                        </div>
+                        <div class="tier-grid full">
+                            @for (tier of modelTiers; track tier) {
+                                <div class="tier-row">
+                                    <span class="tier-label">{{ tier }}</span>
+                                    <mat-form-field appearance="outline" subscriptSizing="dynamic"><mat-label>Model</mat-label>
+                                        <input matInput [ngModel]="formModelTiers()[tier].model" (ngModelChange)="setTierModel(tier, $event)" placeholder="claude-sonnet-4.5">
+                                    </mat-form-field>
+                                    <mat-form-field appearance="outline" subscriptSizing="dynamic"><mat-label>Effort</mat-label>
+                                        <input matInput [ngModel]="formModelTiers()[tier].effort" (ngModelChange)="setTierEffort(tier, $event)" placeholder="low / medium / high">
+                                    </mat-form-field>
+                                </div>
+                            }
+                        </div>
+                        <div class="host-model-note full">
+                            <strong>Models are reported by the host runtime</strong>
+                            <span>ESO never asks you to type a model catalog. The host runtime sends its available models on registration or heartbeat.</span>
+                        </div>
+                        <mat-checkbox class="full" [checked]="formLeadEligible()" (change)="formLeadEligible.set($event.checked)">Lead eligible — this runtime may run the Lead turn</mat-checkbox>
+                    }
+                    @if (submitted() && formError(); as message) { <p class="form-error form-error-full" role="alert">{{ message }}</p> }
+                    @if (dialogError(); as message) { <p class="form-error form-error-full" role="alert">{{ message }}</p> }
+                </div>
+                <footer class="host-dialog-actions">
+                    <button mat-stroked-button type="button" (click)="closeDialog()">Cancel</button>
+                    <button mat-flat-button color="primary" type="button" [disabled]="saving()" (click)="save()">{{ saving() ? 'Saving…' : saveLabel() }}</button>
+                </footer>
+            </section>
+        </div>
+    }
+</main>

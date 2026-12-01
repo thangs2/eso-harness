@@ -1,0 +1,367 @@
+<section class="exec-wrapper" aria-label="Executive Summary and System Diagnostics">
+    <header class="exec-header">
+        <div class="exec-badge-row">
+            <span class="exec-pill-accent">Executive Telemetry</span>
+            <span class="exec-pill-sub">Executive Summary &amp; Diagnostics</span>
+        </div>
+        <div class="exec-header-content">
+            <h2 class="exec-title">Executive Summary &amp; Diagnostics</h2>
+            <p class="exec-desc">Tầng chẩn đoán điều hành cấp cao: Tổng hợp phán quyết, độ tin cậy điều phối, ranh giới an toàn và kinh tế tài nguyên — độc lập và không trùng lặp thông tin với 8 steps Pipeline Flow.</p>
+        </div>
+    </header>
+
+    <div class="exec-grid">
+        <!-- CARD 1: Executive Adjudication & Verdict Deduction -->
+        <section class="exec-card exec-card-verdict" [attr.data-level]="verdict()?.level || 'unknown'">
+            <header class="card-head">
+                <div class="head-left">
+                    <span class="exec-icon-chip verdict-accent" aria-hidden="true">◈</span>
+                    <div>
+                        <p class="card-eyebrow">Executive Adjudication</p>
+                        <h3 class="card-title">Turn Verdict &amp; Deduction</h3>
+                    </div>
+                </div>
+                <div class="head-right">
+                    <button type="button" class="exec-action-btn" (click)="guide.open()">Verdict Guide</button>
+                    @if (verdict(); as v) {
+                        <span class="exec-level-badge" [class]="'level-' + v.level">{{ v.level }}</span>
+                    }
+                </div>
+            </header>
+
+            @if (verdict(); as v) {
+                <div class="verdict-primary-row">
+                    <div class="score-display">
+                        <span class="score-num">{{ v.score }}</span>
+                        <span class="score-denom">/ 100</span>
+                    </div>
+                    <div class="score-info">
+                        <div class="score-track-wrap">
+                            <div class="score-track" aria-hidden="true">
+                                <span class="score-fill" [attr.data-level]="v.level" [style.width.%]="v.score"></span>
+                            </div>
+                        </div>
+                        <span class="score-status-desc">{{ levelMeaning(v) }}</span>
+                    </div>
+                </div>
+
+                <!-- Deduction Ledger -->
+                <div class="deduction-ledger" aria-label="Score calculation arithmetic">
+                    <div class="ledger-item baseline">
+                        <span class="ledger-tag">Baseline</span>
+                        <span class="ledger-val">100</span>
+                        <span class="ledger-desc">All 4 canonical trace proofs present</span>
+                    </div>
+                    @for (gap of v.gaps.slice(0, 4); track gap.code + ':' + $index) {
+                        <div class="ledger-item penalty">
+                            <span class="ledger-tag">−25</span>
+                            <span class="ledger-val monospace">{{ gap.code }}</span>
+                            <span class="ledger-desc">{{ gap.what }}</span>
+                        </div>
+                    }
+                    @if (v.gaps.length > 4) {
+                        <div class="ledger-item more">
+                            <span class="ledger-tag">…</span>
+                            <span class="ledger-val">+{{ v.gaps.length - 4 }} gaps</span>
+                            <span class="ledger-desc">Additional judgment findings recorded</span>
+                        </div>
+                    }
+                    <div class="ledger-item final">
+                        <span class="ledger-tag">Net</span>
+                        <span class="ledger-val">{{ v.score }}</span>
+                        <span class="ledger-desc">Final proof-anchored evidence score</span>
+                    </div>
+                </div>
+
+                <div class="exec-meta-grid">
+                    <div class="meta-item">
+                        <span class="meta-label">Actor Identity</span>
+                        <strong class="meta-val">{{ actorLine(v.actor) }}</strong>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">Adjudication Basis</span>
+                        <strong class="meta-val monospace">{{ v.basis || 'decision.recorded' }}</strong>
+                    </div>
+                    <div class="meta-item">
+                        <span class="meta-label">Evaluated</span>
+                        <strong class="meta-val">{{ relative(v.computedAt) }}</strong>
+                    </div>
+                </div>
+            } @else {
+                <p class="empty-hint">No verdict data recorded for this turn.</p>
+            }
+        </section>
+
+        <!-- CARD 2: Orchestration Health & Reliability Diagnostics -->
+        <section class="exec-card exec-card-health">
+            <header class="card-head">
+                <div class="head-left">
+                    <span class="exec-icon-chip health-accent" aria-hidden="true">◱</span>
+                    <div>
+                        <p class="card-eyebrow">Runtime Diagnostics</p>
+                        <h3 class="card-title">Orchestration Health &amp; Speed</h3>
+                    </div>
+                </div>
+                <div class="head-right">
+                    <span class="exec-pill-status">Deterministic Telemetry</span>
+                </div>
+            </header>
+
+            @if (effectiveness(); as e) {
+                <!-- Health Progress -->
+                <div class="health-summary-row">
+                    <div class="health-metric">
+                        <span class="health-label">Stage Proof Coverage</span>
+                        <div class="health-val-row">
+                            <strong class="health-big">{{ countOrDash(e.stepsWithEvidence) }} / {{ countOrDash(e.stepsTotal) }}</strong>
+                            <span class="health-pct">({{ stageCoveragePct(e) }}%)</span>
+                        </div>
+                        <div class="mini-bar-track">
+                            <span class="mini-bar-fill" [style.width.%]="stageCoveragePct(e)"></span>
+                        </div>
+                    </div>
+                    <div class="health-metric">
+                        <span class="health-label">Turn Latency</span>
+                        <strong class="health-big latency">{{ humanDuration(e.durationMs) }}</strong>
+                        <span class="health-sub">Lifecycle execution time</span>
+                    </div>
+                </div>
+
+                <div class="exec-tiles-row">
+                    <div class="exec-tile">
+                        <span class="tile-label">Workers Active</span>
+                        <strong class="tile-val">{{ countOrDash(e.workersObserved) }} / {{ countOrDash(e.workersTotal) }}</strong>
+                        <span class="tile-sub">{{ countOrDash(e.rolesObserved) }} / {{ countOrDash(e.rolesAssigned) }} roles</span>
+                    </div>
+                    <div class="exec-tile">
+                        <span class="tile-label">Runtime Failures</span>
+                        <strong class="tile-val" [class.danger]="e.failures > 0">{{ countOrDash(e.failures) }}</strong>
+                        <span class="tile-sub">{{ e.failures === 0 ? 'Zero faults' : 'Exceptions observed' }}</span>
+                    </div>
+                    <div class="exec-tile">
+                        <span class="tile-label">Integrity Seal</span>
+                        <strong class="tile-val" [class.ok]="e.receiptSealed">{{ e.receiptSealed ? 'HMAC Chained' : 'Genesis / Unsealed' }}</strong>
+                        <span class="tile-sub">Cryptographic chain</span>
+                    </div>
+                </div>
+
+                <!-- Authentic Host Signals Strip -->
+                @if (signals(); as s) {
+                    <div class="host-signals-block">
+                        <span class="signals-block-title">Authentic Host Signals</span>
+                        <div class="signals-compact-grid">
+                            <div class="signal-compact-item">
+                                <span class="sig-key">Preflight</span>
+                                <span class="sig-val">{{ preflightLabel(s.preflight) }}</span>
+                            </div>
+                            <div class="signal-compact-item">
+                                <span class="sig-key">Recon</span>
+                                <span class="sig-val">{{ reconLabel(s.recon) }}</span>
+                            </div>
+                            <div class="signal-compact-item">
+                                <span class="sig-key">Distill</span>
+                                <span class="sig-val">{{ distillLabel(s.distill) }}</span>
+                            </div>
+                            <div class="signal-compact-item">
+                                <span class="sig-key">Brain Tier</span>
+                                <span class="sig-val">{{ brainTierLabel(s.brainTier) }}</span>
+                            </div>
+                        </div>
+                    </div>
+                }
+            } @else {
+                <p class="empty-hint">No effectiveness telemetry recorded for this request.</p>
+            }
+        </section>
+
+        <!-- CARD 3: Workspace Scope & Sandbox Guard -->
+        <section class="exec-card exec-card-scope">
+            <header class="card-head">
+                <div class="head-left">
+                    <span class="exec-icon-chip scope-accent" aria-hidden="true">⛨</span>
+                    <div>
+                        <p class="card-eyebrow">Security &amp; Isolation</p>
+                        <h3 class="card-title">Workspace Scope &amp; Write Guard</h3>
+                    </div>
+                </div>
+                <div class="head-right">
+                    @if (writeGate()) {
+                        <button type="button" class="exec-action-btn" (click)="copyGate()">{{ gateCopied() ? 'Copied' : 'Copy Proof' }}</button>
+                    }
+                </div>
+            </header>
+
+            @if (writeGate(); as gate) {
+                <div class="scope-status-box" [attr.data-state]="gate.allowed ? 'allowed' : 'blocked'">
+                    <div class="scope-status-head">
+                        <span class="status-indicator-dot" aria-hidden="true"></span>
+                        <strong class="scope-status-title">{{ gate.allowed ? 'WRITE GATE AUTHORIZED' : 'SCOPE MUTATION BLOCKED' }}</strong>
+                    </div>
+                    <p class="scope-status-desc">{{ gateMeaning(gate) }}</p>
+                    @if (gate.target) {
+                        <div class="scope-target-row">
+                            <span class="target-label">Target:</span>
+                            <code class="target-code monospace">{{ gate.target }}</code>
+                        </div>
+                    }
+                </div>
+
+                <div class="scope-details-list">
+                    <div class="scope-detail-item">
+                        <span class="sd-label">Decision Ref:</span>
+                        <span class="sd-val monospace">{{ gate.decisionId }}</span>
+                    </div>
+                    <div class="scope-detail-item">
+                        <span class="sd-label">Actor Auth:</span>
+                        <span class="sd-val">{{ writeGateActor(gate.actor) || 'Host Default' }}</span>
+                    </div>
+                    @if (gate.code) {
+                        <div class="scope-detail-item">
+                            <span class="sd-label">Security Code:</span>
+                            <span class="sd-val monospace warn">{{ gate.code }} ({{ gateCodeMeaning(gate.code) }})</span>
+                        </div>
+                    }
+                </div>
+            } @else {
+                <div class="scope-status-box read-only">
+                    <div class="scope-status-head">
+                        <span class="status-indicator-dot neutral" aria-hidden="true"></span>
+                        <strong class="scope-status-title">READ-ONLY TURN · SCOPE UNRECORDED</strong>
+                    </div>
+                    <p class="scope-status-desc">Turn executed without recorded write events. No write gate decision was issued; read-only invariant maintained.</p>
+                </div>
+            }
+
+            <!-- Sandbox Invariants Triad -->
+            <div class="sandbox-triad">
+                <span class="triad-header">Enforcement Invariants:</span>
+                <div class="triad-items">
+                    <div class="triad-item">
+                        <span class="triad-check" aria-hidden="true">✓</span>
+                        <span>Root Containment (inside consumer workspace)</span>
+                    </div>
+                    <div class="triad-item">
+                        <span class="triad-check" aria-hidden="true">✓</span>
+                        <span>Slice Locked (explicit in <code>allowed_files</code>)</span>
+                    </div>
+                    <div class="triad-item">
+                        <span class="triad-check" aria-hidden="true">✓</span>
+                        <span>Path Invariant (target directory exists)</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- CARD 4: Resource Economics & Multi-Model Allocation -->
+        <section class="exec-card exec-card-cost">
+            <header class="card-head">
+                <div class="head-left">
+                    <span class="exec-icon-chip cost-accent" aria-hidden="true">◎</span>
+                    <div>
+                        <p class="card-eyebrow">Resource Economics</p>
+                        <h3 class="card-title">Token Burn &amp; Model Allocation</h3>
+                    </div>
+                </div>
+                <div class="head-right">
+                    <button type="button" class="exec-action-btn" (click)="copyTokens()">{{ tokenCopied() ? 'Copied' : 'Copy Metrics' }}</button>
+                </div>
+            </header>
+
+            <div class="cost-headline-block">
+                <div class="cost-headline-val">
+                    <span class="cost-label">Total Prompt Burn</span>
+                    <strong class="cost-big">{{ tokenText(promptTotal()) }}</strong>
+                    <span class="cost-sub">{{ tokens().estimated ? 'Chars/4 estimate' : 'Provider reported usage' }}</span>
+                </div>
+                <div class="cost-aux-stats">
+                    <div class="aux-stat">
+                        <span class="aux-label">Net Input</span>
+                        <strong class="aux-val">{{ tokenText(tokens().input) }}</strong>
+                    </div>
+                    <div class="aux-stat">
+                        <span class="aux-label">Cache Read</span>
+                        <strong class="aux-val" [class.cached]="tokens().cacheRead != null">{{ tokenText(tokens().cacheRead) }}</strong>
+                    </div>
+                    <div class="aux-stat">
+                        <span class="aux-label">Output Generated</span>
+                        <strong class="aux-val">{{ tokenText(tokens().output) }}</strong>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Split Proportion Bar -->
+            @if (hasTokenRatio()) {
+                <div class="cost-gauge-wrap">
+                    <div class="cost-gauge-bar" aria-hidden="true">
+                        <span class="gauge-fresh" [style.width.%]="gaugePercent(tokens().input)"></span>
+                        <span class="gauge-cache" [style.width.%]="gaugePercent(tokens().cacheRead)"></span>
+                    </div>
+                    <div class="gauge-legend">
+                        <span class="legend-item"><span class="dot fresh" aria-hidden="true"></span>Fresh Net: {{ gaugePercent(tokens().input) }}%</span>
+                        <span class="legend-item"><span class="dot cache" aria-hidden="true"></span>Cache Hit: {{ gaugePercent(tokens().cacheRead) }}%</span>
+                    </div>
+                </div>
+            }
+
+            <!-- Per Worker & Multi-Model Table -->
+            <div class="worker-usage">
+                <p class="worker-usage-title">
+                    Per worker
+                    <span class="worker-usage-count">{{ workers().length }} active worker{{ workers().length === 1 ? '' : 's' }}@if (uniqueModels().length) { · {{ uniqueModels().length }} model{{ uniqueModels().length === 1 ? '' : 's' }} }</span>
+                </p>
+                @if (workers().length) {
+                    <table class="worker-table">
+                        <colgroup>
+                            <col class="col-worker" />
+                            <col class="col-model" />
+                            <col class="col-num" />
+                            <col class="col-num" />
+                            <col class="col-num" />
+                        </colgroup>
+                        <thead>
+                            <tr>
+                                <th scope="col">Worker</th>
+                                <th scope="col">Model</th>
+                                <th scope="col" class="num">Net input</th>
+                                <th scope="col" class="num">Cache read</th>
+                                <th scope="col" class="num">Output</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @for (worker of workers(); track worker.workerId) {
+                                <tr>
+                                    <th scope="row" class="worker-name" [title]="worker.workerId + (worker.model ? ' · ' + worker.model : '')">
+                                        <div class="worker-title-wrap">
+                                            <span class="worker-label-bold">{{ worker.label }}</span>
+                                            @if (worker.label.toLowerCase() !== worker.workerId.toLowerCase()) {
+                                                <small class="worker-id-tag">{{ worker.workerId }}</small>
+                                            }
+                                        </div>
+                                    </th>
+                                    <td class="worker-model-cell">
+                                        <span class="worker-model-badge" [class.unreported]="missingValue(worker.model)" [title]="worker.model || 'model not captured'">
+                                            {{ worker.model || '—' }}
+                                        </span>
+                                    </td>
+                                    <td class="num" [class.missing]="worker.input === null">{{ worker.input === null ? 'not captured' : tokenText(worker.input) }}</td>
+                                    <td class="num" [class.missing]="worker.cacheRead === null" [class.cached-highlight]="worker.cacheRead !== null">{{ worker.cacheRead === null ? 'not captured' : tokenText(worker.cacheRead) }}</td>
+                                    <td class="num" [class.missing]="worker.output === null">{{ worker.output === null ? 'not captured' : tokenText(worker.output) }}</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                } @else {
+                    <p class="empty-hint">Single-turn host execution (no subagent workers active).</p>
+                }
+            </div>
+
+            <div class="cost-footer-meta">
+                <span><strong>{{ llmCallCount() }}</strong> LLM calls</span>
+                <span><strong>{{ toolCount() }}</strong> tools invoked</span>
+                <span><strong>{{ fileCount() }}</strong> files accessed</span>
+            </div>
+        </section>
+    </div>
+</section>
+
+<eso-verdict-guide #guide [verdict]="verdict()" />

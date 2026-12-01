@@ -1,0 +1,135 @@
+        <div class="setup-page">
+            <header class="page-header">
+                <div>
+                    <p class="eyebrow">Control Plane · Phase 1</p>
+                    <h1>Initialize harness repo</h1>
+                    <p class="subtitle">One canonical state in the repo; the host is only a projection, synced later.</p>
+                </div>
+            </header>
+
+            <nav class="setup-steps" aria-label="Setup steps">
+                @for (s of steps; track s.n) {
+                    <button type="button" class="setup-step" [class.active]="step() === s.n" [class.done]="step() > s.n" [disabled]="s.n > furthest()" (click)="step.set(s.n)">
+                        <span class="step-no">{{ s.n }}</span><span>{{ s.label }}</span>
+                    </button>
+                }
+            </nav>
+
+            @if (error(); as message) { <p class="form-error" role="alert">@if (errorCode()) { <strong>{{ errorCode() }}</strong> — }{{ message }}</p> }
+
+            <section class="panel setup-panel">
+                @switch (step()) {
+                    @case (1) {
+                        <h2>1 · Repo</h2>
+                        <p class="section-hint">ESO creates canonical state at root: <code>AGENTS.md</code>, <code>agents/</code>, <code>.harness/</code>. Do not choose a host here.</p>
+                        <div class="root-field-row">
+                            <input #rootFolderInput type="file" webkitdirectory directory multiple hidden (change)="onRootFolder($event)">
+                            <mat-form-field appearance="outline" subscriptSizing="dynamic" class="setup-field">
+                                <mat-label>Root repo</mat-label>
+                                <input matInput [ngModel]="root()" (ngModelChange)="root.set($event)" placeholder="/Users/.../repo-A">
+                            </mat-form-field>
+                            <button mat-flat-button color="primary" type="button" class="browse-button" [disabled]="rootResolving()" (click)="rootFolderInput.click()">{{ rootResolving() ? 'Resolving…' : 'Choose folder' }}</button>
+                        </div>
+                        @if (rootError()) { <p class="form-error" role="alert">@if (rootErrorCode()) { <strong>{{ rootErrorCode() }}</strong> — }{{ rootError() }}</p> }
+                        <div class="canonical-box">
+                            <strong>Layout to create</strong>
+                            <pre>repo-A/
+├── AGENTS.md
+├── agents/          # rules · skills · hooks · mcp
+└── .harness/
+    ├── config.json  # generated from DB
+    └── manifest.json</pre>
+                        </div>
+                    }
+
+                    @case (2) {
+                        <h2>2 · Consumer</h2>
+                        <p class="section-hint">Four minimum fields; root was declared in step 1.</p>
+                        <div class="form-grid setup-form">
+                            <mat-form-field appearance="outline"><mat-label>Consumer id</mat-label><input matInput [ngModel]="consumerId()" (ngModelChange)="consumerId.set($event)" placeholder="repo-a"></mat-form-field>
+                            <mat-form-field appearance="outline"><mat-label>Consumer name</mat-label><input matInput [ngModel]="name()" (ngModelChange)="name.set($event)" placeholder="Repo A"></mat-form-field>
+                            <mat-form-field appearance="outline"><mat-label>SDLC root</mat-label><input matInput [ngModel]="sdlcRoot()" (ngModelChange)="sdlcRoot.set($event)" placeholder="sdlc"></mat-form-field>
+                        </div>
+                    }
+
+                    @case (3) {
+                        <h2>3 · Observation</h2>
+                        <p class="section-hint">Select the event types ESO may record. No secrets, prompt bodies, or file content.</p>
+
+                        <div class="observation-card">
+                            <div class="observation-header">
+                                <div>
+                                    <strong>Enable observation</strong>
+                                    <small>When off, ESO receives no events from the host.</small>
+                                </div>
+                                <mat-slide-toggle [ngModel]="consent()" (ngModelChange)="consent.set($event)" aria-label="Enable observation">
+                                    {{ consent() ? 'On' : 'Off' }}
+                                </mat-slide-toggle>
+                            </div>
+
+                            <div class="observation-toolbar">
+                                <span class="observation-count">{{ events().length }}/{{ eventKinds.length }} events selected</span>
+                                <div class="observation-actions">
+                                    <button mat-stroked-button type="button" [disabled]="!consent()" (click)="selectAllEvents()">Select all</button>
+                                    <button mat-stroked-button type="button" [disabled]="!consent() || events().length === 0" (click)="clearEvents()">Clear</button>
+                                </div>
+                            </div>
+
+                            <div class="event-grid" [class.event-grid-disabled]="!consent()">
+                                @for (event of eventKinds; track event.id) {
+                                    <mat-checkbox
+                                        class="event-option"
+                                        [checked]="events().includes(event.id)"
+                                        [disabled]="!consent()"
+                                        (change)="toggleEvent(event.id)"
+                                    >
+                                        <span class="event-copy">
+                                            <strong>{{ event.label }}</strong>
+                                            <small>{{ event.description }}</small>
+                                        </span>
+                                    </mat-checkbox>
+                                }
+                            </div>
+                        </div>
+
+                        <div class="observation-card jev-card">
+                            <div class="observation-header">
+                                <div>
+                                    <strong>JEV integration</strong>
+                                    <small>Optional decision facade. ESO stores config only; JEV engine/evidence consent is required before shadow/active.</small>
+                                </div>
+                            </div>
+                            <mat-form-field appearance="outline" class="setup-field" subscriptSizing="dynamic">
+                                <mat-label>JEV mode</mat-label>
+                                <mat-select [ngModel]="jevMode()" (ngModelChange)="jevMode.set($event)">
+                                    <mat-option value="off">Off</mat-option>
+                                    <mat-option value="shadow">Shadow — evaluate only</mat-option>
+                                    <mat-option value="active">Active — decide within band</mat-option>
+                                </mat-select>
+                            </mat-form-field>
+                            @if (jevMode() !== 'off' && !consent()) {
+                                <p class="form-error" role="alert"><strong>SETUP_JEV_NEEDS_CONSENT</strong> — JEV shadow/active requires observation consent.</p>
+                            }
+                        </div>
+                    }
+
+                    @case (4) {
+                        <h2>4 · Preview & apply</h2>
+                        <p class="section-hint">No files are written before creation. No host/source fields.</p>
+                        <div class="setup-summary">
+                            <div><span>Root</span><strong>{{ root() }}</strong></div>
+                            <div><span>Consumer</span><strong>{{ consumerId() }}</strong></div>
+                            <div><span>SDLC root</span><strong>{{ sdlcRoot() }}</strong></div>
+                            <div><span>Observation</span><strong>{{ consent() ? events().length + ' event' : 'off' }}</strong></div>
+                            <div><span>JEV</span><strong>{{ jevMode() }}</strong></div>
+                        </div>
+                        <button mat-flat-button color="primary" class="setup-submit" [disabled]="saving()" (click)="apply()">{{ saving() ? 'Creating…' : 'Create consumer + canonical harness' }}</button>
+                    }
+                }
+            </section>
+
+            <footer class="setup-actions">
+                <button mat-stroked-button type="button" [disabled]="step() === 1" (click)="back()">Back</button>
+                @if (step() < 4) { <button mat-flat-button color="primary" type="button" (click)="next()">Next</button> }
+            </footer>
+        </div>

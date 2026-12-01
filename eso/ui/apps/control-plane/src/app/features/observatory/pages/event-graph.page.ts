@@ -18,64 +18,8 @@ interface Point3D {
     standalone: true,
     imports: [MatButtonModule, RouterLink],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    template: `
-        <main class="graph-page">
-            <header class="page-header">
-                <div>
-                    <p class="eyebrow">Observatory · 3D event graph</p>
-                    <h1>Event graph 3D</h1>
-                    <p class="subtitle">x = time · y = worker · z = trace depth. Same event store as the 2D timeline. Read-only.</p>
-                </div>
-                <div class="header-actions">
-                    <a mat-stroked-button routerLink="/observatory">Observatory</a>
-                    <button mat-stroked-button type="button" (click)="resetView()">Reset view</button>
-                    <button mat-stroked-button type="button" (click)="load()" [disabled]="loading()">{{ loading() ? 'Loading…' : 'Refresh' }}</button>
-                </div>
-            </header>
-
-            <section class="controls">
-                <label>Consumer
-                    <select (change)="selectConsumer($any($event.target).value)">
-                        @for (consumer of consumers(); track consumer.id) { <option [value]="consumer.id" [selected]="consumer.id === consumerId()">{{ consumer.id }}</option> }
-                    </select>
-                </label>
-                <label class="inline"><input type="checkbox" [checked]="autoRotate()" (change)="autoRotate.set($any($event.target).checked)"> Auto-rotate</label>
-                <span class="hint">Drag to rotate · scroll to zoom</span>
-                <span class="legend"><i class="dot pass"></i>completed <i class="dot fail"></i>failed <i class="dot prompt"></i>request</span>
-            </section>
-
-            @if (error(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
-
-            <section class="canvas-panel">
-                <canvas #canvas class="graph-canvas" (pointerdown)="onPointerDown($event)" (pointermove)="onPointerMove($event)" (pointerup)="onPointerUp()" (pointercancel)="onPointerUp()" (wheel)="onWheel($event)"></canvas>
-                @if (!loading() && observations().length === 0) {
-                    <p class="canvas-empty">No events in the loaded window.</p>
-                }
-                <div class="canvas-foot"><span>{{ observations().length }} events · {{ traceCount() }} traces · {{ workerCount() }} workers</span><span>same event store as 2D</span></div>
-            </section>
-        </main>
-    `,
-    styles: [`
-        .graph-page { display: grid; gap: var(--space-4); max-width: var(--container); margin: 0 auto; }
-        .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
-        .page-header h1 { margin: 0 0 var(--space-1); }
-        .eyebrow { color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: var(--text-xs); margin: 0 0 var(--space-1); }
-        .subtitle { color: var(--muted); margin: 0; }
-        .header-actions { display: flex; gap: var(--space-2); }
-        .controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); font-size: var(--text-xs); }
-        .controls label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
-        .controls select { padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); font: inherit; }
-        .hint { color: var(--muted); }
-        .legend { display: flex; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); }
-        .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-        .dot.pass { background: #22c55e; } .dot.fail { background: #f59e0b; } .dot.prompt { background: #67e8f9; }
-        .canvas-panel { position: relative; min-height: 620px; border: 1px solid var(--line); border-radius: var(--radius-md); background: radial-gradient(circle at 50% 40%, #15202b 0%, #0b1016 70%); overflow: hidden; }
-        .graph-canvas { display: block; width: 100%; height: 620px; touch-action: none; cursor: grab; }
-        .graph-canvas:active { cursor: grabbing; }
-        .canvas-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
-        .canvas-foot { position: absolute; left: var(--space-4); right: var(--space-4); bottom: var(--space-3); display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; pointer-events: none; }
-        @media (max-width: 800px) { .page-header { flex-direction: column; } .legend { margin-left: 0; } .canvas-panel, .graph-canvas { min-height: 480px; height: 480px; } }
-    `],
+    templateUrl: './event-graph.page.html',
+    styleUrl: './event-graph.page.scss',
 })
 export class EventGraphPage implements OnInit, AfterViewInit, OnDestroy {
     private readonly api = inject(CONTROL_PLANE_API_CLIENT, { optional: true });

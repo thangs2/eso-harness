@@ -1,0 +1,68 @@
+<details class="prompt-matrix">
+    <summary class="pm-summary">
+        <span class="pm-title">
+            <span class="pm-eyebrow">Prompt contract</span>
+            <strong>Which prompt runs which mode from which host</strong>
+        </span>
+        <span class="pm-hint">mode=A|B · SLP optional · target from placement</span>
+        <span class="pm-chevron" aria-hidden="true">▸</span>
+    </summary>
+
+    <div class="pm-body">
+        <p class="pm-lede">
+            The prompt decides <strong>what runs</strong>; worker placement decides <strong>where</strong>.
+            Never write <code>to=</code> in the prompt — the target is the first allowed host that
+            satisfies the requested mode.
+        </p>
+
+        <div class="pm-legend" aria-label="Status legend">
+            <span class="pm-chip ok">hard injector</span>
+            <span class="pm-chip warn">skill-followed</span>
+            <span class="pm-chip info">SLP path</span>
+            <span class="pm-chip bad">rejected</span>
+        </div>
+
+        <div class="pm-table-wrap">
+            <table class="pm-table">
+                <thead>
+                    <tr><th scope="col">Host</th><th scope="col">Prompt</th><th scope="col">Mode</th><th scope="col">Protocol</th><th scope="col">Target</th><th scope="col">Status</th></tr>
+                </thead>
+                <tbody>
+                    @for (row of rows; track row.host + row.prompt) {
+                        <tr>
+                            <td data-label="Host"><code>{{ row.host }}</code></td>
+                            <td data-label="Prompt"><code class="pm-prompt">{{ row.prompt }}</code></td>
+                            <td data-label="Mode"><span class="pm-mode" [attr.data-mode]="row.mode">{{ row.mode }}</span></td>
+                            <td data-label="Protocol">{{ row.protocol }}</td>
+                            <td data-label="Target"><code>{{ row.target }}</code></td>
+                            <td data-label="Status"><span class="pm-chip" [class]="row.tone">{{ statusText(row.tone) }}</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="pm-notes">
+            <div>
+                <strong>AGY / DSH</strong>
+                <p>A PreInvocation hook injects the exact router command, so the model does not choose whether to route. It still runs the command.</p>
+            </div>
+            <div>
+                <strong>Cursor</strong>
+                <p><code>beforeSubmitPrompt</code> exposes only <code>continue</code>/<code>user_message</code>, so routing stays skill-followed.</p>
+            </div>
+            <div>
+                <strong>SLP + mode</strong>
+                <p>Not wired: the router rejects <code>impl … slp g mode=…</code> instead of dispatching wrongly.</p>
+            </div>
+            <div>
+                <strong>Swarm</strong>
+                <p>AGY-only execution shape for SLP: <code>impl K slp g swarm</code> or <code>swarm=build|qc</code>. One shape per run; never with Mode B.</p>
+            </div>
+        </div>
+
+        <p class="pm-footnote">
+            Full contract and failure cases: <code>sdlc/02.governance/01.standard/17.prompt-mode-guideline.md</code> §9.
+        </p>
+    </div>
+</details>

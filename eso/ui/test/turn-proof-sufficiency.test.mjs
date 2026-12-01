@@ -6,14 +6,16 @@ import { fileURLToPath } from 'node:url';
 import { toPostTurnGaps, toPreTurnGate } from '../apps/control-plane/src/app/features/observatory/pages/request-detail/request-detail.selectors.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const VERDICT_PANEL = fs.readFileSync(
-    path.resolve(HERE, '../apps/control-plane/src/app/features/observatory/pages/request-detail/components/verdict-panel.component.ts'),
-    'utf8',
-);
-const STEP_GUIDE = fs.readFileSync(
-    path.resolve(HERE, '../apps/control-plane/src/app/features/observatory/pages/request-detail/components/step-guide.component.ts'),
-    'utf8',
-);
+const readBundle = (rel) => {
+    const tsPath = path.resolve(HERE, rel);
+    const base = tsPath.replace(/\.ts$/, '');
+    return [tsPath, `${base}.html`, `${base}.scss`]
+        .filter((p) => fs.existsSync(p))
+        .map((p) => fs.readFileSync(p, 'utf8'))
+        .join('\n');
+};
+const VERDICT_PANEL = readBundle('../apps/control-plane/src/app/features/observatory/pages/request-detail/components/verdict-panel.component.ts');
+const STEP_GUIDE = readBundle('../apps/control-plane/src/app/features/observatory/pages/request-detail/components/step-guide.component.ts');
 const API_CLIENT = fs.readFileSync(path.resolve(HERE, '../libs/api-client/client.ts'), 'utf8');
 const SETTINGS_KNOWLEDGE = fs.readFileSync(
     path.resolve(HERE, '../apps/control-plane/src/app/features/consumers/pages/settings-knowledge.base.ts'),

@@ -1,0 +1,94 @@
+<header class="cockpit-header">
+    <div class="header-identity">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+            <a [routerLink]="['/consumers', consumerId()]" class="crumb-link">
+                <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                    <path d="M10 3.5L5.5 8 10 12.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>{{ consumerId() || 'Consumer' }}</span>
+            </a>
+            <span class="crumb-sep" aria-hidden="true">/</span>
+            <span class="crumb-current">Reconciliation</span>
+        </nav>
+
+        <div class="title-block">
+            <h1 class="page-title">Reconciliation Cockpit</h1>
+            <p class="page-subtitle">
+                Unified drift inspection across source code, SDLC artifacts, and PostgreSQL knowledge index.
+            </p>
+        </div>
+    </div>
+
+    <div class="header-controls">
+        @if (ignoredCount() > 0) {
+            <span class="ignored-indicator" [title]="ignoredCount() + ' discrepancies dismissed via ignore rules'">
+                {{ ignoredCount() }} ignored
+            </span>
+        }
+
+        <div class="scope-segmented" role="group" aria-label="Scan scope">
+            <button
+                type="button"
+                class="seg-btn"
+                [class.active]="scanScope() === 'full'"
+                [disabled]="scanning()"
+                (click)="scanScopeChange.emit('full')"
+            >
+                Full
+            </button>
+            <button
+                type="button"
+                class="seg-btn"
+                [class.active]="scanScope() === 'git-diff'"
+                [disabled]="scanning()"
+                (click)="scanScopeChange.emit('git-diff')"
+            >
+                Git Diff
+            </button>
+        </div>
+
+        <button
+            type="button"
+            class="btn-secondary"
+            [disabled]="syncingIndex() || scanning()"
+            (click)="syncIndex.emit()"
+            [attr.aria-busy]="syncingIndex()"
+            title="Re-index markdown artifacts into PostgreSQL knowledge_doc"
+        >
+            <svg
+                class="icon-sm"
+                [class.spin]="syncingIndex()"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                aria-hidden="true"
+            >
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6M13.5 2.5v2.75h-2.75" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>{{ syncingIndex() ? 'Syncing DB' : 'Sync DB' }}</span>
+            @if (postgresDriftCount() > 0 && !syncingIndex()) {
+                <span class="count-pill">{{ postgresDriftCount() }}</span>
+            }
+        </button>
+
+        <button
+            type="button"
+            class="btn-primary"
+            [disabled]="scanning()"
+            (click)="scan.emit()"
+            [attr.aria-busy]="scanning()"
+        >
+            @if (scanning()) {
+                <span class="spinner" aria-hidden="true"></span>
+                <span>Scanning&hellip;</span>
+            } @else {
+                <svg class="icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                    <circle cx="8" cy="8" r="5.5" />
+                    <path d="M8 5v3l2 1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>Run Scan</span>
+            }
+        </button>
+    </div>
+</header>

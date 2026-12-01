@@ -1,0 +1,170 @@
+<article class="inspector-panel" [class.is-staged]="gap().status === 'staged_in_inbox'" aria-label="Selected discrepancy details">
+    <!-- Header -->
+    <header class="inspector-head">
+        <div class="head-badges">
+            <span class="sev-pill" [ngClass]="'sev-' + gap().severity">
+                <span class="dot" aria-hidden="true"></span>
+                {{ gap().severity | uppercase }}
+            </span>
+            <span class="type-code" [title]="getTypeExplanation(gap().type)">
+                {{ getShortCode(gap().type) }} &middot; {{ getTypeName(gap().type) }}
+            </span>
+            @if (gap().status === 'resolved') {
+                <span class="state-pill state-resolved">Resolved</span>
+            } @else if (gap().status === 'staged_in_inbox') {
+                <span class="state-pill state-staged">Staged in Inbox</span>
+            }
+        </div>
+        <span class="detected-at">{{ gap().detectedAt | slice:0:19 }}</span>
+    </header>
+
+    <!-- Body -->
+    <div class="inspector-body">
+        <h3 class="inspector-title">{{ gap().symbol }}</h3>
+
+        <div class="meta-grid">
+            <div class="meta-row">
+                <span class="meta-key">Source</span>
+                <code class="meta-val">{{ gap().filePath }}:{{ gap().lines }}</code>
+            </div>
+            <div class="meta-row">
+                <span class="meta-key">Target</span>
+                <code class="meta-val target-val">{{ gap().suggestedTarget }}</code>
+            </div>
+        </div>
+
+        <div class="detail-block">
+            <span class="section-label">Discrepancy Detail</span>
+            <p class="detail-text">{{ gap().detail }}</p>
+        </div>
+
+        <div class="context-hint">
+            <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M8 7v4M8 5.25h.01" stroke-linecap="round" />
+            </svg>
+            <span>{{ getTypeExplanation(gap().type) }}</span>
+        </div>
+
+        @if (gap().codeSnippet) {
+            <div class="snippet-block">
+                <div class="snippet-head">
+                    <span class="section-label">Source Snippet</span>
+                    <span class="snippet-lines">Lines {{ gap().lines }}</span>
+                </div>
+                <pre class="snippet-pre"><code>{{ gap().codeSnippet }}</code></pre>
+            </div>
+        }
+    </div>
+
+    <!-- Footer Actions -->
+    <footer class="inspector-footer">
+        <div class="primary-actions">
+            @if (gap().status === 'resolved') {
+                <span class="resolved-note">
+                    <svg class="icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path d="M3.5 8.5l3 3 6-6.5" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    Reconciled &amp; verified
+                </span>
+            } @else if (gap().status === 'staged_in_inbox') {
+                <div class="staged-row">
+                    <span class="staged-note">Staged as proposed draft</span>
+                    <a
+                        [routerLink]="['/consumers', consumerId(), 'settings']"
+                        [queryParams]="{ tab: 'knowledge', section: 'artifacts' }"
+                        class="inbox-link"
+                    >
+                        Open Artifacts Inbox
+                        <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                            <path d="M5 11l6-6M6.5 5H11v4.5" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </a>
+                </div>
+            } @else if (gap().type === 'GAP_C_STALE_HASH') {
+                <button
+                    type="button"
+                    class="btn-action-primary btn-warn"
+                    [disabled]="isBusy()"
+                    (click)="relock.emit(gap())"
+                >
+                    <svg class="icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                        <rect x="3.5" y="7" width="9" height="6.5" rx="1.2" />
+                        <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+                    </svg>
+                    <span>{{ isBusy() ? 'Re-locking...' : 'Re-verify & Re-lock Hash' }}</span>
+                </button>
+            } @else if (gap().type === 'GAP_F_INDEX_DRIFT') {
+                <button
+                    type="button"
+                    class="btn-action-primary"
+                    [disabled]="isBusy()"
+                    (click)="syncIndex.emit(gap())"
+                >
+                    <svg class="icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                        <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6M13.5 2.5v2.75h-2.75" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span>{{ isBusy() ? 'Syncing DB...' : 'Sync PostgreSQL Index' }}</span>
+                </button>
+            } @else if (gap().type === 'GAP_E_MISSING_SDLC_DOC') {
+                <button
+                    type="button"
+                    class="btn-action-primary"
+                    [disabled]="isBusy()"
+                    (click)="extract.emit(gap())"
+                >
+                    <svg class="icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                        <path d="M3.5 2.5h6.5l2.5 2.5v8.5h-9v-11zM8 6.5v4M6 8.5h4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span>{{ isBusy() ? 'Generating...' : 'Generate Skeleton to Inbox' }}</span>
+                </button>
+            } @else {
+                <button
+                    type="button"
+                    class="btn-action-primary"
+                    [disabled]="isBusy()"
+                    (click)="extract.emit(gap())"
+                >
+                    <svg class="icon-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                        <path d="M8.5 2L3.5 9h4l-.5 5 5.5-7h-4l.5-5z" stroke-linejoin="round" />
+                    </svg>
+                    <span>{{ isBusy() ? 'Extracting...' : 'Extract Draft to Inbox' }}</span>
+                </button>
+            }
+        </div>
+
+        <div class="secondary-actions">
+            <button
+                type="button"
+                class="btn-action-secondary"
+                [class.copied]="isCopied()"
+                (click)="copyPrompt.emit(gap())"
+            >
+                @if (isCopied()) {
+                    <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <path d="M3.5 8.5l3 3 6-6.5" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span>Prompt Copied</span>
+                } @else {
+                    <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                        <rect x="5" y="5" width="8.5" height="8.5" rx="1.2" />
+                        <path d="M11 5V3.5A1.2 1.2 0 0 0 9.8 2.3H3.5A1.2 1.2 0 0 0 2.3 3.5v6.3A1.2 1.2 0 0 0 3.5 11H5" />
+                    </svg>
+                    <span>Copy Agent Prompt</span>
+                }
+            </button>
+
+            @if (gap().status === 'open') {
+                <button
+                    type="button"
+                    class="btn-action-ghost"
+                    [disabled]="isBusy()"
+                    (click)="ignore.emit(gap())"
+                    title="Add to .harness/reconcile-ignore.json"
+                >
+                    Dismiss
+                </button>
+            }
+        </div>
+    </footer>
+</article>

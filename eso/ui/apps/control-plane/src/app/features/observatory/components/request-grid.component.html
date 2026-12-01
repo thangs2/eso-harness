@@ -1,0 +1,230 @@
+<section class="request-grid">
+    <section class="toolbar">
+        <label class="search-field">
+            <span>Search</span>
+            <input type="search" [value]="query()" (input)="onSearchInput($event)" placeholder="Substring in user query…">
+        </label>
+        <div class="ide-filter">
+            <span>IDE Filter</span>
+            <div class="segmented" role="group" aria-label="IDE filter">
+                <button type="button" [class.on]="hostFilter() === 'all'" (click)="setHost('all')">All IDEs</button>
+                @for (host of hostOptions(); track host.id) {
+                    <button
+                        type="button"
+                        [class.on]="hostFilter() === host.id"
+                        [style.--host-color]="host.color"
+                        [title]="host.used ? host.label + ' · used' : host.label + ' · installed'"
+                        (click)="setHost(host.id)">
+                        <i class="dot" [style.background]="host.color"></i>{{ host.label }}
+                    </button>
+                }
+            </div>
+        </div>
+        <div class="checks">
+            <label><input type="checkbox" [checked]="groupByConversation()" (change)="onGroupToggle($event)"> Group by conversation</label>
+            <label><input type="checkbox" [checked]="failuresOnly()" (change)="onFailuresToggle($event)"> Failures only</label>
+        </div>
+    </section>
+
+    @if (error(); as message) {
+        <p class="form-error" role="alert">{{ message }}</p>
+    }
+
+    @if (loading() && requests().length === 0) {
+        <p class="loading-label">Loading requests…</p>
+    } @else if (filtered().length === 0) {
+        <section class="empty">
+            <strong>No requests found</strong>
+            <span>Waiting for prompt.submitted activity for this consumer.</span>
+        </section>
+    } @else {
+        <p class="count-line">Showing {{ pageStart() }}–{{ pageEnd() }} of {{ filtered().length }}</p>
+
+        @if (groupByConversation()) {
+            <div class="request-groups">
+                @for (group of groups(); track group.conversationId) {
+                    <details class="request-group" [style.--host-color]="hostColor(group.host)" open>
+                        <summary class="group-summary">
+                            <div class="group-left">
+                                <span class="chevron" aria-hidden="true">›</span>
+                                <span class="ide-badge" [style.color]="hostColor(group.host)">
+                                    <i class="dot" [style.background]="hostColor(group.host)"></i>{{ hostLabel(group.host) }}
+                                </span>
+                                <code class="conv-id" [title]="group.conversationId">{{ shortConversation(group.conversationId) }}</code>
+                                <span class="turns-badge">{{ group.items.length }} turn(s)</span>
+                            </div>
+                            <span class="group-time">latest {{ relative(group.latest) }}</span>
+                        </summary>
+                        <div class="table-wrap">
+                            <table class="request-table grouped">
+                                <thead>
+                                    <tr>
+                                        <th>#</th>
+                                        <th>When</th>
+                                        <th class="col-query">Query</th>
+                                        <th>Source</th>
+                                        <th>Status</th>
+                                        <th>Verdict</th>
+                                        <th>Model</th>
+                                        <th class="num">In</th>
+                                        <th class="num">Out</th>
+                                        <th class="num">Calls</th>
+                                        <th class="num">Tools</th>
+                                        <th>Checks</th>
+                                        <th>Open</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @for (row of group.items; track row.id; let index = $index) {
+                                        <tr [class.row-fail]="row.hasFailures">
+                                            <td class="num boundary-cell" title="boundary index">
+                                                @if (subagents(row.traceId).length > 0) {
+                                                    <button
+                                                        type="button"
+                                                        class="expand-btn"
+                                                        [attr.aria-expanded]="isExpanded(row.traceId)"
+                                                        [attr.aria-label]="isExpanded(row.traceId) ? 'Collapse subagent prompts' : 'Expand subagent prompts'"
+                                                        [title]="isExpanded(row.traceId) ? 'Collapse subagent prompts' : 'Expand subagent prompts'"
+                                                        (click)="toggle(row.traceId)">
+                                                        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
+                                                    </button>
+                                                } @else {
+                                                    <span class="expand-spacer" aria-hidden="true"></span>
+                                                }
+                                                <span class="boundary">{{ sequence(row, index, group.items.length) }}</span>
+                                            </td>
+                                            <td class="when" [title]="fullTime(row.startedAt)">{{ relative(row.startedAt) }}</td>
+                                            <td class="col-query">
+                                                <a class="query-link" [title]="row.userQuery" [routerLink]="['/observatory/requests', row.traceId]" [queryParams]="{ consumer: consumerId() }">{{ queryPreview(row.userQuery) }}</a>
+                                            </td>
+                                            <td><span class="source-pill agent">agent</span></td>
+                                            <td><span class="status-badge" [class]="'status-' + statusTone(row.status)"><i class="dot"></i>{{ row.status }}</span></td>
+                                            <td><span class="verdict-badge" [class]="'verdict-' + verdictTone(row.decisionVerdict)">{{ verdictText(row.decisionVerdict) }}</span></td>
+                                            <td class="model" [title]="row.model">{{ modelShort(row.model) }}</td>
+                                            <td class="num">{{ token(row.inputTokens) }}</td>
+                                            <td class="num" [title]="row.tokensEstimated ? 'Estimated from chars ÷ 4' : ''">{{ token(row.outputTokens) }}{{ row.tokensEstimated ? '~' : '' }}</td>
+                                            <td class="num">{{ row.callCount }}</td>
+                                            <td class="num">{{ row.toolCount }}</td>
+                                            <td class="checks-cell" [class.checks-fail]="row.checksFail > 0" [title]="row.checksPass + ' pass / ' + row.checksFail + ' warn'">{{ checks(row) }}</td>
+                                            <td class="open-cell">
+                                                <a class="cmd primary" [routerLink]="['/observatory/requests', row.traceId]" [queryParams]="{ consumer: consumerId() }" title="Detail">→</a>
+                                                <button type="button" class="cmd stream" (click)="streamTrace.emit(row.traceId)" title="Play this trace in Live pulse">Stream</button>
+                                            </td>
+                                        </tr>
+                                        @if (isExpanded(row.traceId)) {
+                                            @for (prompt of subagents(row.traceId); track prompt.id) {
+                                                <tr class="prompt-row">
+                                                    <td class="num">{{ $index + 2 }}</td>
+                                                    <td class="when" [title]="prompt.at">{{ relative(prompt.at) }}</td>
+                                                    <td class="col-query"><span class="prompt-arrow">↳</span> <span class="prompt-text" [title]="prompt.promptText || prompt.userQuery">{{ promptPreview(prompt.promptText || prompt.userQuery) }}</span></td>
+                                                    <td><span class="source-pill" [class.subagent]="prompt.source === 'subagent'" [class.swarm]="prompt.source === 'swarm'" [title]="prompt.sourceLabel">{{ prompt.sourceLabel }}</span></td>
+                                                    <td><span class="status-badge" [class]="'status-' + statusTone(prompt.status)">{{ prompt.status }}</span></td>
+                                                    <td>—</td>
+                                                    <td class="model" [title]="prompt.model">{{ modelShort(prompt.model) }}</td>
+                                                    <td class="num">{{ token(prompt.inputTokens) }}</td>
+                                                    <td class="num" [title]="prompt.tokensEstimated ? 'Estimated from chars ÷ 4' : ''">{{ token(prompt.outputTokens) }}{{ prompt.tokensEstimated ? '~' : '' }}</td>
+                                                    <td class="num">1</td>
+                                                    <td class="num">0</td>
+                                                    <td>—</td>
+                                                    <td class="open-cell"><a class="cmd primary" [routerLink]="['/observatory/requests', row.traceId]" [queryParams]="{ consumer: consumerId() }" title="Detail">→</a></td>
+                                                </tr>
+                                            }
+                                        }
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                }
+            </div>
+        } @else {
+            <div class="table-wrap sticky">
+                <table class="request-table flat">
+                    <thead>
+                        <tr>
+                            <th>#</th>
+                            <th>When</th>
+                            <th>IDE</th>
+                            <th class="col-query">Query</th>
+                            <th>Source</th>
+                            <th>Status</th>
+                            <th>Verdict</th>
+                            <th>Model</th>
+                            <th class="num">In</th>
+                            <th class="num">Out</th>
+                            <th class="num">Calls</th>
+                            <th class="num">Tools</th>
+                            <th>Checks</th>
+                            <th>Open</th>
+                            <th>Conversation</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (row of paged(); track row.id; let index = $index) {
+                            <tr [class.row-fail]="row.hasFailures">
+                                <td class="num boundary-cell">
+                                    @if (subagents(row.traceId).length > 0) {
+                                        <button
+                                            type="button"
+                                            class="expand-btn"
+                                            [attr.aria-expanded]="isExpanded(row.traceId)"
+                                            [attr.aria-label]="isExpanded(row.traceId) ? 'Collapse subagent prompts' : 'Expand subagent prompts'"
+                                            (click)="toggle(row.traceId)">
+                                            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" /></svg>
+                                        </button>
+                                    } @else {
+                                        <span class="expand-spacer" aria-hidden="true"></span>
+                                    }
+                                    <span class="boundary">{{ sequence(row, index + offset(), filtered().length) }}</span>
+                                </td>
+                                <td class="when" [title]="fullTime(row.startedAt)">{{ relative(row.startedAt) }}</td>
+                                <td><span class="ide-badge" [style.color]="hostColor(row.hostId)"><i class="dot" [style.background]="hostColor(row.hostId)"></i>{{ hostLabel(row.hostId) }}</span></td>
+                                <td class="col-query"><a class="query-link" [title]="row.userQuery" [routerLink]="['/observatory/requests', row.traceId]" [queryParams]="{ consumer: consumerId() }">{{ queryPreview(row.userQuery) }}</a></td>
+                                <td><span class="source-pill agent">agent</span></td>
+                                <td><span class="status-badge" [class]="'status-' + statusTone(row.status)"><i class="dot"></i>{{ row.status }}</span></td>
+                                <td><span class="verdict-badge" [class]="'verdict-' + verdictTone(row.decisionVerdict)">{{ verdictText(row.decisionVerdict) }}</span></td>
+                                <td class="model" [title]="row.model">{{ modelShort(row.model) }}</td>
+                                <td class="num">{{ token(row.inputTokens) }}</td>
+                                <td class="num" [title]="row.tokensEstimated ? 'Estimated from chars ÷ 4' : ''">{{ token(row.outputTokens) }}{{ row.tokensEstimated ? '~' : '' }}</td>
+                                <td class="num">{{ row.callCount }}</td>
+                                <td class="num">{{ row.toolCount }}</td>
+                                <td class="checks-cell" [class.checks-fail]="row.checksFail > 0" [title]="row.checksPass + ' pass / ' + row.checksFail + ' warn'">{{ checks(row) }}</td>
+                                <td class="open-cell">
+                                    <a class="cmd primary" [routerLink]="['/observatory/requests', row.traceId]" [queryParams]="{ consumer: consumerId() }" title="Detail">→</a>
+                                    <button type="button" class="cmd stream" (click)="streamTrace.emit(row.traceId)" title="Play this trace in Live pulse">Stream</button>
+                                </td>
+                                <td class="conv-id">{{ shortConversation(row.conversationId) }}</td>
+                            </tr>
+                            @if (isExpanded(row.traceId)) {
+                                @for (prompt of subagents(row.traceId); track prompt.id) {
+                                    <tr class="prompt-row">
+                                        <td class="num">{{ $index + 2 }}</td>
+                                        <td class="when" [title]="prompt.at">{{ relative(prompt.at) }}</td>
+                                        <td>{{ hostLabel(prompt.hostId) }}</td>
+                                        <td class="col-query"><span class="prompt-arrow">↳</span> <span class="prompt-text" [title]="prompt.promptText || prompt.userQuery">{{ promptPreview(prompt.promptText || prompt.userQuery) }}</span></td>
+                                        <td><span class="source-pill" [class.subagent]="prompt.source === 'subagent'" [class.swarm]="prompt.source === 'swarm'" [title]="prompt.sourceLabel">{{ prompt.sourceLabel }}</span></td>
+                                        <td><span class="status-badge" [class]="'status-' + statusTone(prompt.status)">{{ prompt.status }}</span></td>
+                                        <td>—</td>
+                                        <td class="model" [title]="prompt.model">{{ modelShort(prompt.model) }}</td>
+                                        <td class="num">{{ token(prompt.inputTokens) }}</td>
+                                        <td class="num" [title]="prompt.tokensEstimated ? 'Estimated from chars ÷ 4' : ''">{{ token(prompt.outputTokens) }}{{ prompt.tokensEstimated ? '~' : '' }}</td>
+                                        <td class="num">1</td>
+                                        <td class="num">0</td>
+                                        <td>—</td>
+                                        <td class="open-cell"><a class="cmd primary" [routerLink]="['/observatory/requests', row.traceId]" [queryParams]="{ consumer: consumerId() }" title="Detail">→</a></td>
+                                        <td class="conv-id"></td>
+                                    </tr>
+                                }
+                            }
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <div class="pager">
+            <button type="button" class="ghost-btn" [disabled]="offset() <= 0" (click)="prevPage()">Previous</button>
+            <button type="button" class="ghost-btn" [disabled]="offset() + PAGE_SIZE >= filtered().length" (click)="nextPage()">Next</button>
+        </div>
+    }
+</section>

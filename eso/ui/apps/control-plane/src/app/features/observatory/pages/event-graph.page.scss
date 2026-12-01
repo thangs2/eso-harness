@@ -1,0 +1,19 @@
+.graph-page { display: grid; gap: var(--space-4); max-width: var(--container); margin: 0 auto; }
+.page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+.page-header h1 { margin: 0 0 var(--space-1); }
+.eyebrow { color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-size: var(--text-xs); margin: 0 0 var(--space-1); }
+.subtitle { color: var(--muted); margin: 0; }
+.header-actions { display: flex; gap: var(--space-2); }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); font-size: var(--text-xs); }
+.controls label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.controls select { padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); font: inherit; }
+.hint { color: var(--muted); }
+.legend { display: flex; align-items: center; gap: 6px; margin-left: auto; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.dot.pass { background: #22c55e; } .dot.fail { background: #f59e0b; } .dot.prompt { background: #67e8f9; }
+.canvas-panel { position: relative; min-height: 620px; border: 1px solid var(--line); border-radius: var(--radius-md); background: radial-gradient(circle at 50% 40%, #15202b 0%, #0b1016 70%); overflow: hidden; }
+.graph-canvas { display: block; width: 100%; height: 620px; touch-action: none; cursor: grab; }
+.graph-canvas:active { cursor: grabbing; }
+.canvas-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+.canvas-foot { position: absolute; left: var(--space-4); right: var(--space-4); bottom: var(--space-3); display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; pointer-events: none; }
+@media (max-width: 800px) { .page-header { flex-direction: column; } .legend { margin-left: 0; } .canvas-panel, .graph-canvas { min-height: 480px; height: 480px; } }

@@ -1,0 +1,27 @@
+<div class="flow-layer">
+    <svg viewBox="0 0 800 560" role="img" aria-label="Worker flow">
+        <defs>
+            <marker id="wf-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="#3b5673"></path>
+            </marker>
+        </defs>
+        @for (edge of edgeViews(); track edge.id) {
+            <g class="edge" [class.active]="edge.active">
+                <path [attr.d]="edge.d" marker-end="url(#wf-arrow)"></path>
+                @if (playing() && edge.active) {
+                    <circle class="packet" r="2.6">
+                        <animateMotion [attr.path]="edge.d" dur="1.3s" begin="0s" repeatCount="indefinite"></animateMotion>
+                    </circle>
+                }
+            </g>
+        }
+        @for (node of nodes(); track node.id) {
+            <g class="node" [class.active]="node.id === activeId() || node.id === selectedWorker()" [class.selected]="node.id === selectedWorker()" [class.working]="node.state === 'working'" [class.done]="node.state === 'done'" [class.blocked]="node.state === 'blocked'" (click)="selectWorker.emit(node.id)">
+                <rect [attr.x]="node.x - 42" [attr.y]="node.y - 15" width="84" height="30" rx="8"></rect>
+                <circle [attr.cx]="node.x - 30" [attr.cy]="node.y" r="3" class="state-dot"></circle>
+                <text [attr.x]="node.x - 19" [attr.y]="node.y + 4">{{ node.label }}</text>
+            </g>
+        }
+    </svg>
+    <div class="flow-note">Flow layer · worker positions mapped to the Seven-Star Formation SVG</div>
+</div>

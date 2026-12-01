@@ -4,16 +4,7 @@ import { Component, ChangeDetectionStrategy, input, output } from '@angular/core
     selector: 'eso-button',
     standalone: true,
     changeDetection: ChangeDetectionStrategy.OnPush,
-    template: `
-        <button
-            [type]="type()"
-            [disabled]="disabled()"
-            [class]="buttonClass()"
-            (click)="clicked.emit($event)"
-        >
-            <ng-content></ng-content>
-        </button>
-    `,
+    templateUrl: './button.component.html',
 })
 export class ButtonComponent {
     readonly type = input<'button' | 'submit' | 'reset'>('button');

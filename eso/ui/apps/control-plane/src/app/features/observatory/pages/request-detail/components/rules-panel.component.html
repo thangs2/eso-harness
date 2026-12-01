@@ -1,0 +1,57 @@
+<section class="panel rules-panel">
+    <header class="panel-head"><div><p class="eyebrow">Context</p><h2>Worker context &amp; routing</h2></div><span class="badge muted font-mono">read-only</span></header>
+    <div class="recon-section">
+        <div class="recon-header">
+            <h3>Recon from consumer config</h3>
+            <span class="badge muted font-mono">{{ detail().recon.length }} adapter(s)</span>
+        </div>
+        <div class="recon-grid">
+            @for (adapter of detail().recon; track adapter.id) {
+                <div class="recon-card">
+                    <div class="recon-card-top">
+                        <strong>{{ adapter.label }}</strong>
+                        <span class="badge" [class.ok]="adapter.status === 'ok' || adapter.status === 'READY'" [class.muted]="adapter.status !== 'ok' && adapter.status !== 'READY'">{{ adapter.status }}</span>
+                    </div>
+                    <div class="recon-card-body">
+                        <code class="adapter-id font-mono">{{ adapter.id }}</code>
+                        <span class="source-tag">src: {{ adapter.source }}</span>
+                    </div>
+                    <div class="recon-card-bottom">
+                        <span class="req-pill font-mono">{{ adapter.required ? 'required' : 'optional' }}</span>
+                        <span class="recon-calls font-mono tabular-nums"><strong>{{ adapter.calls }}</strong> call(s)</span>
+                    </div>
+                </div>
+            } @empty {
+                <p class="hint">Consumer config declares no recon layer.</p>
+            }
+        </div>
+    </div>
+    <div class="context-grid">
+        <div class="context-card">
+            <header class="context-head"><h3>Worker context</h3></header>
+            <dl class="facts-grid">
+                <dt>Worker</dt><dd><code>{{ contextValue('workerId') }}</code></dd>
+                <dt>Role</dt><dd>{{ contextValue('role') }}</dd>
+                <dt>Layer</dt><dd>{{ contextValue('layer') }}</dd>
+                <dt>Scope</dt><dd>{{ contextValue('scope') }}</dd>
+                <dt>Capabilities</dt><dd>{{ contextList('capabilities') }}</dd>
+                <dt>Verbs</dt><dd>{{ contextList('verbs') }}</dd>
+                <dt>Quality bar</dt><dd>{{ contextList('qualityBar') }}</dd>
+                <dt>Escalation</dt><dd>{{ contextValue('escalation') }}</dd>
+            </dl>
+            <details class="code-drawer"><summary><span class="drawer-tag font-mono">TXT</span> Worker instructions</summary><pre class="raw font-mono">{{ contextValue('instructions') }}</pre></details>
+        </div>
+        <div class="context-card">
+            <header class="context-head"><h3>Routing</h3></header>
+            <dl class="facts-grid">
+                <dt>Adapter</dt><dd>{{ routingValue('adapter') }}</dd>
+                <dt>Model</dt><dd><code>{{ routingValue('model') }}</code></dd>
+                <dt>Model source</dt><dd>{{ routingValue('modelSource') }}</dd>
+                <dt>Tier</dt><dd>{{ routingValue('tier') }}</dd>
+                <dt>Effort</dt><dd>{{ routingValue('effort') }}</dd>
+                <dt>Task type</dt><dd>{{ routingValue('taskType') }}</dd>
+            </dl>
+            <details class="code-drawer"><summary><span class="drawer-tag font-mono">JSON</span> Event envelope · prompt.submitted</summary><pre class="raw font-mono">{{ envelope() }}</pre></details>
+        </div>
+    </div>
+</section>

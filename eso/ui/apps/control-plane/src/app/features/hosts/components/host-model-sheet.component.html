@@ -1,0 +1,23 @@
+<div class="host-sheet-backdrop" (click)="closed.emit()">
+    <section class="host-sheet" role="dialog" aria-modal="true" aria-label="Host model catalog" (click)="$event.stopPropagation()">
+        <span class="host-sheet-handle" aria-hidden="true"></span>
+        <header class="host-sheet-head">
+            <div><p class="eyebrow">Host model catalog</p><h2>{{ host().hostId }} · {{ host().runtimeId }}</h2></div>
+            <button mat-button type="button" (click)="closed.emit()">Close</button>
+        </header>
+        <p class="host-models-note">Default model is the one the host runtime currently uses. The catalog is reported by the host; ESO does not type it.</p>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="full">
+            <mat-label>Filter models</mat-label>
+            <input matInput [ngModel]="search()" (ngModelChange)="searchChange.emit($event)" placeholder="model id or name">
+            <span matSuffix class="host-model-filter-count">{{ filteredModels().length }} / {{ host().models.length }}</span>
+        </mat-form-field>
+        <ul class="host-model-list">
+            @for (model of filteredModels(); track model) {
+                <li [class.is-default]="model === defaultModel()"><code>{{ model }}</code>@if (model === defaultModel()) { <span class="host-model-default-badge">Default</span> }</li>
+            } @empty {
+                <li class="host-model-empty">No model matches "{{ search() }}".</li>
+            }
+        </ul>
+        <footer class="host-sheet-actions"><button mat-flat-button color="primary" type="button" (click)="closed.emit()">Close</button></footer>
+    </section>
+</div>

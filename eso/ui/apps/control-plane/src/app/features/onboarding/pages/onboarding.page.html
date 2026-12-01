@@ -1,0 +1,122 @@
+<div class="onboarding-page">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">Control Plane · Phase 1</p>
+            <h1>Onboarding Consumer</h1>
+            <p class="subtitle">Select a ready consumer to provision an isolated Postgres schema and material bundle.</p>
+        </div>
+    </header>
+
+    @if (error(); as err) {
+        <div class="alert-error" role="alert">
+            <div class="alert-header">
+                <strong>{{ err.code }}</strong>
+                @if (err.status) {
+                    <span class="status-code">HTTP {{ err.status }}</span>
+                }
+            </div>
+            <p class="alert-message">{{ err.message }}</p>
+        </div>
+    }
+
+    @if (success(); as res) {
+        <div class="alert-success" role="status">
+            <div class="alert-header">
+                <strong>Provisioning complete</strong>
+                <span class="status-badge">{{ res.status }}</span>
+            </div>
+            <p class="alert-message">
+                Consumer <code>{{ res.consumerId }}</code> was provisioned with schema <code>{{ res.schema }}</code>.
+                @if (res.ready) {
+                    Setup read-back reports <strong>ready</strong>.
+                } @else {
+                    Setup read-back does <strong>not</strong> report ready (status <code>{{ res.status }}</code>); verify schema and material before use.
+                }
+            </p>
+        </div>
+    }
+
+    @if (loading()) {
+        <section class="panel loading-panel" role="status">
+            <p class="loading-label">Loading ready consumers…</p>
+        </section>
+    } @else if (!error() && consumers().length === 0) {
+        <section class="panel empty-panel" role="status">
+            <h2>No consumers in ready state</h2>
+            <p class="empty-hint">
+                No consumer with status <code>ready</code> was found for provisioning.
+                Declare or configure a consumer first.
+            </p>
+            <div class="empty-actions">
+                <a mat-flat-button color="primary" routerLink="/setup">Create new consumer</a>
+            </div>
+        </section>
+    } @else if (consumers().length > 0) {
+        <section class="panel onboarding-panel">
+            <h2>Select consumer</h2>
+            <p class="section-hint">Only consumers in ready state are shown.</p>
+
+            <mat-form-field appearance="outline" class="consumer-select-field">
+                <mat-label>Consumer</mat-label>
+                <mat-select [ngModel]="selectedConsumerId()" (ngModelChange)="onSelectConsumer($event)">
+                    @for (c of consumers(); track c.id) {
+                        <mat-option [value]="c.id">
+                            {{ c.name }} ({{ c.id }})
+                        </mat-option>
+                    }
+                </mat-select>
+            </mat-form-field>
+
+            @if (preview(); as p) {
+                <div class="preview-container">
+                    <h3>Provisioning preview</h3>
+                    <p class="preview-hint">
+                        The schema is expanded independently inside the existing database; schemas are not shared and no separate database is created (INV-1).
+                    </p>
+
+                    <dl class="preview-details">
+                        <div class="detail-row">
+                            <dt>Consumer ID</dt>
+                            <dd><code>{{ p.consumerId }}</code></dd>
+                        </div>
+                        <div class="detail-row">
+                            <dt>Display name</dt>
+                            <dd>{{ p.name }}</dd>
+                        </div>
+                        <div class="detail-row">
+                            <dt>Root directory</dt>
+                            <dd><code>{{ p.root }}</code></dd>
+                        </div>
+                        <div class="detail-row">
+                            <dt>Database Schema</dt>
+                            <dd><code>{{ p.schemaName }}</code></dd>
+                        </div>
+                        <div class="detail-row">
+                            <dt>Material Bundle</dt>
+                            <dd>
+                                <ul class="material-list">
+                                    @for (item of p.materialBundle; track item) {
+                                        <li><code>{{ item }}</code></li>
+                                    }
+                                </ul>
+                            </dd>
+                        </div>
+                    </dl>
+
+                    <div class="preview-actions">
+                        <button
+                            mat-flat-button
+                            color="primary"
+                            type="button"
+                            class="submit-button"
+                            [disabled]="submitting()"
+                            (click)="submitProvision()"
+                        >
+                            {{ submitting() ? 'Provisioning…' : 'Confirm & provision' }}
+                        </button>
+                    </div>
+                </div>
+            }
+        </section>
+    }
+</div>

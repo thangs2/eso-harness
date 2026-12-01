@@ -1,0 +1,67 @@
+<div class="detail-page">
+    @if (loading()) {
+        <p class="loading-label">Loading request…</p>
+    } @else if (error(); as message) {
+        <section class="error-panel"><strong>Could not open request</strong><span>{{ message }}</span><a mat-stroked-button routerLink="/observatory" [queryParams]="{ consumer: consumerId() }">← Requests</a></section>
+    } @else if (detail(); as detail) {
+        <nav class="detail-nav">
+            <div class="crumb"><a routerLink="/observatory" [queryParams]="{ consumer: consumerId() }">← Requests</a><span class="crumb-sep">/</span><code>{{ shortId(detail.request.id) }}</code></div>
+            <div class="detail-actions">
+                <a class="pill" routerLink="/office" [queryParams]="{ consumer: consumerId() }">Office 3D</a>
+                <a class="pill" routerLink="/observatory" [queryParams]="{ consumer: consumerId() }">Observatory</a>
+            </div>
+        </nav>
+
+        <eso-request-hero [detail]="detail" [verdict]="verdict()" />
+
+        @if (evidenceEffectiveness(); as ee) {
+            <eso-evidence-effectiveness [view]="ee" [consumerId]="consumerId()" />
+        }
+
+        <eso-pipeline-stepper [stages]="detail.systemStages" [selectedStepId]="selectedStepId()" [evidencedSteps]="effectiveness()?.stepsWithEvidence ?? null" (stepSelected)="selectStep($event)" />
+
+        <eso-pipeline-flow
+            [steps]="flowSteps()"
+            [selectedStepId]="selectedStepId()"
+            [expandedIds]="expandedStepIds()"
+            (stepToggled)="toggleStep($event)"
+            (openTab)="activeTab.set($event)"
+        />
+
+        <eso-executive-diagnostics
+            [verdict]="verdict()"
+            [effectiveness]="effectiveness()"
+            [signals]="signals()"
+            [writeGate]="writeGate()"
+            [tokens]="tokenSummary()"
+            [workers]="workerUsage()"
+            [llmCallCount]="detail.telemetry.llmCalls.length"
+            [toolCount]="detail.telemetry.tools.length"
+            [fileCount]="detail.telemetry.files.length"
+        />
+
+        <div class="tabs drill-tabs" role="tablist" aria-label="Request detail tabs">
+            @for (tab of tabs; track tab.id) {
+                <button type="button" role="tab" [attr.data-tab]="tab.id" [attr.aria-selected]="activeTab() === tab.id" [class.active]="activeTab() === tab.id" (click)="activeTab.set(tab.id)">
+                    <span class="tab-icon" aria-hidden="true">{{ tabGlyph(tab.id) }}</span>
+                    <span class="tab-label">{{ tab.label }}</span>
+                    <span class="tab-count">{{ tabCount(tab.id) }}</span>
+                </button>
+            }
+        </div>
+
+        <div class="tab-panel" role="tabpanel" [attr.data-tab]="activeTab()">
+            @if (activeTab() === 'waterfall') {
+                <eso-waterfall-panel [events]="traceEvents()" [files]="detail.telemetry.files" [tools]="detail.telemetry.tools" [llmCalls]="detail.telemetry.llmCalls" (rawEvidenceOpened)="trackRawEvidence()" />
+            } @else if (activeTab() === 'topology') {
+                <eso-graph-panel [detail]="detail" />
+            } @else if (activeTab() === 'decisions') {
+                <eso-verdict-panel [verdict]="verdict()" [preTurnGate]="preTurnGate()" [spec]="spec()" [writeGate]="writeGate()" [jev]="jev()" [receipt]="receipt()" [receiptVerification]="receiptVerification()" [receiptSources]="receiptSources()" [explicitUnknowns]="explicitUnknowns()" [checks]="detail.checks" [stages]="detail.pipeline" [actionEvents]="actionEvents()" />
+            } @else if (activeTab() === 'rules') {
+                <eso-rules-panel [detail]="detail" />
+            } @else if (activeTab() === 'telemetry') {
+                <eso-telemetry-panel [calls]="detail.telemetry.llmCalls" [tokens]="tokenSummary()" [toolCount]="detail.telemetry.tools.length" [fileCount]="detail.telemetry.files.length" [events]="detail.events" />
+            }
+        </div>
+    }
+</div>

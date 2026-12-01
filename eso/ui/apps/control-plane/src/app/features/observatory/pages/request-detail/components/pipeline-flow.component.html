@@ -1,0 +1,131 @@
+<section class="endflow">
+    <header class="endflow-head">
+        <div class="endflow-title">
+            <span class="endflow-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M13 2 3 14h8l-1 8 11-14h-8l1-6z" />
+                </svg>
+            </span>
+            <div class="endflow-title-block">
+                <div class="eyebrow-line">
+                    <p class="eyebrow">PIPELINE V2 · DATA FLOW</p>
+                    <span class="spec-chip" title="Normative Specification Reference">16.master-standard.md · REQUEST_SPEC_REF v3.0.0</span>
+                </div>
+                <h2 class="endflow-heading">End-to-End Pipeline Data Flow & Decision Orchestration</h2>
+                <p class="endflow-desc">Prompt ingest → worker handoff → evidence → telemetry</p>
+            </div>
+        </div>
+        <div class="endflow-actions">
+            <div class="view-mode-toggle" role="radiogroup" aria-label="Pipeline view mode">
+                <button type="button" class="mode-toggle-btn" [class.is-active]="viewMode() === 'trace'" (click)="viewMode.set('trace')" role="radio" [attr.aria-checked]="viewMode() === 'trace'">
+                    <span class="mode-icon" aria-hidden="true">⚡</span>
+                    <span>Turn Trace Active</span>
+                </button>
+                <button type="button" class="mode-toggle-btn" [class.is-active]="viewMode() === 'spec'" (click)="viewMode.set('spec')" role="radio" [attr.aria-checked]="viewMode() === 'spec'">
+                    <span class="mode-icon" aria-hidden="true">📋</span>
+                    <span>Full Normative Spec</span>
+                </button>
+            </div>
+            <eso-section-hint [summary]="hint.summary" [items]="hint.items" />
+            <button type="button" class="ghost-btn" (click)="flowExpanded.set(!flowExpanded())">{{ flowExpanded() ? '▲ Hide Flow' : '▼ Show Flow' }}</button>
+        </div>
+    </header>
+    @if (flowExpanded()) {
+        <div class="endflow-body" [attr.data-mode]="viewMode()">
+            @for (step of steps(); track step.id; let index = $index) {
+                <div class="endflow-step" [class.is-empty]="step.empty" [class.is-open]="isStepOpen(step)" [class.active-path]="viewMode() === 'trace' && !step.empty" [class.is-dimmed]="viewMode() === 'trace' && step.empty" [attr.id]="'step-' + step.id" [attr.data-stage]="step.id" [attr.data-step]="index + 1" [attr.data-tone]="tone(step)">
+                    <div class="endflow-rail">
+                        <span class="endflow-no" [attr.data-tone]="tone(step)">{{ index + 1 }}</span>
+                        @if (!$last) { <span class="endflow-connector" [attr.data-tone]="tone(step)" [style.background]="connectorGradient(index)" aria-hidden="true"></span> }
+                    </div>
+                    <div class="endflow-card" [attr.data-stage]="step.id" [attr.data-step]="index + 1" [attr.data-tone]="tone(step)" [class.selected]="selectedStepId() === step.id" [class.empty-step]="step.empty">
+                        <div class="endflow-card-row">
+                            <button type="button" class="endflow-card-head" (click)="toggleStep(step)" [attr.aria-expanded]="isStepOpen(step)">
+                                <span class="step-badge" [attr.data-tone]="tone(step)">STEP {{ index + 1 }}</span>
+                                <span class="endflow-card-title">{{ step.label }}</span>
+                                <span class="step-subtitle">{{ stageSubtitle(step.id) }}</span>
+                                <span class="endflow-card-sub">{{ viewMode() === 'spec' ? normativeSpec(step.id).mandate : (step.empty && step.id !== 'intake-law' ? 'No host evidence for this step' : step.sub) }}</span>
+                                <span class="status-pill" [attr.data-tone]="tone(step)" [title]="'status: ' + step.status + (step.empty ? ' · no evidence' : ' · evidence found')">{{ step.empty ? 'no evidence' : step.status }}</span>
+                                @if (step.id === 'intake-law' && lawGatePill(step); as lgb) {
+                                    <span class="law-pill" [attr.data-tone]="lgb.tone" [title]="lgb.title">{{ lgb.label }}</span>
+                                }
+                                @if (step.id === 'decision-jev' && decisionJevPill(step); as djp) {
+                                    <span class="law-pill" [attr.data-tone]="djp.tone" [title]="djp.title">{{ djp.label }}</span>
+                                }
+                                @if (step.id === 'evidence-recon' && reconPill(step); as rp) {
+                                    <span class="law-pill" [attr.data-tone]="rp.tone" [title]="rp.title">{{ rp.label }}</span>
+                                }
+                                @if (step.id === 'sufficiency' && sufficiencyPill(step); as sp) {
+                                    <span class="law-pill" [attr.data-tone]="sp.tone" [title]="sp.title">{{ sp.label }}</span>
+                                }
+                                @if (step.id === 'slp' && slpPill(step); as slpp) {
+                                    <span class="law-pill" [attr.data-tone]="slpp.tone" [title]="slpp.title">{{ slpp.label }}</span>
+                                }
+                                @if (step.id === 'execution' && executionPill(step); as exp) {
+                                    <span class="law-pill" [attr.data-tone]="exp.tone" [title]="exp.title">{{ exp.label }}</span>
+                                }
+                                @if (step.id === 'seal' && sealPill(step); as sp) {
+                                    <span class="law-pill" [attr.data-tone]="sp.tone" [title]="sp.title">{{ sp.label }}</span>
+                                }
+                                @if (step.id === 'report' && reportPill(step); as rep) {
+                                    <span class="law-pill" [attr.data-tone]="rep.tone" [title]="rep.title">{{ rep.label }}</span>
+                                }
+                                <span class="chevron" aria-hidden="true">{{ isStepOpen(step) ? '▾' : '▸' }}</span>
+                            </button>
+                            <div class="endflow-step-actions">
+                                <button type="button" class="step-guide-btn" aria-label="Explain this step" title="Explain this step" (click)="stepGuide?.open(step); $event.stopPropagation()">?</button>
+                                <button type="button" class="open-tab-btn" (click)="openRelatedTab(step)" [title]="'Open the ' + step.tabLabel + ' tab'">Open {{ step.tabLabel }}</button>
+                            </div>
+                        </div>
+                        @if (viewMode() === 'spec') {
+                            <div class="normative-spec-panel">
+                                <div class="normative-spec-header">
+                                    <span class="normative-chip">NORMATIVE STAGE CONTRACT</span>
+                                    <span class="normative-anchor">{{ normativeSpec(step.id).normativeAnchor }}</span>
+                                </div>
+                                <p class="normative-mandate">{{ normativeSpec(step.id).mandate }}</p>
+                                <div class="normative-rules">
+                                    <div class="normative-rule">
+                                        <span class="rule-label">AUDIT CONTRACT:</span>
+                                        <span class="rule-desc">{{ normativeSpec(step.id).auditContract }}</span>
+                                    </div>
+                                    <div class="normative-rule">
+                                        <span class="rule-label">REQUIRED PROOFS:</span>
+                                        <span class="rule-desc monospace">{{ normativeSpec(step.id).requiredProofs }}</span>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                        @if (isStepOpen(step)) {
+                            @if (step.subcards.length > 0) {
+                                <div class="endflow-subgrid" [class.single]="step.subcards.length === 1" [class.two]="step.subcards.length === 2" [class.four]="step.subcards.length === 4">
+                                    @for (sub of step.subcards; track sub.label; let i = $index) {
+                                        <div class="endflow-sub" [attr.data-tone]="subTone(i, sub)">
+                                            <div class="sub-dot-indicator" aria-hidden="true">
+                                                <span class="sub-dot-core"></span>
+                                            </div>
+                                            <div class="sub-content">
+                                                <div class="sub-meta-row">
+                                                    <span class="sub-label">{{ sub.label }}</span>
+                                                    <span class="sub-ref-chip">{{ subRefChip(step.id, sub.label) }}</span>
+                                                </div>
+                                                <strong class="sub-value">{{ sub.value }}</strong>
+                                                <span class="sub-detail">{{ sub.detail }}</span>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            } @else {
+                                <div class="endflow-empty-note">
+                                    <span class="note-icon" aria-hidden="true">ⓘ</span>
+                                    <span>No observation was recorded by the host for this pipeline stage. Open the <strong>{{ step.tabLabel }}</strong> tab to inspect related configuration.</span>
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    <eso-step-guide #stepGuide />
+</section>

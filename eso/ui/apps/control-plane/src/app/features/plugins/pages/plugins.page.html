@@ -1,0 +1,33 @@
+<main class="plugins-page">
+    <header class="page-header">
+        <div><p class="eyebrow">System</p><h1>Plugin registry</h1><p class="subtitle">Installed adapters and providers available to consumers.</p></div>
+        <button mat-stroked-button type="button" (click)="back()">Back to consumers</button>
+    </header>
+    @if (error()) { <p class="form-error" role="alert">{{ error() }}</p> }
+    <div class="plugin-summary">
+        <div><span>Installed</span><strong>{{ installedCount() }}</strong></div>
+        <div><span>Providers</span><strong>{{ providerCount() }}</strong></div>
+        <div><span>Hosts</span><strong>{{ hostCount() }}</strong></div>
+    </div>
+    @for (group of groups(); track group.id) {
+        <section class="plugin-group">
+            <header class="plugin-group-head"><div><p class="eyebrow">{{ group.label }}</p><h2>{{ group.plugins.length }} plugin{{ group.plugins.length === 1 ? '' : 's' }}</h2></div></header>
+            <div class="plugin-grid">
+                @for (plugin of group.plugins; track plugin.id) {
+                    <article class="plugin-card">
+                        <header><div><h2>{{ plugin.label }}</h2><code>{{ plugin.id }} · v{{ plugin.version }}</code></div><span class="badge" [class.badge-warn]="plugin.status !== 'installed'">{{ plugin.status }}</span></header>
+                        <p>{{ plugin.description }}</p>
+                        <div class="plugin-caps">@for (cap of plugin.capabilities; track cap) { <span class="tag">{{ cap }}</span> }</div>
+                        <footer><span class="badge">{{ plugin.category }}</span><span class="muted">{{ plugin.installed ? 'installed' : 'available' }}</span></footer>
+                    </article>
+                }
+            </div>
+        </section>
+    }
+    <section class="plugin-install">
+        <header><div><p class="eyebrow">Custom</p><h2>Install provider manifest</h2></div></header>
+        <p class="muted">JSON manifest only. A custom provider can declare an <code>http-json</code> connector for health and sync.</p>
+        <mat-form-field appearance="outline" class="full"><mat-label>Manifest JSON</mat-label><textarea matInput rows="6" [(ngModel)]="manifestJson"></textarea></mat-form-field>
+        <div class="plugin-install-actions"><button mat-flat-button color="primary" type="button" [disabled]="installing()" (click)="install()">{{ installing() ? 'Installing…' : 'Install manifest' }}</button>@if (installError()) { <span class="form-error">{{ installError() }}</span> }</div>
+    </section>
+</main>

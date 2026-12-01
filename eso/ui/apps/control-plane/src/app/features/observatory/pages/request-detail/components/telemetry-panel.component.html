@@ -1,0 +1,65 @@
+<section class="panel telemetry-panel">
+    <header class="panel-head"><div><p class="eyebrow">Telemetry</p><h2>LLM calls / tools / files</h2></div><span class="badge muted font-mono">observed</span></header>
+    <div class="token-tiles">
+        <div><span>{{ tokens().estimated ? 'Input est.' : 'Input' }}</span><strong>{{ tokens().input ?? '—' }}</strong><small>{{ tokens().estimated ? 'chars/4' : 'reported' }}</small></div>
+        <div><span>{{ tokens().estimated ? 'Output est.' : 'Output' }}</span><strong>{{ tokens().output ?? '—' }}</strong><small>{{ tokens().estimated ? 'chars/4' : 'reported' }}</small></div>
+        <div><span>Tools</span><strong>{{ toolCount() }}</strong><small>observed</small></div>
+        <div><span>Files</span><strong>{{ fileCount() }}</strong><small>observed</small></div>
+    </div>
+
+    <div class="ratio-container" aria-label="Token ratio bar">
+        <div class="ratio-head">
+            <span class="ratio-label font-mono"><strong class="in-accent">{{ inputPct() }}%</strong> In ({{ tokens().input ?? 0 }})</span>
+            <span class="ratio-title">Token Distribution Ratio</span>
+            <span class="ratio-label font-mono"><strong class="out-accent">{{ outputPct() }}%</strong> Out ({{ tokens().output ?? 0 }})</span>
+        </div>
+        <div class="ratio-track" role="progressbar" [attr.aria-valuenow]="inputPct()" aria-valuemin="0" aria-valuemax="100">
+            <span class="ratio-bar in-bar" [style.width.%]="inputPct()"></span>
+            <span class="ratio-bar out-bar" [style.width.%]="outputPct()"></span>
+        </div>
+    </div>
+
+    <div class="section-block">
+        <header class="sub-head">
+            <h3>LLM calls ({{ calls().length }})</h3>
+            <span class="badge muted font-mono">{{ calls().length }} call(s)</span>
+        </header>
+        <div class="table-wrap"><table class="telemetry-table">
+            <thead><tr><th>#</th><th>Worker</th><th>Model</th><th>Adapter</th><th>Duration</th><th>In</th><th>Out</th><th>Outcome</th></tr></thead>
+            <tbody>
+                @for (call of calls(); track call.id) {
+                    <tr><td>{{ $index + 1 }}</td><td>{{ workerLabel(call.workerId) }}</td><td class="font-mono">{{ call.model }}</td><td>{{ call.adapter }}</td><td class="font-mono tabular-nums">{{ call.durationMs ? call.durationMs + ' ms' : '—' }}</td><td class="font-mono tabular-nums">{{ call.inputTokens ?? '—' }}</td><td class="font-mono tabular-nums">{{ call.outputTokens ?? '—' }}</td><td><span class="badge font-mono" [class.ok]="call.outcome === 'PASS' || call.outcome === 'COMPLETED'" [class.bad]="call.outcome === 'FAIL' || call.outcome === 'BLOCKED'">{{ call.outcome }}</span></td></tr>
+                } @empty {
+                    <tr><td colspan="8" class="hint">No LLM calls recorded for this request.</td></tr>
+                }
+            </tbody>
+        </table></div>
+    </div>
+
+    <div class="section-block ingest-block">
+        <header class="sub-head">
+            <h3>Hook ingest events &amp; trace ledger</h3>
+            <span class="badge muted font-mono">{{ events().length }} event(s)</span>
+        </header>
+        <div class="table-wrap">
+            <table class="telemetry-table ingest-table">
+                <thead><tr><th>Time</th><th>Worker</th><th>Event</th><th>Outcome</th><th>Runtime Key</th></tr></thead>
+                <tbody>
+                    @for (evt of events(); track evt.observationId || $index) {
+                        <tr>
+                            <td class="font-mono tabular-nums">{{ formatClock(evt.at) }}</td>
+                            <td>{{ workerLabel(evt.workerId) }}</td>
+                            <td><code class="font-mono">{{ evt.event }}</code></td>
+                            <td><span class="badge font-mono" [class.ok]="evt.outcome === 'PASS' || evt.outcome === 'COMPLETED'" [class.bad]="evt.outcome === 'FAIL' || evt.outcome === 'BLOCKED'">{{ evt.outcome || '—' }}</span></td>
+                            <td class="font-mono text-dim">{{ evt.runtimeKey || '—' }}</td>
+                        </tr>
+                    } @empty {
+                        <tr><td colspan="5" class="hint">No ingest events recorded for this request.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <p class="hint">Tool/file extraction is not available in the adapter yet; cards show 0 instead of inventing data.</p>
+</section>

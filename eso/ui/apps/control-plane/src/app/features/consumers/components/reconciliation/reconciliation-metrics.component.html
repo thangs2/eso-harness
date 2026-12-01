@@ -1,0 +1,150 @@
+<div class="category-strip-wrap">
+    <div class="category-bar" role="tablist" aria-label="Filter discrepancies by category">
+        <div class="category-tabs">
+            <button
+                type="button"
+                role="tab"
+                class="cat-tab"
+                [class.active]="activeFilter() === 'all'"
+                [attr.aria-selected]="activeFilter() === 'all'"
+                (click)="onSelect('all')"
+            >
+                <span>All</span>
+                <span class="tab-count">{{ summary().totalGaps }}</span>
+            </button>
+
+            <button
+                type="button"
+                role="tab"
+                class="cat-tab"
+                [class.active]="activeFilter() === 'GAP_A_ORPHAN_ROUTE'"
+                [attr.aria-selected]="activeFilter() === 'GAP_A_ORPHAN_ROUTE'"
+                (click)="onSelect('GAP_A_ORPHAN_ROUTE')"
+                title="GAP-A: Implemented API routes missing S8 API contract or S7 AC"
+            >
+                <span class="dot dot-a" aria-hidden="true"></span>
+                <span class="tab-code">GAP-A</span>
+                <span>Orphan Routes</span>
+                <span class="tab-count">{{ summary().orphanRoutes }}</span>
+            </button>
+
+            <button
+                type="button"
+                role="tab"
+                class="cat-tab"
+                [class.active]="activeFilter() === 'GAP_B_UNFED_SCHEMA'"
+                [attr.aria-selected]="activeFilter() === 'GAP_B_UNFED_SCHEMA'"
+                (click)="onSelect('GAP_B_UNFED_SCHEMA')"
+                title="GAP-B: Database tables/models missing S9 Data Dictionary specs"
+            >
+                <span class="dot dot-b" aria-hidden="true"></span>
+                <span class="tab-code">GAP-B</span>
+                <span>Unfed Schemas</span>
+                <span class="tab-count">{{ summary().unfedSchemas }}</span>
+            </button>
+
+            <button
+                type="button"
+                role="tab"
+                class="cat-tab"
+                [class.active]="activeFilter() === 'GAP_C_STALE_HASH'"
+                [attr.aria-selected]="activeFilter() === 'GAP_C_STALE_HASH'"
+                (click)="onSelect('GAP_C_STALE_HASH')"
+                title="GAP-C: Governed files modified on disk diverging from knowledge-manifest SHA-256"
+            >
+                <span class="dot dot-c" aria-hidden="true"></span>
+                <span class="tab-code">GAP-C</span>
+                <span>Stale Contracts</span>
+                <span class="tab-count">{{ summary().staleContracts }}</span>
+            </button>
+
+            <button
+                type="button"
+                role="tab"
+                class="cat-tab"
+                [class.active]="activeFilter() === 'GAP_D_UNLINKED_SPIKE'"
+                [attr.aria-selected]="activeFilter() === 'GAP_D_UNLINKED_SPIKE'"
+                (click)="onSelect('GAP_D_UNLINKED_SPIKE')"
+                title="GAP-D: Ad-hoc spike notes in artifacts/ unanchored to ADR or WBS"
+            >
+                <span class="dot dot-d" aria-hidden="true"></span>
+                <span class="tab-code">GAP-D</span>
+                <span>Unlinked Spikes</span>
+                <span class="tab-count">{{ summary().unlinkedSpikes }}</span>
+            </button>
+
+            <button
+                type="button"
+                role="tab"
+                class="cat-tab"
+                [class.active]="activeFilter() === 'GAP_E_MISSING_SDLC_DOC'"
+                [attr.aria-selected]="activeFilter() === 'GAP_E_MISSING_SDLC_DOC'"
+                (click)="onSelect('GAP_E_MISSING_SDLC_DOC')"
+                title="GAP-E: Required S1-S17 SDLC stage documents missing on disk"
+            >
+                <span class="dot dot-e" aria-hidden="true"></span>
+                <span class="tab-code">GAP-E</span>
+                <span>Missing SDLC</span>
+                <span class="tab-count">{{ summary().missingSdlcDocs }}</span>
+            </button>
+
+            <button
+                type="button"
+                role="tab"
+                class="cat-tab"
+                [class.active]="activeFilter() === 'GAP_F_INDEX_DRIFT'"
+                [attr.aria-selected]="activeFilter() === 'GAP_F_INDEX_DRIFT'"
+                (click)="onSelect('GAP_F_INDEX_DRIFT')"
+                title="GAP-F: Markdown files on disk out of sync with PostgreSQL knowledge_doc"
+            >
+                <span class="dot dot-f" aria-hidden="true"></span>
+                <span class="tab-code">GAP-F</span>
+                <span>Postgres Drift</span>
+                <span class="tab-count">{{ summary().indexDrift }}</span>
+            </button>
+        </div>
+
+        <button
+            type="button"
+            class="guide-trigger"
+            [class.active]="guideOpen()"
+            (click)="guideOpen.set(!guideOpen())"
+            [attr.aria-expanded]="guideOpen()"
+            aria-controls="recon-taxonomy-drawer"
+        >
+            <svg class="icon-xs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M8 7v4M8 5.25h.01" stroke-linecap="round" />
+            </svg>
+            <span>{{ guideOpen() ? 'Hide GAP A–F Guide' : 'GAP A–F Guide' }}</span>
+        </button>
+    </div>
+
+    @if (guideOpen()) {
+        <section id="recon-taxonomy-drawer" class="taxonomy-drawer" aria-label="Reconciliation taxonomy reference">
+            <div class="taxonomy-grid">
+                @for (item of categories; track item.id) {
+                    <button
+                        type="button"
+                        class="tax-item"
+                        [class.tax-active]="activeFilter() === item.id"
+                        (click)="onSelect(item.id)"
+                    >
+                        <header class="tax-head">
+                            <span class="tax-code">
+                                <span class="dot" [ngClass]="item.dotClass" aria-hidden="true"></span>
+                                {{ item.code }}
+                            </span>
+                            <h4 class="tax-label">{{ item.label }}</h4>
+                        </header>
+                        <p class="tax-desc">{{ item.what }}</p>
+                        <div class="tax-foot">
+                            <code class="tax-target">{{ item.target }}</code>
+                            <span class="tax-action">{{ item.action }}</span>
+                        </div>
+                    </button>
+                }
+            </div>
+        </section>
+    }
+</div>

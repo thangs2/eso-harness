@@ -1,0 +1,216 @@
+<section class="ee-panel" [attr.data-overall]="view().overallStatus" aria-label="5-Axis Evidence Effectiveness">
+    <header class="ee-head">
+        <div class="ee-head-left">
+            <div class="ee-title-row">
+                <span class="ee-eyebrow">Evidence Effectiveness · 5 Axes</span>
+                <span class="ee-status-badge" [attr.data-status]="view().overallStatus">
+                    <i class="dot" aria-hidden="true"></i>{{ view().overallLabel }}
+                </span>
+            </div>
+            <p class="ee-summary">{{ view().summary }}</p>
+        </div>
+        <div class="ee-gauge" aria-label="Captured axes composite gauge">
+            <div class="ee-gauge-meta">
+                <span class="ee-gauge-label">{{ view().capturedAxes }}/{{ view().totalAxes }} axes captured</span>
+                <strong class="ee-gauge-val">{{ view().compositePct !== null ? view().compositePct + '%' : 'n/a' }}</strong>
+            </div>
+            <div class="ee-bar-track">
+                <div class="ee-bar-fill" [attr.data-status]="view().overallStatus" [style.width.%]="view().compositePct ?? 0"></div>
+            </div>
+            <span class="ee-unknowns-hint">{{ view().explicitUnknowns.length }} explicit unknown(s) · BR-18</span>
+        </div>
+    </header>
+
+    <div class="ee-grid">
+        <!-- Axis 1: Retrieval Precision (MET-08) -->
+        <article class="axis-card" [attr.data-state]="view().axis1.state">
+            <header class="axis-head">
+                <span class="axis-tag">Axis 1 · MET-08</span>
+                <span class="axis-state">{{ stateLabel(view().axis1.state) }}</span>
+            </header>
+            <h3>Retrieval Precision (MET-08)</h3>
+            <p class="axis-sub">Relevant &amp; non-redundant context</p>
+            <div class="axis-metric">
+                @if (view().axis1.ratioPct !== null) {
+                    <strong>{{ view().axis1.ratioPct }}%</strong>
+                    <span>{{ view().axis1.usedCount }}/{{ view().axis1.loadedCount }} files used</span>
+                } @else {
+                    <strong class="muted-val">not captured</strong>
+                    <span>{{ view().axis1.reconCallsTotal }} recon · {{ view().axis1.readToolCount + view().axis1.searchToolCount }} read/search</span>
+                }
+            </div>
+            <div class="mini-track">
+                <div class="mini-fill" [attr.data-state]="view().axis1.state" [style.width.%]="view().axis1.ratioPct ?? 0"></div>
+            </div>
+            <p class="axis-note">{{ view().axis1.note }}</p>
+            <!--
+                The score card shows progress, not the corpus: printing paths here made Axis 1
+                the only card in the strip that grew past one metric row. The list is disclosed
+                on demand (native <dialog>; a bottom sheet on small viewports).
+            -->
+            @if (view().axis1.fileList.length > 0) {
+                <button type="button" class="axis-disclosure" (click)="openFiles()"
+                        [attr.aria-label]="'Show all ' + view().axis1.loadedCount + ' files behind Retrieval Precision'">
+                    <code>{{ view().axis1.chips[0] }}</code>
+                    <span>{{ view().axis1.loadedCount > 1 ? '+' + (view().axis1.loadedCount - 1) + ' more' : 'view file' }}</span>
+                </button>
+            }
+        </article>
+
+        <!-- Axis 2: Sufficiency Coverage (P4) -->
+        <article class="axis-card" [attr.data-state]="view().axis2.state">
+            <header class="axis-head">
+                <span class="axis-tag">Axis 2 · P4</span>
+                <span class="axis-state">{{ stateLabel(view().axis2.state) }}</span>
+            </header>
+            <h3>Sufficiency Coverage (P4)</h3>
+            <p class="axis-sub">Step coverage &amp; gap diagnosis</p>
+            <div class="axis-metric">
+                @if (view().axis2.stepsWithEvidence !== null && view().axis2.stepsTotal !== null) {
+                    <strong>{{ view().axis2.stepsWithEvidence }}/{{ view().axis2.stepsTotal }}</strong>
+                    <span>steps · score {{ view().axis2.verdictScore !== null ? view().axis2.verdictScore + '/100' : 'n/a' }}</span>
+                } @else if (view().axis2.verdictScore !== null) {
+                    <strong>{{ view().axis2.verdictScore }}/100</strong>
+                    <span>{{ view().axis2.gapCount }} gap(s)</span>
+                } @else {
+                    <strong class="muted-val">not captured</strong>
+                    <span>0 steps reported</span>
+                }
+            </div>
+            <div class="mini-track">
+                <div class="mini-fill" [attr.data-state]="view().axis2.state" [style.width.%]="view().axis2.coveragePct ?? 0"></div>
+            </div>
+            <div class="diag-row">
+                <span class="diag-pill" [attr.data-diag]="view().axis2.diagnosisKind">{{ view().axis2.diagnosisLabel }}</span>
+                <span class="diag-gaps">{{ view().axis2.gapCount }} gap(s)</span>
+            </div>
+        </article>
+
+        <!-- Axis 3: Evidence Basis (P7) -->
+        <article class="axis-card" [attr.data-state]="view().axis3.state">
+            <header class="axis-head">
+                <span class="axis-tag">Axis 3 · P7</span>
+                <span class="axis-state">{{ stateLabel(view().axis3.state) }}</span>
+            </header>
+            <h3>Evidence Basis &amp; Trust (P7)</h3>
+            <p class="axis-sub">Sealed sources &amp; receipt integrity</p>
+            <div class="axis-metric">
+                @if (view().axis3.totalBasisCount > 0) {
+                    <strong>{{ view().axis3.verifiedCount }}/{{ view().axis3.totalBasisCount }} sources verified</strong>
+                    <span>Receipt: {{ view().axis3.receiptVerification }}</span>
+                } @else {
+                    <strong class="muted-val">Receipt: {{ view().axis3.receiptVerification }}</strong>
+                    <span>0 sealed sources</span>
+                }
+            </div>
+            <div class="trust-bar" role="img" [attr.aria-label]="'Verified ' + view().axis3.verifiedCount + ', retrieved ' + view().axis3.retrievedOnlyCount + ', unverified ' + view().axis3.unverifiedCount">
+                @if (view().axis3.totalBasisCount > 0) {
+                    <span class="seg-verified" [style.width.%]="view().axis3.verifiedPct ?? 0"></span>
+                    <span class="seg-retrieved" [style.width.%]="view().axis3.retrievedPct ?? 0"></span>
+                    <span class="seg-unverified" [style.width.%]="view().axis3.unverifiedPct ?? 0"></span>
+                }
+            </div>
+            <div class="trust-legend">
+                <span class="leg-ok">{{ view().axis3.verifiedCount }} verified</span>
+                <span class="leg-info">{{ view().axis3.retrievedOnlyCount }} retrieved</span>
+                <span class="leg-bad">{{ view().axis3.unverifiedCount }} unverified</span>
+            </div>
+            <p class="axis-note">
+                @if (view().axis3.readBeforeEditTotal > 0) {
+                    Read-before-edit: {{ view().axis3.readBeforeEditYes }}/{{ view().axis3.readBeforeEditTotal }}
+                } @else {
+                    Read-before-edit: not captured
+                }
+                @if (view().axis3.receiptSpecVersion) {
+                    · Receipt v{{ view().axis3.receiptSpecVersion }}
+                }
+            </p>
+        </article>
+
+        <!-- Axis 4: Execution Impact -->
+        <article class="axis-card" [attr.data-state]="view().axis4.state">
+            <header class="axis-head">
+                <span class="axis-tag">Axis 4 · EXEC</span>
+                <span class="axis-state">{{ stateLabel(view().axis4.state) }}</span>
+            </header>
+            <h3>Execution Impact</h3>
+            <p class="axis-sub">Latency, token burn &amp; write gate</p>
+            <dl class="exec-strip">
+                <div><dt>Latency</dt><dd>{{ formatDuration(view().axis4.durationMs) }}</dd></div>
+                <div><dt>LLM / Tools</dt><dd>{{ view().axis4.llmCalls }} / {{ view().axis4.toolCalls }}</dd></div>
+                <div><dt>Tokens</dt><dd>{{ formatTokens(view().axis4.totalTokens, view().axis4.tokensEstimated) }}</dd></div>
+                <div><dt>Failures</dt><dd [class.val-bad]="(view().axis4.failures ?? 0) > 0">{{ view().axis4.failures ?? 'n/a' }}</dd></div>
+            </dl>
+            <div class="gate-row">
+                <span class="gate-label">Write Gate</span>
+                <span class="gate-pill" [attr.data-gate]="view().axis4.writeGateStatus">
+                    {{ view().axis4.writeGateStatus === 'not-recorded' ? 'not recorded' : view().axis4.writeGateStatus }}
+                    @if (view().axis4.writeGateCode) { · {{ view().axis4.writeGateCode }} }
+                </span>
+            </div>
+        </article>
+
+        <!-- Axis 5: Closed-Loop Learn -> Train (P5) -->
+        <article class="axis-card" [attr.data-state]="view().axis5.state">
+            <header class="axis-head">
+                <span class="axis-tag">Axis 5 · P5</span>
+                <span class="axis-state">{{ view().axis5.allClear ? 'Clear' : view().axis5.branches.length + ' branch(es)' }}</span>
+            </header>
+            <h3>Learn → Train Handoff (P5)</h3>
+            <p class="axis-sub">Closed-loop remediation branches</p>
+            @if (view().axis5.branches.length > 0) {
+                <ul class="branch-list">
+                    @for (item of view().axis5.branches; track item.branch) {
+                        <li class="branch-item">
+                            <div class="branch-top">
+                                <span class="branch-badge" [attr.data-branch]="item.branch">{{ item.badge }}</span>
+                                <a class="branch-link" [routerLink]="item.targetRoute" [queryParams]="item.queryParams">Open →</a>
+                            </div>
+                            <span class="branch-triggers">{{ item.triggeredBy.slice(0, 2).join(' · ') }}</span>
+                        </li>
+                    }
+                </ul>
+            } @else {
+                <div class="branch-clear">
+                    <strong>No remediation branch triggered</strong>
+                    <span>No Form/KB, Obligation, Model, or Retrieval gaps flagged for this turn.</span>
+                    @if (consumerId()) {
+                        <a class="branch-link" [routerLink]="['/consumers', consumerId(), 'learning']">View Learning →</a>
+                    }
+                </div>
+            }
+        </article>
+    </div>
+</section>
+
+<!--
+    Retrieval Precision detail. Native <dialog> so focus trap / Esc / backdrop come from the
+    platform (same pattern as ess-step-guide). On small viewports it is pinned to the bottom
+    edge as a sheet, which keeps the close control and the list within thumb reach.
+-->
+<dialog #filesDialog class="files-sheet eso-sheet" style="--eso-sheet-width: 38rem" aria-labelledby="files-sheet-title" (click)="onSheetBackdrop($event)">
+    <div class="files-sheet-panel eso-sheet-panel">
+        <header class="files-sheet-head">
+            <div>
+                <p class="files-sheet-eyebrow">Axis 1 · MET-08</p>
+                <h2 id="files-sheet-title">Files behind Retrieval Precision</h2>
+            </div>
+            <button type="button" class="files-sheet-close" aria-label="Close file list" (click)="closeFiles()">×</button>
+        </header>
+        <div class="files-sheet-meta">
+            <span><strong>{{ view().axis1.usedCount }}</strong> used</span>
+            <span><strong>{{ view().axis1.loadedCount }}</strong> loaded</span>
+            @if (view().axis1.ratioPct !== null) {
+                <span><strong>{{ view().axis1.ratioPct }}%</strong> precision</span>
+            }
+        </div>
+        <ul class="files-sheet-list">
+            @for (file of view().axis1.fileList; track file.path) {
+                <li [attr.data-used]="file.used">
+                    <span class="file-state" [attr.data-used]="file.used">{{ file.used ? 'used' : 'loaded' }}</span>
+                    <code [title]="file.path">{{ file.path }}</code>
+                </li>
+            }
+        </ul>
+    </div>
+</dialog>

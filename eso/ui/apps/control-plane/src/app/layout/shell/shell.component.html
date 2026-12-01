@@ -1,0 +1,104 @@
+@if (auth.isAuthenticated()) {
+    <a class="skip-link" href="#eso-main">Skip to content</a>
+    <div class="eso-layout">
+        <header class="eso-header" role="banner">
+            <button type="button" class="menu-toggle" aria-label="Open navigation" [attr.aria-expanded]="menuOpen()" (click)="menuOpen.set(!menuOpen())">☰</button>
+            <a class="brand" routerLink="/consumers">
+                <span class="brand-mark">ESO</span>
+                <span class="brand-text">Control Plane</span>
+            </a>
+
+            <div class="header-context" aria-label="Current context">
+                @if (consumerId(); as id) {
+                    <span class="consumer-switcher"><span class="context-label">Consumer</span><strong>{{ activeConsumer()?.name || id }}</strong></span>
+                    <span class="context-sep" aria-hidden="true">/</span>
+                    <span class="context-page">{{ pageLabel() }}</span>
+                    <span class="status-chip" [class.status-chip-warn]="consumerStatus() !== 'ready'">
+                        <span class="status-dot" aria-hidden="true"></span>{{ consumerStatus() }}
+                    </span>
+                } @else {
+                    <span class="context-page">{{ pageLabel() }}</span>
+                    <span class="status-chip"><span class="status-dot" aria-hidden="true"></span>local</span>
+                }
+            </div>
+
+            <div class="header-actions">
+                <button type="button" class="command-trigger" (click)="paletteOpen.set(true)">
+                    <span>Search</span><kbd>⌘K</kbd>
+                </button>
+                <a routerLink="/consumers" class="header-action">All consumers</a>
+                <div class="account">
+                    <button type="button" class="account-trigger" [matMenuTriggerFor]="accountMenu">
+                        <span class="sr-only">Account menu</span>
+                        <span class="avatar" aria-hidden="true">{{ initials() }}</span>
+                        <span class="account-name">{{ auth.user() }}</span>
+                        <span class="account-caret" aria-hidden="true">▾</span>
+                    </button>
+                    <mat-menu #accountMenu="matMenu" xPosition="before">
+                        <button mat-menu-item type="button" (click)="logout()">Logout</button>
+                    </mat-menu>
+                </div>
+            </div>
+        </header>
+
+        <div class="app-body">
+            @if (menuOpen()) { <button type="button" class="sidebar-overlay" aria-label="Close navigation" (click)="menuOpen.set(false)"></button> }
+            <aside class="app-sidebar" [class.open]="menuOpen()" aria-label="Application navigation">
+                <nav class="side-nav" (click)="menuOpen.set(false)">
+                    <p class="side-group">Operate</p>
+                    <a routerLink="/consumers" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" class="side-link">Consumers</a>
+                    <a routerLink="/observatory" class="side-link" [class.active]="onObservatory()">Observatory</a>
+                    <a routerLink="/office" class="side-link" [class.active]="onOffice()">Office 3D</a>
+
+                    @if (consumerId(); as id) {
+                        <p class="side-group side-group-consumer">Consumer <span>{{ id }}</span></p>
+                        <a [routerLink]="['/consumers', id]" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" class="side-link">Overview</a>
+                        <a [routerLink]="['/consumers', id, 'flows']" routerLinkActive="active" class="side-link">Flows</a>
+                        <a [routerLink]="['/consumers', id, 'reconciliation']" routerLinkActive="active" class="side-link side-link-reconciliation">
+                            <span>Reconciliation</span>
+                            @if (reconGapsCount() > 0) {
+                                <span class="gap-count-badge" aria-label="Open discrepancies">{{ reconGapsCount() }}</span>
+                            }
+                        </a>
+                        <a [routerLink]="['/consumers', id, 'settings']" routerLinkActive="active" class="side-link">Settings</a>
+                        <a [routerLink]="['/consumers', id, 'plugins']" routerLinkActive="active" class="side-link">Providers</a>
+                        <a [routerLink]="['/consumers', id, 'architecture']" routerLinkActive="active" class="side-link">Architecture</a>
+                        <a [routerLink]="['/consumers', id, 'learning']" routerLinkActive="active" class="side-link">Learning</a>
+                        <a [routerLink]="['/office']" [queryParams]="{ consumer: id }" class="side-link" [class.active]="onOffice()">Office 3D</a>
+                    }
+
+                    <p class="side-group">Governance</p>
+
+                    <p class="side-group">System</p>
+                    <a routerLink="/hosts" routerLinkActive="active" class="side-link">Hosts</a>
+                    <a routerLink="/plugins" routerLinkActive="active" class="side-link">Registry</a>
+                </nav>
+                <div class="side-foot">
+                    <span class="side-foot-title">ESO sidecar</span>
+                    <span class="side-foot-text">Config · evidence · audit</span>
+                </div>
+            </aside>
+            <main id="eso-main" class="eso-content" [class.eso-content-observatory]="onObservatory()" role="main" tabindex="-1">
+                <router-outlet></router-outlet>
+            </main>
+        </div>
+        @if (paletteOpen()) {
+            <div class="palette-backdrop" (click)="paletteOpen.set(false)">
+                <section class="palette" role="dialog" aria-modal="true" aria-label="Command palette" (click)="$event.stopPropagation()">
+                    <input class="palette-input" autofocus type="search" placeholder="Search pages or consumers…" [value]="paletteQuery()" (input)="paletteQuery.set($any($event.target).value)" (keydown.escape)="paletteOpen.set(false)" aria-label="Search pages or consumers">
+                    <div class="palette-results">
+                        @for (item of paletteResults(); track item.path) {
+                            <button type="button" class="palette-item" (click)="go(item.path)">
+                                <span>{{ item.label }}</span><small>{{ item.group }}</small>
+                            </button>
+                        }
+                        @if (paletteResults().length === 0) { <p class="palette-empty">No matching page.</p> }
+                    </div>
+                    <footer class="palette-foot">Enter to open · Esc to close</footer>
+                </section>
+            </div>
+        }
+    </div>
+} @else {
+    <router-outlet></router-outlet>
+}

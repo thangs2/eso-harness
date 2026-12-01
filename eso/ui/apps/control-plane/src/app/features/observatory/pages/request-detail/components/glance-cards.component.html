@@ -1,0 +1,230 @@
+<section class="glance-grid top-grid" aria-label="Request at a glance">
+    <section class="verdict-hero" [attr.data-level]="verdict()?.level || 'unknown'" aria-label="Turn verdict (Q1)">
+        <header class="panel-head">
+            <div class="card-head-main"><span class="icon-chip verdict-chip" aria-hidden="true">◈</span><div><p class="eyebrow">Q1 Verdict</p><h2>Turn verdict</h2></div></div>
+            <div class="card-actions">
+                <eso-section-hint [summary]="hintVerdict.summary" [items]="hintVerdict.items" />
+                <button type="button" class="mini-btn" (click)="guide.open()">Full explanation</button>
+                @if (verdict(); as v) { <span class="verdict-level-badge" [class]="'level-' + v.level">{{ v.level }}</span> }
+            </div>
+        </header>
+        @if (verdict(); as v) {
+            <p class="verdict-meaning">{{ levelMeaning(v) }}</p>
+            <div class="score-row">
+                <div class="score-track" aria-hidden="true"><span class="score-fill" [attr.data-level]="v.level" [style.width.%]="v.score"></span></div>
+                <p class="score-caption"><strong>{{ v.score }}</strong><span>/100 evidence score</span><small>{{ scoreFormula(v) }}</small></p>
+            </div>
+            <div class="score-ledger" aria-label="How the evidence score is calculated">
+                <div class="ledger-row"><span class="ledger-op">Start</span><span class="ledger-val">100</span><span class="ledger-why">all four trace proof checks present</span></div>
+                @for (gap of v.gaps.slice(0, 5); track gap.code + ':' + $index) {
+                    <div class="ledger-row negative"><span class="ledger-op">−25</span><span class="ledger-val">{{ gap.code }}</span><span class="ledger-why">{{ gap.what }}</span></div>
+                }
+                @if (v.gaps.length > 5) {
+                    <div class="ledger-row more"><span class="ledger-op">…</span><span class="ledger-val">+{{ v.gaps.length - 5 }} more</span><span class="ledger-why">{{ v.gaps.length - 5 }} additional gap(s) listed in Verdict &amp; gaps tab</span></div>
+                }
+                <div class="ledger-row total"><span class="ledger-op">=</span><span class="ledger-val">{{ v.score }}</span><span class="ledger-why">{{ proofsPresent(v) }}/{{ PROOF_TOTAL }} trace proofs present@if (extraJudgmentGaps(v).length) { · {{ extraJudgmentGaps(v).length }} judgment gap(s) }</span></div>
+            </div>
+            <p class="score-impact">{{ scoreImpact(v) }}</p>
+            <div class="gap-row">
+                <span class="gap-label">Gaps</span>
+                @for (gap of v.gaps.slice(0, 3); track gap.code + ':' + $index) {
+                    <span class="gap-chip" [title]="gap.what + ' — ' + gap.consequence">{{ gap.code }}</span>
+                } @empty {
+                    <span class="gap-none">none recorded</span>
+                }
+                @if (v.gaps.length > 3) { <span class="gap-more">+{{ v.gaps.length - 3 }}</span> }
+            </div>
+            <dl class="verdict-facts">
+                <div><dt>Basis</dt><dd>{{ v.basis }}</dd></div>
+                <div><dt>Actor</dt><dd>{{ actorLine(v.actor) }}</dd></div>
+                <div><dt>Computed</dt><dd>{{ relative(v.computedAt) }} · ESO adjudication of the host claim</dd></div>
+            </dl>
+            @if (v.gaps.length) {
+                <p class="verdict-consequence">{{ v.gaps[0].consequence }}</p>
+            }
+        } @else {
+            <div class="verdict-figures"><span class="verdict-level-badge level-unknown">not returned</span></div>
+            <p class="verdict-basis">The API response for this request carried no verdict.</p>
+        }
+    </section>
+
+    <section class="effectiveness" aria-label="Orchestration effectiveness (pipeline v2)">
+        <header class="panel-head">
+            <div class="card-head-main"><span class="icon-chip effectiveness-chip" aria-hidden="true">◱</span><div><p class="eyebrow">Pipeline v2</p><h2>Orchestration effectiveness</h2></div></div>
+            <div class="card-actions">
+                <eso-section-hint [summary]="hintEffectiveness.summary" [items]="hintEffectiveness.items" />
+                <span class="badge muted">backend tally</span>
+            </div>
+        </header>
+        @if (effectiveness(); as e) {
+            <div class="kpi-strip">
+                <div class="kpi-tile"><span>Pipeline steps evidenced</span><strong>{{ countOrDash(e.stepsWithEvidence) }}/{{ countOrDash(e.stepsTotal) }}</strong></div>
+                <div class="kpi-tile"><span>Roles &amp; workers</span><strong>{{ countOrDash(e.rolesObserved) }}/{{ countOrDash(e.rolesAssigned) }} roles</strong><small>{{ countOrDash(e.workersObserved) }}/{{ countOrDash(e.workersTotal) }} workers</small></div>
+                <div class="kpi-tile"><span>Failures</span><strong>{{ countOrDash(e.failures) }}</strong></div>
+                <div class="kpi-tile"><span>Duration</span><strong>{{ humanDuration(e.durationMs) }}</strong></div>
+                <div class="kpi-tile"><span>Write gate checked</span><strong>{{ yesNo(e.writeGateChecked) }}</strong></div>
+                <div class="kpi-tile"><span>Receipt sealed</span><strong>{{ yesNo(e.receiptSealed) }}</strong></div>
+                <div class="kpi-tile"><span>Gaps</span><strong>{{ countOrDash(e.gaps) }}</strong></div>
+            </div>
+        } @else {
+            <p class="hint">No effectiveness data for this request</p>
+        }
+        @if (signals(); as s) {
+            <div class="host-signals" aria-label="Host signals (P6c)">
+                <header class="host-signals-head">
+                    <div class="card-head-main"><span class="icon-chip signals-chip" aria-hidden="true">◉</span><div><p class="eyebrow">Host-reported</p><h2>Host signals</h2></div></div>
+                    <span class="badge muted">not inferred by ESO</span>
+                </header>
+                <div class="signal-strip">
+                    <div class="signal-tile"><span>Preflight</span><strong>{{ preflightLabel(s.preflight) }}</strong><small>{{ preflightFingerprint(s.preflight) }}</small></div>
+                    <div class="signal-tile"><span>Recon calls</span><strong>{{ reconLabel(s.recon) }}</strong><small>calls the host reported, per adapter</small></div>
+                    <div class="signal-tile"><span>Brain tier</span><strong>{{ brainTierLabel(s.brainTier) }}</strong><small>tier the host reported</small></div>
+                    <div class="signal-tile"><span>Distill</span><strong>{{ distillLabel(s.distill) }}</strong><small>lessons the host reported</small></div>
+                </div>
+            </div>
+        } @else {
+            <p class="signals-inline" title="No host signal was reported for this turn"><span class="signals-key">Host signals:</span> not reported</p>
+        }
+    </section>
+
+    <section class="panel gate-card" aria-label="Write gate">
+        <header class="panel-head">
+            <div class="card-head-main"><span class="icon-chip gate-chip" aria-hidden="true">⛨</span><div><p class="eyebrow">Scope guard</p><h2>Write gate</h2></div></div>
+            <div class="card-actions">
+                <eso-section-hint [summary]="hintGate.summary" [items]="hintGate.items" />
+                @if (writeGate()) { <button type="button" class="mini-btn" (click)="copyGate()">{{ gateCopied() ? 'Copied' : 'Copy' }}</button> }
+                <span class="gate-badge" [attr.data-state]="writeGate()?.allowed === true ? 'allowed' : writeGate() ? 'blocked' : 'none'">{{ writeGate() ? gateLabel() : 'not recorded' }}</span>
+            </div>
+        </header>
+        @if (writeGate(); as gate) {
+            <p class="gate-meaning">{{ gateMeaning(gate) }}</p>
+            <p class="gate-big" [attr.data-state]="gate.allowed ? 'allowed' : 'blocked'"><span class="status-dot" aria-hidden="true"></span>{{ gate.allowed ? 'allowed' : 'blocked' }}</p>
+            <dl class="gate-facts">
+                <div><dt>Target</dt><dd><code class="gate-target" [title]="gate.target">{{ gate.target }}</code></dd></div>
+                @if (gate.code) { <div><dt>Code</dt><dd><code class="gate-code">{{ gate.code }}</code> <small>{{ gateCodeMeaning(gate.code) }}</small></dd></div> }
+                <div><dt>Decision</dt><dd><code>{{ gate.decisionId }}</code></dd></div>
+                <div><dt>Actor</dt><dd>{{ writeGateActor(gate.actor) || 'no actor recorded' }}</dd></div>
+                <div><dt>At</dt><dd>{{ relative(gate.at) }}</dd></div>
+            </dl>
+        } @else {
+            <p class="gate-meaning">No scope decision was recorded, so write permission for this turn is <strong>unverified — not granted</strong>.</p>
+            <p class="gate-big none">not recorded</p>
+            <p class="gate-action">The host must call <code>POST /consumers/:id/scope/check</code> with a <code>traceId</code> before writing.</p>
+        }
+        <ul class="gate-criteria">
+            <li>target is inside the consumer root</li>
+            <li>target is listed in <code>allowed_files</code></li>
+            <li>the target directory exists</li>
+        </ul>
+    </section>
+
+    <section class="panel tokens" aria-label="Cost">
+        <header class="panel-head">
+            <div class="card-head-main"><span class="icon-chip tokens-chip" aria-hidden="true">◎</span><div><p class="eyebrow">Cost</p><h2>Tokens &amp; model</h2></div></div>
+            <div class="card-actions">
+                <eso-section-hint [summary]="hintCost.summary" [items]="hintCost.items" />
+                <details class="inline-details">
+                    <summary class="mini-btn">Show</summary>
+                    <div class="inline-note">Calls {{ llmCallCount() }} · Tools {{ toolCount() }} · Files {{ fileCount() }}. {{ tokens().estimated ? 'Token counts are estimated chars/4, not provider-reported.' : 'Token counts are read from the recorded metrics.' }}</div>
+                </details>
+                <button type="button" class="mini-btn" (click)="copyTokens()">{{ tokenCopied() ? 'Copied' : 'Copy' }}</button>
+            </div>
+        </header>
+        <!-- One summary block, one row of figures, one share bar. The same number used to be
+             printed three times (Prompt total / Net input / table) across four visually
+             different boxes; each figure now appears exactly once, with the headline first. -->
+        <div class="token-summary">
+            <div class="token-figures">
+                <div class="figure headline">
+                    <span class="figure-label">Prompt</span>
+                    <strong>{{ tokenText(promptTotal()) }}</strong>
+                    <span class="figure-unit">{{ metricsLine() }}</span>
+                </div>
+                <div class="figure">
+                    <span class="figure-label">Net input</span>
+                    <strong>{{ tokenText(tokens().input) }}</strong>
+                    <span class="figure-unit">fresh</span>
+                </div>
+                <div class="figure">
+                    <span class="figure-label">Cache read</span>
+                    <strong [class.missing]="tokens().cacheRead == null">{{ tokenText(tokens().cacheRead) }}</strong>
+                    <span class="figure-unit">{{ tokens().cacheRead == null ? 'not reported' : 'cached' }}</span>
+                </div>
+                <div class="figure">
+                    <span class="figure-label">Output</span>
+                    <strong>{{ tokenText(tokens().output) }}</strong>
+                    <span class="figure-unit">{{ tokens().estimated ? 'estimated' : 'reported' }}</span>
+                </div>
+            </div>
+            <!-- The split only exists when the host reported cache reads; without them there is no
+                 ratio to draw and the bar is omitted rather than shown empty. -->
+            @if (hasTokenRatio()) {
+                <div class="token-split-bar" aria-hidden="true">
+                    <span class="split-fresh" [style.width.%]="gaugePercent(tokens().input)"></span>
+                    <span class="split-cache" [style.width.%]="gaugePercent(tokens().cacheRead)"></span>
+                </div>
+                <p class="token-split-note">
+                    <span class="legend-dot fresh" aria-hidden="true"></span>Net input {{ gaugePercent(tokens().input) }}%
+                    <span class="legend-dot cache" aria-hidden="true"></span>Cache read {{ gaugePercent(tokens().cacheRead) }}%
+                </p>
+            } @else if (promptTotal() != null) {
+                <p class="token-split-note muted-note">Cache reads were not reported by the host, so the prompt total is all net input.</p>
+            }
+        </div>
+        <div class="token-meta">
+            <span><strong>{{ llmCallCount() }}</strong> {{ llmCallCount() === 1 ? 'call' : 'calls' }}</span>
+            <span><strong>{{ toolCount() }}</strong> {{ toolCount() === 1 ? 'tool' : 'tools' }}</span>
+            <span><strong>{{ fileCount() }}</strong> {{ fileCount() === 1 ? 'file' : 'files' }}</span>
+        </div>
+        <!-- Per-worker burn: the totals above are one trace-wide sum, but each worker spends its own
+             tokens. A worker with no reported usage keeps its row and reads "not captured". -->
+        <div class="worker-usage">
+            <p class="worker-usage-title">Per worker <span class="worker-usage-count">{{ workers().length }} active worker{{ workers().length === 1 ? '' : 's' }}@if (uniqueModels().length) { · {{ uniqueModels().length }} model{{ uniqueModels().length === 1 ? '' : 's' }} }</span></p>
+            @if (workers().length) {
+                <table class="worker-table">
+                    <colgroup>
+                        <col class="col-worker" />
+                        <col class="col-model" />
+                        <col class="col-num" />
+                        <col class="col-num" />
+                        <col class="col-num" />
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th scope="col">Worker</th>
+                            <th scope="col">Model</th>
+                            <th scope="col" class="num">Net input</th>
+                            <th scope="col" class="num">Cache read</th>
+                            <th scope="col" class="num">Output</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (worker of workers(); track worker.workerId) {
+                            <tr>
+                                <th scope="row" class="worker-name" [title]="worker.workerId + (worker.model ? ' · ' + worker.model : '')">
+                                    <div class="worker-title-wrap">
+                                        <span class="worker-label-bold">{{ worker.label }}</span>
+                                        @if (worker.label.toLowerCase() !== worker.workerId.toLowerCase()) {
+                                            <small class="worker-id-tag">{{ worker.workerId }}</small>
+                                        }
+                                    </div>
+                                </th>
+                                <td class="worker-model-cell">
+                                    <span class="worker-model-badge" [class.unreported]="missingValue(worker.model)" [title]="worker.model || 'model not captured'">
+                                        {{ worker.model || 'model not captured' }}
+                                    </span>
+                                </td>
+                                <td class="num" [class.missing]="worker.input === null">{{ worker.input === null ? 'not captured' : tokenText(worker.input) }}</td>
+                                <td class="num" [class.missing]="worker.cacheRead === null" [class.cached-highlight]="worker.cacheRead !== null">{{ worker.cacheRead === null ? 'not captured' : tokenText(worker.cacheRead) }}</td>
+                                <td class="num" [class.missing]="worker.output === null">{{ worker.output === null ? 'not captured' : tokenText(worker.output) }}</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            } @else {
+                <p class="hint">No worker was observed for this trace, so there is no per-worker usage to show.</p>
+            }
+        </div>
+    </section>
+</section>
+<eso-verdict-guide #guide [verdict]="verdict()" />

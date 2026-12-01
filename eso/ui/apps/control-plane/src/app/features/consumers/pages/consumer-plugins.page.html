@@ -1,0 +1,123 @@
+<main class="consumer-plugins-page">
+    <header class="page-header">
+        <div><p class="eyebrow">Consumer setup · providers</p><h1>Providers</h1><p class="subtitle">Activate and configure external sources for this consumer. Files remain the default when no provider is selected.</p></div>
+        <div class="actions-row"><button mat-stroked-button type="button" (click)="openRegistry()">Registry</button></div>
+    </header>
+    
+
+    <section class="plugin-summary" aria-label="Provider summary">
+        <div><span>Providers</span><strong>{{ providers().length }}</strong><small>available for this consumer</small></div>
+        <div><span>Enabled</span><strong>{{ enabledCount() }}</strong><small>activated</small></div>
+        <div><span>Healthy</span><strong>{{ healthyCount() }}</strong><small>tested and reachable</small></div>
+        <div><span>Host adapters</span><strong>{{ hostCount() }}</strong><small>managed by Host bindings</small></div>
+    </section>
+
+    @if (error()) { <p class="form-error" role="alert">{{ error() }}</p> }
+
+    <div class="plugin-layout">
+        <aside class="plugin-list">
+            <header><div><p class="eyebrow">Provider registry</p><h2>External sources</h2></div></header>
+            @for (group of groups(); track group.id) {
+                <p class="plugin-group-label">{{ group.label }}</p>
+                @for (plugin of group.plugins; track plugin.id) {
+                    <button type="button" class="plugin-row" [class.active]="selectedId() === plugin.id" (click)="select(plugin)">
+                        <span class="plugin-mark" [attr.data-category]="plugin.category">{{ plugin.label.slice(0, 1) }}</span>
+                        <span class="plugin-copy"><strong>{{ plugin.label }}</strong><small>{{ plugin.capabilities.join(' · ') }}</small></span>
+                        <span class="plugin-state" [class.plugin-state-ok]="pluginStatus(plugin) === 'healthy'" [class.plugin-state-warn]="pluginStatus(plugin) === 'unreachable' || pluginStatus(plugin) === 'needs config'">{{ pluginStatus(plugin) }}</span>
+                    </button>
+                }
+            }
+            <p class="plugin-list-note">Host adapters are not providers. Bind them in <button type="button" class="link-button" (click)="openHosts()">Host bindings</button>.</p>
+        </aside>
+
+        <section class="plugin-config">
+            @if (selected(); as plugin) {
+                <header class="plugin-config-head">
+                    <div class="plugin-identity">
+                        <span class="plugin-mark plugin-mark-lg" [attr.data-category]="plugin.category">{{ plugin.label.slice(0, 1) }}</span>
+                        <div><p class="eyebrow">{{ categoryLabel(plugin.category) }} · {{ plugin.id }}</p><h2>{{ plugin.label }}</h2><p>{{ plugin.description }}</p></div>
+                    </div>
+                    <span class="plugin-state" [class.plugin-state-ok]="pluginStatus(plugin) === 'healthy'" [class.plugin-state-warn]="pluginStatus(plugin) === 'unreachable' || pluginStatus(plugin) === 'needs config'">{{ pluginStatus(plugin) }}</span>
+                </header>
+
+                <div class="plugin-lifecycle" aria-label="Provider lifecycle">
+                    <div class="done"><b>1</b><span>Installed</span><small>v{{ plugin.version }}</small></div>
+                    <div [class.done]="plugin.enabled"><b>2</b><span>Enabled</span><small>{{ plugin.enabled ? 'active' : 'toggle below' }}</small></div>
+                    <div [class.done]="isConfigured(plugin)"><b>3</b><span>Configured</span><small>{{ missingFields(plugin).length ? missingFields(plugin).length + ' required missing' : 'required fields set' }}</small></div>
+                    <div [class.done]="plugin.health === 'healthy'"><b>4</b><span>Healthy</span><small>{{ plugin.health === 'healthy' ? 'connection passed' : 'run test' }}</small></div>
+                </div>
+
+                <div class="plugin-enable-row">
+                    <mat-slide-toggle [ngModel]="plugin.enabled" (ngModelChange)="toggle(plugin, $event)">Enable for this consumer</mat-slide-toggle>
+                    <span class="muted">{{ plugin.enabled ? 'Provider can be selected for its work area.' : 'Provider stays available but is not selected.' }}</span>
+                </div>
+
+                <div class="plugin-fields">
+                    @for (field of properties(); track field.key) {
+                        @if (field.property.secret) {
+                            <mat-form-field appearance="outline"><mat-label>{{ field.property.label }}</mat-label><input matInput [ngModel]="secretValue(field.key)" (ngModelChange)="setSecret(field.key, $event)" [placeholder]="field.property.help || 'env:JIRA_API_TOKEN'"><mat-hint>{{ field.property.help || 'Reference only — never paste the token.' }}</mat-hint></mat-form-field>
+                        } @else if (field.property.enum) {
+                            <mat-form-field appearance="outline"><mat-label>{{ field.property.label }}</mat-label>
+                                <mat-select [ngModel]="fieldValue(field.key)" (ngModelChange)="setField(field.key, $event)">
+                                    @for (option of field.property.enum; track option) { <mat-option [value]="option">{{ option }}</mat-option> }
+                                </mat-select>
+                            </mat-form-field>
+                        } @else {
+                            <mat-form-field appearance="outline"><mat-label>{{ field.property.label }}</mat-label><input matInput [ngModel]="fieldValue(field.key)" (ngModelChange)="setField(field.key, $event)" [placeholder]="fieldPlaceholder(field.key)"></mat-form-field>
+                        }
+                    }
+                </div>
+
+                @if (plugin.id === 'jira') {
+                    <div class="plugin-project-scope">
+                        <div class="plugin-project-head"><div><span class="control-label">Project scope</span><small>Optional. Link one project, all accessible projects, or none.</small></div><button mat-stroked-button type="button" [disabled]="projectsLoading()" (click)="loadProjects()">{{ projectsLoading() ? 'Loading…' : (projects().length ? 'Reload projects' : 'Load projects') }}</button></div>
+                        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="plugin-project-select"><mat-label>Project</mat-label>
+                            <mat-select [ngModel]="fieldValue('projectKey')" (ngModelChange)="setField('projectKey', $event)">
+                                <mat-option value="__none__">None · no Jira project for this consumer</mat-option>
+                                <mat-option value="">All accessible projects</mat-option>
+                                @for (project of projects(); track project.id) { <mat-option [value]="project.key">{{ project.name }} · {{ project.key }}</mat-option> }
+                            </mat-select>
+                        </mat-form-field>
+                        @if (projectsError()) { <p class="form-error">{{ projectErrorLabel(projectsError()) }}</p> } @else if (projects().length) { <small class="muted">{{ projects().length }} projects available</small> @if (!hasMatchingProject()) { <small class="muted">No project named <strong>{{ consumerId }}</strong> among them. Choose a project, All, or None.</small> } }
+                        @if (fieldValue('projectKey') === '__none__') { <small class="muted">No project linked. Work stays in <code>.md</code>; provider configuration is kept for later.</small> }
+                        @if (!projects().length && !projectsError()) { <small class="muted">Save connection details first, then load projects from Jira.</small> }
+                    </div>
+                }
+
+                <div class="plugin-actions">
+                    <button mat-flat-button color="primary" type="button" [disabled]="saving()" (click)="save()">{{ saving() ? 'Saving…' : 'Save configuration' }}</button>
+                    <button mat-stroked-button type="button" [disabled]="saving() || !plugin.enabled" (click)="test()">Test connection</button>
+                    <button mat-stroked-button type="button" [disabled]="saving() || syncing() || !plugin.enabled || fieldValue('projectKey') === '__none__'" (click)="sync()">{{ syncing() ? 'Syncing…' : 'Sync now' }}</button>
+                    @if (plugin.lastCheckedAt) { <span class="muted">checked {{ formatDate(plugin.lastCheckedAt) }}</span> }
+                </div>
+
+                @if (testResult(); as result) {
+                    <div class="plugin-feedback" [class.plugin-feedback-ok]="result.ok" [class.plugin-feedback-warn]="!result.ok">
+                        <strong>{{ result.ok ? 'Connection healthy' : result.reason || 'Connection failed' }}</strong>
+                        <span>{{ result.detail || result.health || '' }}</span>
+                    </div>
+                }
+                @if (syncResult(); as result) {
+                    <div class="plugin-feedback" [class.plugin-feedback-ok]="result.ok" [class.plugin-feedback-warn]="!result.ok">
+                        <strong>{{ result.ok ? result.count + ' records synced' : result.reason || 'Sync failed' }}</strong>
+                        <span>{{ result.ok ? 'External references updated for Knowledge.' : result.detail || '' }}</span>
+                    </div>
+                }
+                @if (syncResult(); as result) {
+                    <div class="plugin-feedback" [class.plugin-feedback-ok]="result.ok" [class.plugin-feedback-warn]="!result.ok">
+                        <strong>{{ result.ok ? result.count + ' records synced' : result.reason || 'Sync failed' }}</strong>
+                        <span>{{ result.ok ? 'Provider records now available for routing.' : result.detail || '' }}</span>
+                    </div>
+                }
+
+                <footer class="plugin-meta">
+                    <span>Plugin <code>{{ plugin.id }}</code></span>
+                    <span>Source <code>{{ plugin.source || 'builtin' }}</code></span>
+                    <span class="plugin-caps">@for (cap of plugin.capabilities; track cap) { <span class="tag">{{ cap }}</span> }</span>
+                </footer>
+            } @else {
+                <p class="muted">Select a provider.</p>
+            }
+        </section>
+    </div>
+</main>

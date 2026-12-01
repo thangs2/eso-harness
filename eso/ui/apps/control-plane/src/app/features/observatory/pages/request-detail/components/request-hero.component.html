@@ -1,0 +1,50 @@
+@if (request(); as request) {
+    <header class="request-hero">
+        <div class="hero-head">
+            <div class="hero-copy">
+                <p class="eyebrow">Prompt request@if (value('flowId') !== '—') {<span class="eyebrow-flow"> · {{ value('flowId') }}</span>}</p>
+                <h1 class="request-query">{{ queryText() }}</h1>
+            </div>
+            <div class="badges hero-badges">
+                @for (item of chips(); track item.label) {
+                    <span class="chip" [class]="'tone-' + item.tone" [attr.title]="item.title">
+                        <span class="chip-dot" aria-hidden="true"></span>
+                        <span class="chip-label">{{ item.label }}</span>
+                        <span class="chip-value">{{ item.value }}</span>
+                    </span>
+                }
+                <eso-section-hint [summary]="hint.summary" [items]="hint.items" />
+            </div>
+        </div>
+        <p class="hero-meta">
+            <span class="meta-fact"><span class="meta-key">Started</span><span class="meta-value">{{ formatAt(request.at) }}</span></span>
+            <span class="meta-fact"><span class="meta-key">Duration</span><span class="meta-value">{{ duration() }}</span></span>
+            <span class="meta-fact" [class.is-unknown]="!request.hostId"><span class="meta-key">Host</span><span class="meta-value">{{ request.hostId || 'not captured' }}</span></span>
+            <span class="meta-fact" [class.is-unknown]="!request.runtimeKey"><span class="meta-key">Runtime</span><span class="meta-value">{{ request.runtimeKey || 'not captured' }}</span></span>
+            <span class="meta-fact" [class.is-unknown]="value('model') === '—'"><span class="meta-key">Model</span><span class="meta-value">{{ value('model') === '—' ? 'not captured' : value('model') }}</span></span>
+            <span class="meta-fact" [class.is-unknown]="actor() === UNKNOWN_ACTOR"><span class="meta-key">Actor</span><span class="meta-value">{{ actor() }}</span></span>
+        </p>
+        <details class="identity-details">
+            <summary class="identity-summary">
+                <span class="identity-title">Identity</span>
+                <code class="identity-locator" [title]="request.observationId">{{ shortId(request.observationId) }}</code>
+                <span class="identity-hint">id · hash · length · flow</span>
+                <span class="chevron" aria-hidden="true">▸</span>
+            </summary>
+            <div class="identity-body">
+                <p class="policy-note">Prompt body is captured at operator request. Content may contain sensitive data and is shown read-only.</p>
+                <dl class="identity-grid">
+                    <div class="identity-cell"><dt>Request ID</dt><dd><code>{{ request.observationId }}</code> <button type="button" class="copy-path" (click)="copyRequestId(request.observationId)" [attr.aria-label]="requestIdCopied() ? 'Request id copied' : 'Copy request id'">{{ requestIdCopied() ? 'copied' : 'copy' }}</button></dd></div>
+                    <div class="identity-cell"><dt>Request hash</dt><dd><code>{{ value('promptHash') !== '—' ? value('promptHash') : value('requestHash') }}</code></dd></div>
+                    <div class="identity-cell"><dt>Request length</dt><dd>{{ value('promptLength') !== '—' ? value('promptLength') : value('requestLength') }} chars</dd></div>
+                    <div class="identity-cell"><dt>Worker</dt><dd>{{ request.workerId || '—' }}</dd></div>
+                    <div class="identity-cell"><dt>Runtime</dt><dd>{{ request.runtimeKey }}</dd></div>
+                    <div class="identity-cell"><dt>Host</dt><dd>{{ request.hostId }}</dd></div>
+                    <div class="identity-cell"><dt>Task type</dt><dd>{{ value('taskType') }}</dd></div>
+                    <div class="identity-cell"><dt>Model / adapter</dt><dd>{{ value('model') }} · {{ value('adapter') }}</dd></div>
+                    <div class="identity-cell"><dt>Flow</dt><dd>{{ value('flowId') }}</dd></div>
+                </dl>
+            </div>
+        </details>
+    </header>
+}
