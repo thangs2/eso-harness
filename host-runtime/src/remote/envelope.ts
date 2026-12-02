@@ -9,7 +9,7 @@
  * cannot smuggle unknown fields into a signed document.
  */
 
-export const ENVELOPE_DOMAIN = 'eso-modeb-v1';
+export const ENVELOPE_DOMAIN = 'eso-modeb-v2';
 export const MAX_PROMPT_CHARS = 200_000;
 export const MIN_REMOTE_SECRET_CHARS = 8;
 export const ADAPTER_NAMES = ['dry', 'cursor', 'agy', 'main-chat'] as const;
@@ -52,6 +52,10 @@ export interface EvidenceRequirements {
 
 export interface JobEnvelope {
     jobId: string;
+    /** Monotonic positive integer dispatch id (required on all v2 envelopes, even without traceId). */
+    dispatchId: number;
+    /** ISO-8601 deadline after which the receiver must reject execution (422 JOB_EXPIRED). */
+    deadlineAt: string;
     /** Chain id shared by all workers in one cross-host flow; jobId stays unique per step. */
     traceId?: string;
     taskType?: string;
@@ -88,6 +92,8 @@ export interface RemoteEvidence {
 
 export interface ResultEnvelope {
     jobId: string;
+    /** Monotonic positive integer dispatch id echoed from the JobEnvelope. */
+    dispatchId: number;
     ok: boolean;
     outcome: RemoteOutcome;
     evidence: RemoteEvidence;
@@ -263,16 +269,32 @@ function validateEvidenceRequirements(value: unknown): EvidenceRequirements {
     return requirements;
 }
 
+function validateDispatchId(value: unknown, label: string): number {
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+        throw new EnvelopeError('ENVELOPE_INVALID', `${label}.dispatchId must be a positive safe integer`);
+    }
+    return value;
+}
+
+function validateIsoTimestamp(record: Record<string, unknown>, key: string, label: string): string {
+    const value = requiredString(record, key, label, 100);
+    if (Number.isNaN(Date.parse(value))) {
+        throw new EnvelopeError('ENVELOPE_INVALID', `${label}.${key} must be an ISO timestamp`);
+    }
+    return value;
+}
+
 export function validateJobEnvelope(value: unknown): JobEnvelope {
     const record = asRecord(value, 'job');
     const prompt = requiredString(record, 'prompt', 'job', MAX_PROMPT_CHARS);
     if (!prompt.trim()) throw new EnvelopeError('ENVELOPE_INVALID', 'job.prompt must not be blank');
-    const createdAt = requiredString(record, 'createdAt', 'job', 100);
-    if (Number.isNaN(Date.parse(createdAt))) {
-        throw new EnvelopeError('ENVELOPE_INVALID', 'job.createdAt must be an ISO timestamp');
-    }
+    const createdAt = validateIsoTimestamp(record, 'createdAt', 'job');
+    const deadlineAt = validateIsoTimestamp(record, 'deadlineAt', 'job');
+    const dispatchId = validateDispatchId(record.dispatchId, 'job');
     const job: JobEnvelope = {
         jobId: requiredString(record, 'jobId', 'job', 200),
+        dispatchId,
+        deadlineAt,
         fromRuntimeKey: runtimeKey(record, 'fromRuntimeKey', 'job'),
         toRuntimeKey: runtimeKey(record, 'toRuntimeKey', 'job'),
         workspaceRef: validateWorkspaceRef(record.workspaceRef),
@@ -335,11 +357,12 @@ export function validateResultEnvelope(value: unknown): ResultEnvelope {
     const errorMessage = optionalString(evidenceRecord, 'errorMessage', 'result.evidence', 1000);
     if (errorMessage) evidence.errorMessage = errorMessage;
 
-    const at = requiredString(record, 'at', 'result', 100);
-    if (Number.isNaN(Date.parse(at))) throw new EnvelopeError('ENVELOPE_INVALID', 'result.at must be an ISO timestamp');
+    const at = validateIsoTimestamp(record, 'at', 'result');
+    const dispatchId = validateDispatchId(record.dispatchId, 'result');
 
     return {
         jobId: requiredString(record, 'jobId', 'result', 200),
+        dispatchId,
         ok: record.ok === true,
         outcome,
         evidence,

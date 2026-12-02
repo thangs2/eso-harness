@@ -77,6 +77,10 @@ export interface DispatchOptions {
     taskType?: string;
     /** Unique per worker step; defaults to traceId for compatibility. */
     jobId?: string;
+    /** Monotonic positive integer dispatch id; defaults to 1 for one-shot dispatch. */
+    dispatchId?: number;
+    /** ISO-8601 deadline; defaults to now + remoteTimeoutMs. */
+    deadlineAt?: string;
     /** ESO fetch seam (snapshot + observations). */
     fetchImpl?: FetchLike;
     /** Remote transport fetch seam (defaults to the real fetch). */
@@ -308,9 +312,14 @@ export async function runDispatch(options: DispatchOptions): Promise<DispatchRep
     const jobId = (options.jobId ?? options.traceId ?? crypto.randomUUID()).trim();
     const traceId = (options.traceId ?? jobId).trim();
     if (!jobId) fail('INVALID_RUNTIME_KEY', 'traceId/jobId must not be empty');
+    const timeoutMs = options.remoteTimeoutMs ?? DEFAULT_DISPATCH_TIMEOUT_MS;
+    const dispatchId = options.dispatchId ?? 1;
+    const deadlineAt = options.deadlineAt ?? new Date(Date.now() + timeoutMs).toISOString();
 
     const job: JobEnvelope = {
         jobId,
+        dispatchId,
+        deadlineAt,
         fromRuntimeKey: options.fromRuntimeKey,
         toRuntimeKey: options.toRuntimeKey,
         workspaceRef,

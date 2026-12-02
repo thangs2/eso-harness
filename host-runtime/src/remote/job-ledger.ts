@@ -1,16 +1,18 @@
 /**
- * Persistent Mode B job ledger (P5).
+ * Persistent Mode B job ledger (P1.2 / D-131).
  *
- * Host B remembers completed jobs so a duplicate `jobId` returns the stored signed result without
- * re-running the worker — even after a restart. Backed by one JSON file with atomic replacement.
+ * Host B remembers in-flight and completed jobs keyed by `(fromRuntimeKey, traceId, dispatchId)`
+ * so:
+ *   - two different dispatches never collide or return stale cached results,
+ *   - concurrent duplicate requests while a job is running return `409 JOB_IN_FLIGHT`,
+ *   - completed jobs return the stored signed result even after the replay window expires.
  *
- * Bound: TTL 24h, max 200 entries (newest win). A corrupt file is moved aside and the ledger
- * starts empty instead of crashing the remote runtime.
+ * Ledger schema v2: v1 or corrupt files are quarantined (`*.corrupt-<ts>`) instead of crashing.
  */
 
 import { existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import type { SignedResultEnvelope } from './envelope';
+import type { JobEnvelope, SignedResultEnvelope } from './envelope';
 import { atomicWriteFile, readTextFile, resolveCacheDir } from '../offline-cache';
 
 export const DEFAULT_LEDGER_TTL_MS = 24 * 60 * 60 * 1000;
@@ -39,25 +41,34 @@ export function resolveLedgerPath(
     return join(resolveCacheDir(cacheDir, env), DEFAULT_LEDGER_FILE_NAME);
 }
 
-interface LedgerEntry {
-    signed: SignedResultEnvelope;
-    at: number;
+/** Canonical composite key `(fromRuntimeKey, traceId, dispatchId)` for Mode B ledger & nonce scope. */
+export function ledgerKey(fromRuntimeKey: string, traceId: string, dispatchId: number): string {
+    return JSON.stringify([fromRuntimeKey, traceId, dispatchId]);
 }
+
+export function jobLedgerKey(job: Pick<JobEnvelope, 'fromRuntimeKey' | 'traceId' | 'jobId' | 'dispatchId'>): string {
+    return ledgerKey(job.fromRuntimeKey, job.traceId ?? job.jobId, job.dispatchId);
+}
+
+export type LedgerEntryState =
+    | { status: 'in_flight'; at: number }
+    | { status: 'completed'; signed: SignedResultEnvelope; at: number };
 
 interface LedgerFile {
-    ledgerVersion: 1;
-    entries: Record<string, LedgerEntry>;
+    ledgerVersion: 2;
+    entries: Record<string, LedgerEntryState>;
 }
 
-const LEDGER_VERSION = 1;
+const LEDGER_VERSION = 2;
 
-function isEntry(value: unknown, jobId: string): value is LedgerEntry {
+function isCompletedEntry(value: unknown): value is { status: 'completed'; signed: SignedResultEnvelope; at: number } {
     if (!value || typeof value !== 'object') return false;
     const record = value as Record<string, unknown>;
+    if (record.status !== 'completed') return false;
     const signed = record.signed as Record<string, unknown> | undefined;
     if (!signed || typeof signed.signature !== 'string') return false;
     const envelope = signed.envelope as Record<string, unknown> | undefined;
-    if (!envelope || typeof envelope.jobId !== 'string' || envelope.jobId !== jobId) return false;
+    if (!envelope || typeof envelope.jobId !== 'string') return false;
     return typeof record.at === 'number' && Number.isFinite(record.at);
 }
 
@@ -66,7 +77,7 @@ export class JobLedger {
     readonly ttlMs: number;
     readonly maxEntries: number;
     private readonly nowImpl: () => number;
-    private entries = new Map<string, LedgerEntry>();
+    private entries = new Map<string, LedgerEntryState>();
 
     constructor(options: JobLedgerOptions = {}) {
         this.filePath = resolveLedgerPath(options.filePath, options.cacheDir);
@@ -76,19 +87,38 @@ export class JobLedger {
         this.load();
     }
 
-    get(jobId: string): SignedResultEnvelope | null {
-        const entry = this.entries.get(jobId);
+    getState(key: string): LedgerEntryState | null {
+        const entry = this.entries.get(key);
         if (!entry) return null;
-        if (this.nowImpl() - entry.at > this.ttlMs) {
-            this.entries.delete(jobId);
+        // TTL applies to completions only: an in_flight entry blocks a concurrent duplicate until the job ends.
+        if (entry.status !== 'in_flight' && this.nowImpl() - entry.at > this.ttlMs) {
+            this.entries.delete(key);
             this.persist();
             return null;
         }
-        return entry.signed;
+        return entry;
     }
 
-    set(jobId: string, signed: SignedResultEnvelope): void {
-        this.entries.set(jobId, { signed, at: this.nowImpl() });
+    get(key: string): SignedResultEnvelope | null {
+        const entry = this.getState(key);
+        return entry?.status === 'completed' ? entry.signed : null;
+    }
+
+    /** Marks a key as in_flight before execution; returns false if already in_flight or completed. */
+    markInFlight(key: string): boolean {
+        const existing = this.getState(key);
+        if (existing) return false;
+        this.entries.set(key, { status: 'in_flight', at: this.nowImpl() });
+        return true;
+    }
+
+    clearInFlight(key: string): void {
+        const existing = this.entries.get(key);
+        if (existing?.status === 'in_flight') this.entries.delete(key);
+    }
+
+    set(key: string, signed: SignedResultEnvelope): void {
+        this.entries.set(key, { status: 'completed', signed, at: this.nowImpl() });
         this.prune();
         this.persist();
     }
@@ -100,12 +130,18 @@ export class JobLedger {
 
     private prune(): void {
         const now = this.nowImpl();
-        for (const [jobId, entry] of this.entries) {
-            if (now - entry.at > this.ttlMs) this.entries.delete(jobId);
+        for (const [key, entry] of this.entries) {
+            if (entry.status !== 'in_flight' && now - entry.at > this.ttlMs) this.entries.delete(key);
         }
         if (this.entries.size <= this.maxEntries) return;
-        const newestFirst = [...this.entries.entries()].sort((left, right) => right[1].at - left[1].at);
-        this.entries = new Map(newestFirst.slice(0, this.maxEntries));
+        // Evict oldest completions only; live in_flight jobs are kept even if that leaves the map over the cap.
+        const oldestCompletionsFirst = [...this.entries.entries()]
+            .filter(([, entry]) => entry.status !== 'in_flight')
+            .sort((left, right) => left[1].at - right[1].at);
+        for (const [key] of oldestCompletionsFirst) {
+            if (this.entries.size <= this.maxEntries) break;
+            this.entries.delete(key);
+        }
     }
 
     private load(): void {
@@ -123,8 +159,8 @@ export class JobLedger {
             this.quarantineCorrupt('unsupported ledger shape');
             return;
         }
-        for (const [jobId, entry] of Object.entries(parsed.entries)) {
-            if (isEntry(entry, jobId)) this.entries.set(jobId, entry);
+        for (const [key, entry] of Object.entries(parsed.entries)) {
+            if (isCompletedEntry(entry)) this.entries.set(key, entry);
         }
         this.prune();
     }
@@ -140,7 +176,11 @@ export class JobLedger {
     }
 
     private persist(): void {
-        const file: LedgerFile = { ledgerVersion: LEDGER_VERSION, entries: Object.fromEntries(this.entries) };
+        const completed: Record<string, LedgerEntryState> = {};
+        for (const [key, entry] of this.entries) {
+            if (entry.status === 'completed') completed[key] = entry;
+        }
+        const file: LedgerFile = { ledgerVersion: LEDGER_VERSION, entries: completed };
         atomicWriteFile(this.filePath, JSON.stringify(file));
     }
 }

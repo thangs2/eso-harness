@@ -7,10 +7,26 @@
  *   - optional branch/commit must match the actual checkout (git rev-parse).
  */
 
-import { existsSync, realpathSync, statSync } from 'node:fs';
-import { isAbsolute, resolve, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import type { WorkspaceRef } from './envelope';
+import { resolveCacheDir } from '../offline-cache';
 import { sanitizeChildEnv, spawnProcess } from '../adapters/types';
+
+/**
+ * `node:crypto` surface used here (`createHash`). The package has zero npm dependencies — no
+ * `@types/node` — so `shims.d.ts` covers `node:fs`/`node:os`/`node:path`, and this module declares
+ * only the small crypto slice it needs, matching the `answer-collector.ts` pattern.
+ */
+interface NodeCryptoHash {
+    update(data: string): NodeCryptoHash;
+    digest(encoding: 'hex'): string;
+}
+interface NodeCryptoModule {
+    createHash(algorithm: string): NodeCryptoHash;
+}
+const nodeCrypto = (await import('node:crypto' as string)) as NodeCryptoModule;
 
 export type WorkspaceErrorCode =
     | 'WORKSPACE_INVALID'
@@ -162,5 +178,172 @@ export async function validateWorkspace(
         realpath,
         commit: actualCommit,
         branch: actualBranch,
+    };
+}
+
+export const DEFAULT_WS_LOCK_TTL_MS = 15 * 60 * 1000;
+/**
+ * Floor for the lock TTL. The caller (`server.ts`) passes `policy.timeoutMs`, which comes from a
+ * signed but caller-chosen envelope and may be as low as 1ms; a job can run `maxSteps` steps, so a
+ * short TTL could expire mid-run and let a second job in. The clamp lives here, so it is safe no
+ * matter what the caller passes.
+ */
+export const MIN_WS_LOCK_TTL_MS = 5 * 60 * 1000;
+/** Ceiling so a stale lock still self-heals even if the owner host died. */
+export const MAX_WS_LOCK_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Clamp a requested lock TTL into `[MIN_WS_LOCK_TTL_MS, MAX_WS_LOCK_TTL_MS]`. */
+export function clampLockTtlMs(requested?: number): number {
+    const value =
+        typeof requested === 'number' && Number.isFinite(requested) && requested > 0
+            ? requested
+            : DEFAULT_WS_LOCK_TTL_MS;
+    return Math.min(Math.max(value, MIN_WS_LOCK_TTL_MS), MAX_WS_LOCK_TTL_MS);
+}
+
+export interface WorkspaceLockOptions {
+    ttlMs?: number;
+    nowImpl?: () => number;
+    pid?: number;
+    host?: string;
+    isPidAliveImpl?: (pid: number) => boolean;
+    /** Explicit lock directory (tests); otherwise `<cacheDir>/ws-locks`. */
+    lockDir?: string;
+    /** Cache root for `resolveCacheDir`; otherwise ESO_CONFIG_CACHE_DIR / <consumer>/.harness/runtime. */
+    cacheDir?: string;
+    env?: Record<string, string | undefined>;
+}
+
+export type WorkspaceLockResult =
+    | { ok: true; lockPath: string; release: () => void }
+    | { ok: false; code: 'WORKSPACE_BUSY'; reason: string; lockPath: string };
+
+interface WorkspaceLockRecord {
+    token: string;
+    pid: number;
+    host: string;
+    acquiredAt: number;
+    ttlMs: number;
+}
+
+function defaultIsPidAlive(pid: number): boolean {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        const code = (error as { code?: string })?.code;
+        return code === 'EPERM';
+    }
+}
+
+function readLockRecord(lockPath: string): WorkspaceLockRecord | null {
+    try {
+        const raw = readFileSync(lockPath, 'utf8');
+        // A 0-byte record is a lock still being written (wx-then-write), not an expired one.
+        if (!raw.trim()) return null;
+        const parsed = JSON.parse(raw) as Partial<WorkspaceLockRecord>;
+        if (!parsed || typeof parsed.token !== 'string' || typeof parsed.acquiredAt !== 'number') return null;
+        return {
+            token: parsed.token,
+            pid: typeof parsed.pid === 'number' ? parsed.pid : -1,
+            host: typeof parsed.host === 'string' ? parsed.host : '',
+            acquiredAt: parsed.acquiredAt,
+            ttlMs: typeof parsed.ttlMs === 'number' && parsed.ttlMs > 0 ? parsed.ttlMs : DEFAULT_WS_LOCK_TTL_MS,
+        };
+    } catch {
+        return null;
+    }
+}
+
+function resolveLockDir(options: WorkspaceLockOptions): string {
+    const explicitDir = (options.lockDir ?? '').trim();
+    if (explicitDir) return explicitDir;
+    return join(resolveCacheDir(options.cacheDir, options.env), 'ws-locks');
+}
+
+/** Lock file stem: `sha256(realpath)` — every alias of one repo maps to the same name. */
+function lockFileName(workspacePath: string): string {
+    const real = realpathSync(workspacePath);
+    return nodeCrypto.createHash('sha256').update(real).digest('hex');
+}
+
+/**
+ * Host-local lock path for a workspace: `<cacheDir>/ws-locks/<sha256(realpath)>.lock`.
+ * The lock is keyed on the realpath (so symlink aliases to one repo contend) but never written
+ * inside the target consumer repo — a worker's `git clean -fdx` must not delete its own lock.
+ */
+export function resolveWorkspaceLockPath(
+    workspacePath: string,
+    options: WorkspaceLockOptions = {},
+): string {
+    return join(resolveLockDir(options), `${lockFileName(workspacePath)}.lock`);
+}
+
+/**
+ * Exclusive per-workspace lock at `<cacheDir>/ws-locks/<sha256(realpath)>.lock` (P1.4).
+ * Resolves symlinks via `realpathSync` so aliases to the same repo contend on one lock.
+ * The TTL is clamped (`clampLockTtlMs`) so a caller-chosen `policy.timeoutMs` cannot expire a
+ * lock mid-run. Nothing is ever created inside the workspace.
+ */
+export function acquireWorkspaceLock(
+    workspacePath: string,
+    options: WorkspaceLockOptions = {},
+): WorkspaceLockResult {
+    const dir = resolveLockDir(options);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const lockPath = join(dir, `${lockFileName(workspacePath)}.lock`);
+    const nowImpl = options.nowImpl ?? (() => Date.now());
+    const ttlMs = clampLockTtlMs(options.ttlMs);
+    const pid = options.pid ?? process.pid;
+    const host = options.host ?? hostname();
+    const isPidAlive = options.isPidAliveImpl ?? defaultIsPidAlive;
+    const token = crypto.randomUUID();
+    const record: WorkspaceLockRecord = { token, pid, host, acquiredAt: nowImpl(), ttlMs };
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+            writeFileSync(lockPath, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+            return {
+                ok: true,
+                lockPath,
+                release: () => {
+                    try {
+                        const current = readLockRecord(lockPath);
+                        if (current && current.token === token) unlinkSync(lockPath);
+                    } catch {
+                        // Lock already removed or replaced.
+                    }
+                },
+            };
+        } catch (error) {
+            const code = (error as { code?: string })?.code;
+            if (code !== 'EEXIST') throw error;
+            const existing = readLockRecord(lockPath);
+            const now = nowImpl();
+            const expired = !existing || now - existing.acquiredAt > existing.ttlMs;
+            const deadOwner = Boolean(existing && existing.host === host && !isPidAlive(existing.pid));
+            if (expired || deadOwner) {
+                try {
+                    unlinkSync(lockPath);
+                } catch {
+                    // Another process may have already reclaimed it.
+                }
+                continue;
+            }
+            return {
+                ok: false,
+                code: 'WORKSPACE_BUSY',
+                reason: `workspace is locked by pid=${existing.pid} host=${existing.host}`,
+                lockPath,
+            };
+        }
+    }
+
+    return {
+        ok: false,
+        code: 'WORKSPACE_BUSY',
+        reason: 'workspace lock contention',
+        lockPath,
     };
 }

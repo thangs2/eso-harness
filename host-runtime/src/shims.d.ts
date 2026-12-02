@@ -11,6 +11,7 @@ declare const process: {
     env: Record<string, string | undefined>;
     exitCode: number | undefined;
     pid: number;
+    kill(pid: number, signal?: number | string): true;
     cwd(): string;
     exit(code?: number): never;
     platform: string;
@@ -63,7 +64,7 @@ declare module 'node:fs' {
     export function writeFileSync(
         path: string,
         data: string,
-        options?: 'utf8' | { encoding?: 'utf8'; mode?: number },
+        options?: 'utf8' | { encoding?: 'utf8'; mode?: number; flag?: string },
     ): void;
     export function appendFileSync(
         path: string,
@@ -78,7 +79,15 @@ declare module 'node:fs' {
     export function mkdtempSync(prefix: string): string;
     export function mkdirSync(path: string, options?: { recursive?: boolean; mode?: number }): string | undefined;
     export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
+    export function unlinkSync(path: string): void;
+    export function symlinkSync(target: string, path: string): void;
 }
+
+declare module 'node:os' {
+    export function hostname(): string;
+}
+
+declare module '*.mjs';
 
 declare module 'node:path' {
     export const sep: string;

@@ -93,6 +93,8 @@ export interface ParsedDispatchOptions {
     workspaceCommit?: string;
     traceId?: string;
     jobId?: string;
+    dispatchId?: number;
+    deadlineAt?: string;
     taskType?: string;
     offline: boolean;
     repromptEvidence?: boolean;
@@ -327,6 +329,8 @@ const VALUE_FLAGS = new Set([
     '--mtls-cert',
     '--mtls-key',
     '--job-id',
+    '--dispatch-id',
+    '--deadline-at',
     '--task-type',
     '--target',
     '--access',
@@ -372,6 +376,8 @@ const FLAG_KEYS: Record<string, string> = {
     '--mtls-cert': 'mtlsCert',
     '--mtls-key': 'mtlsKey',
     '--job-id': 'jobId',
+    '--dispatch-id': 'dispatchId',
+    '--deadline-at': 'deadlineAt',
     '--task-type': 'taskType',
     '--target': 'target',
     '--access': 'access',
@@ -624,6 +630,11 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
         if (raw.values.workspaceCommit) options.workspaceCommit = raw.values.workspaceCommit;
         if (raw.values.traceId) options.traceId = raw.values.traceId;
         if (raw.values.jobId) options.jobId = raw.values.jobId;
+        if (raw.values.dispatchId) options.dispatchId = parsePositiveInt('--dispatch-id', raw.values.dispatchId);
+        if (raw.values.deadlineAt) {
+            if (Number.isNaN(Date.parse(raw.values.deadlineAt))) throw new CliUsageError('--deadline-at must be an ISO timestamp');
+            options.deadlineAt = raw.values.deadlineAt;
+        }
         if (raw.values.taskType) options.taskType = raw.values.taskType;
         if (raw.values.cacheDir) options.cacheDir = raw.values.cacheDir;
         if (raw.values.bufferDir) options.bufferDir = raw.values.bufferDir;
@@ -744,6 +755,8 @@ export function toDispatchOptions(parsed: ParsedDispatchOptions, log?: (line: st
     if (parsed.workspaceCommit) options.workspaceCommit = parsed.workspaceCommit;
     if (parsed.traceId) options.traceId = parsed.traceId;
     if (parsed.jobId) options.jobId = parsed.jobId;
+    if (parsed.dispatchId !== undefined) options.dispatchId = parsed.dispatchId;
+    if (parsed.deadlineAt) options.deadlineAt = parsed.deadlineAt;
     if (parsed.taskType) options.taskType = parsed.taskType;
     if (parsed.cacheDir) options.cacheDir = parsed.cacheDir;
     if (parsed.bufferDir) options.bufferDir = parsed.bufferDir;

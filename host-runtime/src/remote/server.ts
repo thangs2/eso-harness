@@ -20,8 +20,8 @@ import { readFileSync } from 'node:fs';
 
 import { constantTimeEqual, createNonce, EnvelopeError, signResult, verifyJobSignature } from './envelope';
 import type { JobEnvelope, ResultEnvelope, SignedResultEnvelope } from './envelope';
-import { JobLedger, resolveLedgerPath } from './job-ledger';
-import { validateWorkspace } from './workspace';
+import { JobLedger, jobLedgerKey, resolveLedgerPath } from './job-ledger';
+import { acquireWorkspaceLock, validateWorkspace } from './workspace';
 import { runEntrypoint } from '../entrypoint';
 import type { AdapterName, HostAdapter } from '../adapters/types';
 import type { FetchLike } from '../config-client';
@@ -101,12 +101,8 @@ function checkAuth(request: Request, secret: string): Response | null {
     return null;
 }
 
-function ledgerGet(deps: RemoteServerDeps, jobId: string): SignedResultEnvelope | null {
-    return deps.ledger.get(jobId);
-}
-
-function ledgerSet(deps: RemoteServerDeps, jobId: string, signed: SignedResultEnvelope): void {
-    deps.ledger.set(jobId, signed);
+function ledgerSet(deps: RemoteServerDeps, key: string, signed: SignedResultEnvelope): void {
+    deps.ledger.set(key, signed);
 }
 
 function resultFromReport(
@@ -133,6 +129,7 @@ function resultFromReport(
     if (step?.warning) evidence.errorCode = step.warning;
     return {
         jobId: job.jobId,
+        dispatchId: job.dispatchId,
         ok: report.ok && outcome === 'PASS',
         outcome,
         evidence,
@@ -204,65 +201,128 @@ async function handleJob(request: Request, deps: RemoteServerDeps): Promise<Resp
         });
     }
 
-    const cached = ledgerGet(deps, job.jobId);
-    if (cached) {
-        log(`[remote] replay job=${job.jobId} (ledger result)`);
-        return json(200, cached);
+    const key = jobLedgerKey(job);
+    const ledgerState = deps.ledger.getState(key);
+    if (ledgerState?.status === 'completed') {
+        log(`[remote] replay job=${job.jobId} dispatch=${job.dispatchId} (ledger result)`);
+        return json(200, ledgerState.signed);
+    }
+    if (ledgerState?.status === 'in_flight') {
+        log(`[remote] job=${job.jobId} dispatch=${job.dispatchId} rejected: in flight`);
+        return json(409, { code: 'JOB_IN_FLIGHT', message: 'job is already in flight' });
+    }
+
+    const now = Date.now();
+    const deadlineMs = Date.parse(job.deadlineAt);
+    if (!Number.isFinite(deadlineMs) || now >= deadlineMs) {
+        log(`[remote] job=${job.jobId} dispatch=${job.dispatchId} expired at deadlineAt=${job.deadlineAt}`);
+        return json(422, { code: 'JOB_EXPIRED', message: 'job deadlineAt has passed' });
     }
 
     const replayWindowMs = options.replayWindowMs ?? 5 * 60_000;
     const createdAt = Date.parse(String((job as any).createdAt ?? ''));
-    if (!Number.isFinite(createdAt) || Math.abs(Date.now() - createdAt) > replayWindowMs) {
+    if (!Number.isFinite(createdAt) || Math.abs(now - createdAt) > replayWindowMs) {
         return json(422, { code: 'JOB_EXPIRED', message: 'job timestamp is outside the replay window' });
     }
-    const now = Date.now();
     for (const [nonce, seenAt] of deps.nonces) if (now - seenAt > replayWindowMs) deps.nonces.delete(nonce);
     if (deps.nonces.has(job.nonce)) {
         return json(409, { code: 'JOB_REPLAY', message: 'job nonce already used' });
     }
+    // The nonce exists to stop replay of a COMPLETED job; it must not punish a rejected attempt.
+    // It is therefore committed only after admission (lock held + in-flight marked), never before
+    // the lock is taken, and it is rolled back whenever the admitted attempt does not complete so
+    // the caller's legitimate retry of the same signed envelope is accepted.
+    const lock = acquireWorkspaceLock(workspace.realpath, { ttlMs: job.policy.timeoutMs });
+    if (!lock.ok) {
+        log(`[remote] job=${job.jobId} workspace busy: ${lock.reason}`);
+        return json(409, { code: lock.code, message: lock.reason });
+    }
+    if (!deps.ledger.markInFlight(key)) {
+        lock.release();
+        return json(409, { code: 'JOB_IN_FLIGHT', message: 'job is already in flight' });
+    }
+
+    // Committed: this attempt owns the nonce from here until it either completes (ledger `set`)
+    // or is rolled back by the catch below.
     deps.nonces.set(job.nonce, now);
 
     log(
-        `[remote] job=${job.jobId} from=${job.fromRuntimeKey} worker=${job.workerId} ` +
+        `[remote] job=${job.jobId} dispatch=${job.dispatchId} from=${job.fromRuntimeKey} worker=${job.workerId} ` +
             `workspace=${workspace.realpath} adapter=${job.policy.adapter}${job.policy.dryRun ? ' dry-run' : ''}`,
     );
 
-    let report: Awaited<ReturnType<typeof runEntrypoint>>;
+    // ONE admitted section: run, build the result, sign it and commit it to the ledger. Any failure
+    // in here (run, result validation, signing, ledger write) must release the lock and roll the
+    // admission back, otherwise the key stays `in_flight` and every retry gets 409 JOB_IN_FLIGHT
+    // until the ledger TTL expires.
     try {
-        report = await runEntrypoint({
-            baseUrl: options.esoBaseUrl,
-            authToken: options.hostToken,
-            authKind: 'host',
-            consumer: options.consumer,
-            runtimeKey: options.runtimeKey,
-            prompt: job.prompt,
-            flowId: job.flowId,
-            workerId: job.workerId,
-            adapter: job.policy.adapter as AdapterName,
-            dryRun: job.policy.dryRun,
-            model: job.policy.model,
-            maxSteps: job.policy.maxSteps ?? 1,
-            timeoutMs: job.policy.timeoutMs,
-            cwd: workspace.realpath,
-            traceId: job.traceId ?? job.jobId,
-            taskType: job.taskType,
-            executionMode: 'B',
-            fetchImpl: options.fetchImpl,
-            sleepImpl: options.sleepImpl,
-            adapterOverride: options.adapterOverride,
-            log: (line) => log(`[remote] ${line}`),
-        });
-    } catch (error) {
-        const code = typeof (error as { code?: unknown })?.code === 'string' ? String((error as { code: string }).code) : 'REMOTE_RUN_FAILED';
-        log(`[remote] job=${job.jobId} run failed: ${code}`);
-        return json(502, { code, message: 'remote run failed' });
-    }
+        let report: Awaited<ReturnType<typeof runEntrypoint>>;
+        try {
+            report = await runEntrypoint({
+                baseUrl: options.esoBaseUrl,
+                authToken: options.hostToken,
+                authKind: 'host',
+                consumer: options.consumer,
+                runtimeKey: options.runtimeKey,
+                prompt: job.prompt,
+                flowId: job.flowId,
+                workerId: job.workerId,
+                adapter: job.policy.adapter as AdapterName,
+                dryRun: job.policy.dryRun,
+                model: job.policy.model,
+                maxSteps: job.policy.maxSteps ?? 1,
+                timeoutMs: job.policy.timeoutMs,
+                cwd: workspace.realpath,
+                traceId: job.traceId ?? job.jobId,
+                taskType: job.taskType,
+                executionMode: 'B',
+                fetchImpl: options.fetchImpl,
+                sleepImpl: options.sleepImpl,
+                adapterOverride: options.adapterOverride,
+                log: (line) => log(`[remote] ${line}`),
+            });
+        } catch (error) {
+            // Run failure: the job did not complete, so roll the admission back in the outer catch.
+            const code = errorCodeOf(error) ?? 'REMOTE_RUN_FAILED';
+            log(`[remote] job=${job.jobId} run failed: ${code}`);
+            const failure = Object.assign(new Error('remote run failed'), { code, status: 502 });
+            throw failure;
+        }
 
-    const result = resultFromReport(job, options.runtimeKey, report);
-    const signed = await signResult(result, options.secret);
-    ledgerSet(deps, job.jobId, signed);
-    log(`[remote] job=${job.jobId} outcome=${result.outcome} observation=${result.observationId ?? 'none'}`);
-    return json(200, signed);
+        const result = resultFromReport(job, options.runtimeKey, report);
+        const signed = await signResult(result, options.secret);
+        ledgerSet(deps, key, signed);
+        // The job is now COMPLETED and its result is in the ledger: that is exactly the state the
+        // nonce exists to protect, so it stays recorded on this path. Nothing here deletes it.
+        log(`[remote] job=${job.jobId} dispatch=${job.dispatchId} outcome=${result.outcome} observation=${result.observationId ?? 'none'}`);
+        return json(200, signed);
+    } catch (error) {
+        // The job did not complete: roll the admission back so the caller's retry of the same signed
+        // envelope is decided on its own merits instead of a stale 409/502. The error keeps the code
+        // the failure carries (a run failure or a result validator rejection); an untyped throw stays
+        // a 500 rather than being mislabelled as a run failure.
+        const status = errorStatusOf(error) ?? 500;
+        const code = errorCodeOf(error) ?? 'RESULT_BUILD_FAILED';
+        log(`[remote] job=${job.jobId} admission failed: ${code}`);
+        // `clearInFlight` is a no-op unless the key is still `in_flight`. It must run in `catch`,
+        // never in `finally`: `finally` also runs on the success path, after `set()` already marked
+        // the entry completed, and rolling the nonce back there would re-open replay of a done job.
+        deps.ledger.clearInFlight(key);
+        deps.nonces.delete(job.nonce);
+        return json(status, { code, message: status === 502 ? 'remote run failed' : 'remote result build failed' });
+    } finally {
+        lock.release();
+    }
+}
+
+function errorCodeOf(error: unknown): string | null {
+    const code = (error as { code?: unknown })?.code;
+    return typeof code === 'string' ? code : null;
+}
+
+function errorStatusOf(error: unknown): number | null {
+    const status = (error as { status?: unknown })?.status;
+    return typeof status === 'number' && Number.isInteger(status) ? status : null;
 }
 
 function readTlsMaterial(fileOrPem: string): string {
