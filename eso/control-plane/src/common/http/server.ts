@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 
 import { AuthService, loadAuthConfig, parseAuthorization, type AuthConfig } from '../auth/auth.js';
 import { HostTokenService } from '../auth/host-token.service.js';
+import { MailboxService } from '../../modules/mailbox/mailbox.service.js';
 import { corsHeaders } from '../errors/cors.js';
 import { toErrorResponse } from '../errors/envelope.js';
 import {
@@ -111,6 +112,18 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
             }
         }
     };
+
+    // D-131 — expired mailbox envelopes are removed on a sweep, never on read: `GET /mailbox` must
+    // stay side-effect free, and a message that is only filtered out would accumulate forever.
+    const pruneMailboxes = async (): Promise<void> => {
+        for (const consumer of await store.listConsumers({ status: 'ready' })) {
+            try {
+                await store.pruneMailbox(consumer.id, new Date().toISOString());
+            } catch (error) {
+                console.error(`MAILBOX_RETENTION_FAILED:${consumer.id}:${(error as Error)?.message || error}`);
+            }
+        }
+    };
     for (const consumer of await store.listConsumers({ status: 'ready' })) {
         try {
             await store.ensureKnowledgeSchema(consumer.id);
@@ -132,6 +145,9 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
         const timer = setInterval(() => { void pruneReadyConsumers(); }, 60 * 60 * 1000);
         timer.unref?.();
     }
+    // Mailbox TTL is per message, so its sweep runs regardless of the observation-retention setting.
+    const mailboxTimer = setInterval(() => { void pruneMailboxes(); }, 60 * 60 * 1000);
+    mailboxTimer.unref?.();
     const registration = new RegistrationService(registry, store);
     const query = new RegistryQueryService(store);
     const updates = new UpdateConsumerService(store);
@@ -195,6 +211,8 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     };
     const hostRuntime = new HostRuntimeService(store);
     const hostTokens = new HostTokenService(store);
+    // D-131 — passive mailbox: stores and routes a signed envelope; never opens or verifies it.
+    const mailbox = new MailboxService(store);
     const configSnapshot = new ConfigSnapshotService(store, flowFiles, workerFiles, hostRuntime);
     const observations = new ObservationService(store);
     // ESO-645 (operator ruling 2026-11-29: inject AND enable) — the hybrid now grades real turns.
@@ -1166,6 +1184,65 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     app.get('/api/v1/consumers/:id/observations', { preHandler: requireAuth }, async (request) => {
         const limit = Number((request.query as any)?.limit) || 100;
         return observations.list((request.params as any).id, limit);
+    });
+
+    // D-131 — passive mailbox. ESO stores an envelope the sending host already signed and routes it
+    // by `toRuntimeKey`; it never opens it, never verifies the HMAC (it holds no host secret), never
+    // queues and never advances anything. The receiving host verifies before running.
+    app.post('/api/v1/consumers/:id/mailbox', { preHandler: hostOrOperator }, async (request, reply) => {
+        const result = await mailbox.post((request.params as any).id, request.body || {}, (request as any).actor || {});
+        // 202: the envelope is stored, not delivered — delivery is the receiver's pull.
+        return reply.code(202).send({ msgId: result.message.msgId, created: result.created, message: result.message });
+    });
+
+    app.get('/api/v1/consumers/:id/mailbox', { preHandler: hostOrOperator }, async (request) => {
+        return mailbox.list((request.params as any).id, request.query || {}, (request as any).actor || {});
+    });
+
+    app.post('/api/v1/consumers/:id/mailbox/:msgId/ack', { preHandler: hostOrOperator }, async (request) => {
+        return mailbox.ack((request.params as any).id, (request.params as any).msgId, (request as any).actor || {});
+    });
+
+    // Long-poll stream over the receiver's inbox. ESO holds no "new message" state: the stream
+    // re-reads pending messages like `/observations/stream` does, so nothing here needs a queue.
+    app.get('/api/v1/consumers/:id/mailbox/stream', { preHandler: hostOrOperator }, async (request, reply) => {
+        const id = String((request.params as any).id || '');
+        const query = (request.query as any) || {};
+        const actor = (request as any).actor || {};
+        // Resolve the runtime and its scope once: a bad token must fail before the stream opens.
+        const first = await mailbox.list(id, query, actor);
+        reply.hijack();
+        reply.raw.writeHead(200, {
+            ...corsHeaders(request.headers.origin),
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no',
+        });
+        let closed = false;
+        let timer: ReturnType<typeof setInterval> | null = null;
+        const write = (event: string, data: unknown) => {
+            if (closed) return;
+            reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        };
+        const send = async () => {
+            try {
+                const result = await mailbox.list(id, query, actor);
+                write('snapshot', { items: result.items || [] });
+            } catch (error) {
+                write('error', { message: error instanceof Error ? error.message : String(error) });
+            }
+        };
+        const cleanup = () => {
+            closed = true;
+            if (timer) clearInterval(timer);
+            try { reply.raw.end(); } catch { /* already closed */ }
+        };
+        request.raw.on('close', cleanup);
+        request.raw.on('error', cleanup);
+        write('hello', { consumerId: id, at: new Date().toISOString() });
+        write('snapshot', { items: first.items || [] });
+        timer = setInterval(() => { void send(); }, 1500);
     });
 
     // Read-only request projection: one trace = one request. No execution state.

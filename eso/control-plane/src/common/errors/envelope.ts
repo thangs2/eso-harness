@@ -15,6 +15,10 @@ export const BRD_ERROR_CODES: ReadonlySet<string> = new Set([
     'DATABASE_UNAVAILABLE',
     'NOT_FOUND',
     'OBSERVATION_INVALID',
+    // D-131 passive mailbox: both codes are thrown from real service paths, so AC-16-3 (every
+    // ERROR_STATUS code must be a BRD/06 code) requires them here too.
+    'MAILBOX_INVALID',
+    'MAILBOX_NOT_FOUND',
     // P1 contract: registered in ERROR_STATUS and BRD/06, so the envelope set must know it too.
     'SCHEMA_UNSUPPORTED',
     // P8 pipeline v2: JEV report without confidence ⇒ 422, added to BRD/06 with the contract.

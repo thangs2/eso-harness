@@ -164,6 +164,10 @@ export interface PlatformStore {
     insertObservation(consumerId: string, observation: any): Promise<{ observation: any; created: boolean }>;
     listObservations(consumerId: string, limit?: number): Promise<any[]>;
     pruneObservations(consumerId: string, before: string): Promise<number>;
+    insertMailboxMessage(consumerId: string, message: any): Promise<{ message: any; created: boolean }>;
+    listMailboxMessages(consumerId: string, toRuntimeKey: string, options?: any): Promise<any[]>;
+    ackMailboxMessage(consumerId: string, toRuntimeKey: string, msgId: string): Promise<any | null>;
+    pruneMailbox(consumerId: string, now: string): Promise<number>;
     /**
      * BUG-46: append-only evidence, idempotent by `(origin, evidence_id)`. No update/delete member
      * exists on purpose — AC-19's 405 is a property of the surface, not a route check.
@@ -336,6 +340,8 @@ export class MemoryPlatformStore implements PlatformStore {
     private workerHostPolicies = new Map<string, any>();
     private hostTokens = new Map<string, any>();
     private observations = new Map<string, any[]>();
+    /** D-131 passive mailbox rows, keyed by consumer id. */
+    private mailbox = new Map<string, any[]>();
     private evidence = new Map<string, any[]>();
     private artifacts = new Map<string, Map<string, ConsumerArtifact>>();
     private evidenceSeq = 0;
@@ -754,6 +760,75 @@ export class MemoryPlatformStore implements PlatformStore {
         const rows = this.observations.get(consumerId) ?? [];
         const kept = rows.filter((row) => String(row.received_at) >= String(before));
         this.observations.set(consumerId, kept);
+        return rows.length - kept.length;
+    }
+
+    // D-131 — passive mailbox. Mirrors `BunSqlPlatformStore`: the four-column dedupe decides whether
+    // a re-send is a no-op, and nothing here interprets the envelope.
+    async insertMailboxMessage(consumerId: string, message: any): Promise<{ message: any; created: boolean }> {
+        const rows = this.mailbox.get(consumerId) ?? [];
+        const existing = rows.find((row) =>
+            row.from_runtime_key === message.fromRuntimeKey
+            && row.trace_id === message.traceId
+            && String(row.dispatch_id) === String(message.dispatchId)
+            && row.kind === message.kind);
+        if (existing) return { message: clone(existing), created: false };
+        const row = {
+            msg_id: message.msgId,
+            consumer_id: consumerId,
+            from_runtime_key: message.fromRuntimeKey,
+            to_runtime_key: message.toRuntimeKey,
+            trace_id: message.traceId,
+            dispatch_id: message.dispatchId,
+            kind: message.kind,
+            signed_envelope: clone(message.signedEnvelope ?? {}),
+            status: 'pending',
+            created_at: new Date().toISOString(),
+            acked_at: null,
+            ttl_at: message.ttlAt,
+        };
+        rows.push(row);
+        this.mailbox.set(consumerId, rows);
+        return { message: clone(row), created: true };
+    }
+
+    async listMailboxMessages(consumerId: string, toRuntimeKey: string, options: any = {}): Promise<any[]> {
+        const cap = Math.max(1, Math.min(Number(options.limit) || 100, 500));
+        const status = options.status === undefined ? null : String(options.status);
+        const now = Date.now();
+        return (this.mailbox.get(consumerId) ?? [])
+            .filter((row) => row.to_runtime_key === toRuntimeKey)
+            .filter((row) => Date.parse(String(row.ttl_at)) > now)
+            .filter((row) => status === null || row.status === status)
+            .slice()
+            .sort((a, b) => {
+                const byTime = String(a.created_at).localeCompare(String(b.created_at));
+                if (byTime !== 0) return byTime;
+                return String(a.msg_id).localeCompare(String(b.msg_id));
+            })
+            .slice(0, cap)
+            .map((row) => clone(row));
+    }
+
+    async ackMailboxMessage(consumerId: string, toRuntimeKey: string, msgId: string): Promise<any | null> {
+        const rows = this.mailbox.get(consumerId) ?? [];
+        const row = rows.find((item) => item.msg_id === msgId && item.to_runtime_key === toRuntimeKey);
+        if (!row || row.status !== 'pending') return null;
+        row.status = 'acked';
+        row.acked_at = new Date().toISOString();
+        return clone(row);
+    }
+
+    async pruneMailbox(consumerId: string, now: string): Promise<number> {
+        const rows = this.mailbox.get(consumerId) ?? [];
+        // Parse, do not string-compare: `ttl_at` is an ISO instant, and `Z` vs `+07:00` or a
+        // milliseconds mismatch sorts differently as text than as time.
+        const cutoff = Date.parse(String(now));
+        const kept = rows.filter((row) => {
+            const ttl = Date.parse(String(row.ttl_at));
+            return Number.isFinite(ttl) && ttl > cutoff;
+        });
+        this.mailbox.set(consumerId, kept);
         return rows.length - kept.length;
     }
 
@@ -1889,6 +1964,70 @@ export class BunSqlPlatformStore implements PlatformStore {
         const rows = await this.sql.unsafe(
             `DELETE FROM ${schema}.knowledge_observation WHERE received_at < $1::timestamptz RETURNING observation_id`,
             [before]
+        );
+        return rows.length;
+    }
+
+    // D-131 — passive mailbox. Stores and routes an already-signed envelope; never opens it.
+    // `ON CONFLICT DO NOTHING` on `knowledge_mailbox_dedupe` makes a re-send of the same
+    // (sender, trace, dispatch, kind) a no-op and returns the row already stored, so a caller that
+    // retries never creates a second copy and never sees a 409.
+    async insertMailboxMessage(consumerId: string, message: any): Promise<{ message: any; created: boolean }> {
+        const schema = quoteSchema(schemaNameFor(consumerId));
+        const rows = await this.sql.unsafe(
+            `INSERT INTO ${schema}.knowledge_mailbox
+             (msg_id,consumer_id,from_runtime_key,to_runtime_key,trace_id,dispatch_id,kind,signed_envelope,ttl_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::timestamptz)
+             ON CONFLICT (from_runtime_key,trace_id,dispatch_id,kind) DO NOTHING
+             RETURNING msg_id,consumer_id,from_runtime_key,to_runtime_key,trace_id,dispatch_id,kind,signed_envelope,status,created_at,acked_at,ttl_at`,
+            [message.msgId, consumerId, message.fromRuntimeKey, message.toRuntimeKey, message.traceId,
+             message.dispatchId, message.kind, message.signedEnvelope, message.ttlAt]
+        );
+        if (rows.length) return { message: rows[0], created: true };
+        const existing = await this.sql.unsafe(
+            `SELECT msg_id,consumer_id,from_runtime_key,to_runtime_key,trace_id,dispatch_id,kind,signed_envelope,status,created_at,acked_at,ttl_at
+             FROM ${schema}.knowledge_mailbox
+             WHERE from_runtime_key=$1 AND trace_id=$2 AND dispatch_id=$3 AND kind=$4`,
+            [message.fromRuntimeKey, message.traceId, message.dispatchId, message.kind]
+        );
+        return { message: existing[0] || null, created: false };
+    }
+
+    /**
+     * Unread/acknowledged messages addressed to one runtime. Expired rows are filtered out, not
+     * deleted: `GET` must stay side-effect free; the interval sweep removes them.
+     */
+    async listMailboxMessages(consumerId: string, toRuntimeKey: string, options: any = {}): Promise<any[]> {
+        const schema = quoteSchema(schemaNameFor(consumerId));
+        const status = options.status === undefined ? null : String(options.status);
+        const limit = Math.max(1, Math.min(Number(options.limit) || 100, 500));
+        return await this.sql.unsafe(
+            `SELECT msg_id,consumer_id,from_runtime_key,to_runtime_key,trace_id,dispatch_id,kind,signed_envelope,status,created_at,acked_at,ttl_at
+             FROM ${schema}.knowledge_mailbox
+             WHERE to_runtime_key=$1 AND ttl_at > now() AND ($2::text IS NULL OR status=$2)
+             ORDER BY created_at ASC, msg_id ASC LIMIT $3`,
+            [toRuntimeKey, status, limit]
+        );
+    }
+
+    /** Ack is scoped to the receiver: a host cannot ack a message addressed to another host. */
+    async ackMailboxMessage(consumerId: string, toRuntimeKey: string, msgId: string): Promise<any | null> {
+        const schema = quoteSchema(schemaNameFor(consumerId));
+        const rows = await this.sql.unsafe(
+            `UPDATE ${schema}.knowledge_mailbox
+             SET status='acked', acked_at=now()
+             WHERE msg_id=$1 AND to_runtime_key=$2 AND status='pending'
+             RETURNING msg_id,consumer_id,from_runtime_key,to_runtime_key,trace_id,dispatch_id,kind,status,created_at,acked_at,ttl_at`,
+            [msgId, toRuntimeKey]
+        );
+        return rows[0] || null;
+    }
+
+    async pruneMailbox(consumerId: string, now: string): Promise<number> {
+        const schema = quoteSchema(schemaNameFor(consumerId));
+        const rows = await this.sql.unsafe(
+            `DELETE FROM ${schema}.knowledge_mailbox WHERE ttl_at <= $1::timestamptz RETURNING msg_id`,
+            [now]
         );
         return rows.length;
     }

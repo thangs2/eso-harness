@@ -377,3 +377,38 @@ VALUES
 ON CONFLICT (type) DO NOTHING;
 
 INSERT INTO knowledge_meta (schema_version) VALUES (1);
+
+-- D-131 — passive mailbox. ESO stores and routes an already-signed envelope between hosts; it never
+-- opens it, never verifies it (it holds no host secret) and never queues or advances work. A message
+-- is addressed by `to_runtime_key` and identified by the sender's dispatch, so the same
+-- (sender, trace, dispatch, kind) can never be stored twice: that is a dedupe rule, NOT a stale
+-- guard — staleness is the host's `dispatchId` comparison.
+--
+-- `kind` is whitelisted by the service before insert (not only by CHECK): a `'JOB'` written straight
+-- to SQL would otherwise bypass the unique key. `ttl_at` is pruned by the control plane's interval
+-- sweep; reads filter, never delete, so `GET` stays side-effect free.
+CREATE TABLE IF NOT EXISTS knowledge_mailbox (
+  msg_id            text PRIMARY KEY,
+  consumer_id       text NOT NULL,
+  from_runtime_key  text NOT NULL,
+  to_runtime_key    text NOT NULL,
+  trace_id          text NOT NULL,
+  dispatch_id       bigint NOT NULL,
+  kind              text NOT NULL CHECK (kind IN ('job','result')),
+  signed_envelope   jsonb NOT NULL,
+  status            text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','acked')),
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  acked_at          timestamptz,
+  ttl_at            timestamptz NOT NULL
+);
+
+-- Four columns, deliberately: dropping `kind` would swallow the result of a dispatch whose job was
+-- already stored. `to_runtime_key` is not part of the key because a sender must always bump
+-- `dispatchId` for a new target — that invariant belongs to the host, not to this index.
+CREATE UNIQUE INDEX IF NOT EXISTS knowledge_mailbox_dedupe
+  ON knowledge_mailbox (from_runtime_key, trace_id, dispatch_id, kind);
+
+CREATE INDEX IF NOT EXISTS knowledge_mailbox_inbox
+  ON knowledge_mailbox (to_runtime_key, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS knowledge_mailbox_ttl
+  ON knowledge_mailbox (ttl_at);

@@ -61,6 +61,10 @@ export const ERROR_STATUS: Readonly<Record<string, number>> = {
     HOST_UNSUPPORTED: 422,
     PROJECTION_CONFLICT: 409,
     SYNC_FAILED: 500,
+    // D-131 passive mailbox. Registered here because `PlatformError` throws on an unknown code —
+    // leaving them out made a rejected envelope answer 500 instead of 422/404.
+    MAILBOX_INVALID: 422,
+    MAILBOX_NOT_FOUND: 404,
 };
 
 export const ERROR_MESSAGE: Readonly<Record<string, string>> = {
@@ -72,6 +76,8 @@ export const ERROR_MESSAGE: Readonly<Record<string, string>> = {
     PROFILE_INVALID: 'Profile artifact is not valid JSON',
     CONSUMER_EXISTS: 'Consumer already exists',
     CONSUMER_NOT_FOUND: 'Consumer not found',
+    MAILBOX_INVALID: 'Invalid mailbox message',
+    MAILBOX_NOT_FOUND: 'Mailbox message not found',
     STALE_VERSION: 'Consumer version is stale',
     INVALID_STATE: 'Transition is not allowed from the current state',
     PURGE_CONFIRM_MISMATCH: 'Purge confirmation does not match the consumer id',
