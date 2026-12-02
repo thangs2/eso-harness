@@ -18,6 +18,7 @@ import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, relative, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verify as verifyArtifactContract } from './check-artifact-contract.mjs';
+import { x17 as esoSidecarTerms } from './check-eso-sidecar-terms.mjs';
 
 const argv = process.argv.slice(2);
 const flagValue = (name) => {
@@ -263,7 +264,7 @@ const x16 = () => {
 
 const main = () => {
     try {
-        const results = [x7(), x10(), x11(), x12(), x13(), x14(), x15(), x16()];
+        const results = [x7(), x10(), x11(), x12(), x13(), x14(), x15(), x16(), esoSidecarTerms(ROOT)];
         const x16r = results[7];
         const x16Fails = x16r.phase === 'strict' && x16r.errors > 0;
         if (JSON_OUT) {
@@ -271,7 +272,7 @@ const main = () => {
             process.exitCode = x16Fails ? 1 : 0;
             return;
         }
-        const x7r = results[0], x10r = results[1], x11r = results[2], x12r = results[3], x13r = results[4], x14r = results[5], x15r = results[6];
+        const x7r = results[0], x10r = results[1], x11r = results[2], x12r = results[3], x13r = results[4], x14r = results[5], x15r = results[6], x17r = results[8];
         console.log(`X7  checklist      ${x7r.unmarked}/${x7r.total} file không mark            ${x7r.unmarked ? '❌' : '✅'}`);
         console.log(`X10 AC → id sdlc    ${x10r.joined}/${x10r.acInTests} AC join được (${x10r.testFiles} test)  ${x10r.joined ? '✅' : '❌'}`);
         console.log(`X11 path resolve    ${x11r.dead}/${x11r.cited} chết (${x11r.share}%)            ${x11r.dead ? '❌' : '✅'}`);
@@ -282,11 +283,13 @@ const main = () => {
         const blocked = filledPages.filter((p) => p.missing > 0).map((p) => `${p.page} (0/${p.rows} test)`);
         console.log(`X15 link markdown     ${x15r.dead}/${x15r.total} chết  ${x15r.dead ? '❌' : '✅'}`);
         console.log(`X16 artifact contract  errors=${x16r.errors}  phase=${x16r.phase} (ESO_ARTIFACT_GATE=warn downgrades)  ${x16r.errors ? (x16Fails ? '❌' : '⚠️') : '✅'}`);
+        console.log(`X17 ESO sidecar       ${x17r.findings.length} vi phạm / ${x17r.files} file  ${x17r.findings.length ? '❌' : '✅'}`);
+        for (const finding of x17r.findings) console.log(`    ${finding.file}:${finding.line}  ${finding.term}  ${finding.text}`);
         console.log(`DONE (test = evidence)  ${x14r.done}/${filledPages.length} page · ${blocked.length ? 'thiếu test: ' + blocked.join(' · ') : 'không có page nào bị chặn'}`);
         if (x11r.top.length) console.log(`    X11 top: ${x11r.top.map(([p, n]) => `${p} (${n})`).join(' · ')}`);
         const failing = x7r.unmarked + (x10r.joined === x10r.acInTests ? 0 : 1) + x11r.dead + x12r.incomplete
             + (x13r.documented === x13r.pages ? 0 : x13r.pages - x13r.documented)
-            + x14r.acWithoutSCN + x14r.missingAC + x14r.acWithoutRTM + x15r.dead;
+            + x14r.acWithoutSCN + x14r.missingAC + x14r.acWithoutRTM + x15r.dead + x17r.findings.length;
         console.log('');
         if (x16Fails) {
             // Strict X16 outranks the measured-findings exit (2): the artifact contract is a hard gate.
