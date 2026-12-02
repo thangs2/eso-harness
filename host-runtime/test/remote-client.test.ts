@@ -7,6 +7,8 @@ import { AGY_RUNTIME_KEY, REMOTE_SECRET, TEST_RUNTIME_KEY } from './remote-fixtu
 function makeJob(overrides: Partial<JobEnvelope> = {}): JobEnvelope {
     return {
         jobId: 'job-client-1',
+        dispatchId: 1,
+        deadlineAt: '2099-01-01T00:00:00.000Z',
         fromRuntimeKey: TEST_RUNTIME_KEY,
         toRuntimeKey: AGY_RUNTIME_KEY,
         workspaceRef: { repo: '/tmp/ws' },
@@ -25,6 +27,7 @@ function makeJob(overrides: Partial<JobEnvelope> = {}): JobEnvelope {
 function makeResult(jobId: string): ResultEnvelope {
     return {
         jobId,
+        dispatchId: 1,
         ok: true,
         outcome: 'PASS',
         evidence: {

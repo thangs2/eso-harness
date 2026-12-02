@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import {
+    ENVELOPE_DOMAIN,
     EnvelopeError,
     constantTimeEqual,
     createNonce,
+    hmacSha256Hex,
     signJob,
     signResult,
     stableJson,
@@ -16,6 +18,8 @@ import { AGY_RUNTIME_KEY, REMOTE_SECRET, TEST_RUNTIME_KEY } from './remote-fixtu
 function job(overrides: Partial<JobEnvelope> = {}): JobEnvelope {
     return {
         jobId: 'job-1',
+        dispatchId: 1,
+        deadlineAt: '2099-01-01T00:00:00.000Z',
         fromRuntimeKey: TEST_RUNTIME_KEY,
         toRuntimeKey: AGY_RUNTIME_KEY,
         workspaceRef: { repo: '/tmp/ws', commit: undefined },
@@ -56,6 +60,8 @@ describe('remote envelope', () => {
         const shuffled = {
             nonce: reordered.nonce,
             createdAt: reordered.createdAt,
+            deadlineAt: reordered.deadlineAt,
+            dispatchId: reordered.dispatchId,
             evidenceRequirements: reordered.evidenceRequirements,
             modelTier: reordered.modelTier,
             policy: reordered.policy,
@@ -119,6 +125,7 @@ describe('remote envelope', () => {
     it('signs and verifies a result envelope; tampering is rejected', async () => {
         const result: ResultEnvelope = {
             jobId: 'job-1',
+            dispatchId: 1,
             ok: true,
             outcome: 'PASS',
             evidence: {
@@ -170,5 +177,74 @@ describe('remote envelope', () => {
         const second = createNonce();
         expect(first).toMatch(/^[0-9a-f]{32}$/);
         expect(first).not.toBe(second);
+    });
+
+    it('P1.1: validates dispatchId as positive safe integer (rejects string, <=0, float)', async () => {
+        for (const bad of ['1', 0, -3, 1.5, Number.NaN, undefined] as unknown[]) {
+            await expectEnvelopeCode(
+                () => signJob(job({ dispatchId: bad as number }), REMOTE_SECRET),
+                'ENVELOPE_INVALID',
+            );
+        }
+        await expectEnvelopeCode(
+            () => signJob(job({ deadlineAt: 'not-iso' }), REMOTE_SECRET),
+            'ENVELOPE_INVALID',
+        );
+    });
+
+    it('P1.1: requires dispatchId and deadlineAt even when traceId is absent', async () => {
+        const withoutTrace = job();
+        delete withoutTrace.traceId;
+        const signed = await signJob(withoutTrace, REMOTE_SECRET);
+        const verified = await verifyJobSignature(signed, REMOTE_SECRET);
+        expect(verified.dispatchId).toBe(1);
+        expect(verified.deadlineAt).toBe('2099-01-01T00:00:00.000Z');
+
+        const missingDispatch = { ...withoutTrace } as Record<string, unknown>;
+        delete missingDispatch.dispatchId;
+        await expectEnvelopeCode(() => validateJobEnvelope(missingDispatch), 'ENVELOPE_INVALID');
+
+        const missingDeadline = { ...withoutTrace } as Record<string, unknown>;
+        delete missingDeadline.deadlineAt;
+        await expectEnvelopeCode(() => validateJobEnvelope(missingDeadline), 'ENVELOPE_INVALID');
+    });
+
+    it('P1.1: includes dispatchId and deadlineAt in signed bytes and rejects tampering', async () => {
+        const signed = await signJob(job({ dispatchId: 2, deadlineAt: '2099-02-01T00:00:00.000Z' }), REMOTE_SECRET);
+        await expectEnvelopeCode(
+            () => verifyJobSignature({ envelope: { ...signed.envelope, dispatchId: 3 }, signature: signed.signature }, REMOTE_SECRET),
+            'ENVELOPE_SIGNATURE_INVALID',
+        );
+        await expectEnvelopeCode(
+            () => verifyJobSignature({ envelope: { ...signed.envelope, deadlineAt: '2099-03-01T00:00:00.000Z' }, signature: signed.signature }, REMOTE_SECRET),
+            'ENVELOPE_SIGNATURE_INVALID',
+        );
+
+        const result: ResultEnvelope = {
+            jobId: 'job-1',
+            dispatchId: 2,
+            ok: true,
+            outcome: 'PASS',
+            evidence: { outcome: 'PASS', workerId: 'worker-build', adapter: 'dry', model: null, exitCode: 0, durationMs: 0 },
+            observationId: null,
+            remoteRuntimeKey: AGY_RUNTIME_KEY,
+            at: '2026-11-17T00:00:05.000Z',
+            nonce: 'r-nonce',
+        };
+        const signedRes = await signResult(result, REMOTE_SECRET);
+        await expectEnvelopeCode(
+            () => verifyResultSignature({ envelope: { ...signedRes.envelope, dispatchId: 9 }, signature: signedRes.signature }, REMOTE_SECRET),
+            'ENVELOPE_SIGNATURE_INVALID',
+        );
+    });
+
+    it('P1.1: bumps domain to eso-modeb-v2 and rejects v1-signed envelopes', async () => {
+        expect(ENVELOPE_DOMAIN).toBe('eso-modeb-v2');
+        const validJob = validateJobEnvelope(job());
+        const v1Sig = await hmacSha256Hex(REMOTE_SECRET, `eso-modeb-v1\njob\n${stableJson(validJob)}`);
+        await expectEnvelopeCode(
+            () => verifyJobSignature({ envelope: validJob, signature: v1Sig }, REMOTE_SECRET),
+            'ENVELOPE_SIGNATURE_INVALID',
+        );
     });
 });

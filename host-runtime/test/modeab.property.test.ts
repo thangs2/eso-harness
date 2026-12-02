@@ -48,6 +48,8 @@ function shuffledObject(r: Rng, value: Record<string, unknown>): Record<string, 
 function randomJob(r: Rng): JobEnvelope {
     return {
         jobId: `job-${r.string(1, 'abcdef')}-${r.int(1, 999)}`,
+        dispatchId: r.int(1, 50),
+        deadlineAt: new Date(Date.now() + 600_000).toISOString(),
         fromRuntimeKey: key(r),
         toRuntimeKey: key(r),
         workspaceRef: { repo: `/tmp/ws-${r.string(1, 'abcdef')}`, branch: r.bool() ? 'main' : undefined },
@@ -65,6 +67,7 @@ function randomJob(r: Rng): JobEnvelope {
 function randomResult(r: Rng): ResultEnvelope {
     return {
         jobId: `job-${r.int(1, 999)}`,
+        dispatchId: r.int(1, 50),
         ok: r.bool(),
         outcome: r.pick(['PASS', 'FAIL', 'BLOCKED'] as const),
         evidence: {

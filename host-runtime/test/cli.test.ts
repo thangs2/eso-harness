@@ -206,4 +206,42 @@ describe('cli', () => {
         expect(text).toContain('warnings   SNAPSHOT_CACHE_USED:ageMs=5, OBSERVATIONS_FLUSHED:2');
         expect(formatReport(REPORT)).not.toContain('warnings');
     });
+
+    it('P1.1: parses one-shot dispatch without --dispatch-id/--deadline-at and optional overrides', () => {
+        const oneShot = parseArgs([
+            'dispatch',
+            '--consumer', 'testeso',
+            '--from-runtime-key', 'cursor:cursor-agent',
+            '--to-runtime-key', 'agy:agy',
+            '--prompt', 'One shot task',
+            '--remote-token', 'secret-token-123',
+            '--host-token', 'host-tok',
+        ]);
+        expect(oneShot.command).toBe('dispatch');
+        if (oneShot.command === 'dispatch' && oneShot.options?.kind === 'dispatch') {
+            expect(oneShot.options.dispatchId).toBeUndefined();
+            expect(oneShot.options.deadlineAt).toBeUndefined();
+        } else {
+            throw new Error('expected dispatch options');
+        }
+
+        const withOverrides = parseArgs([
+            'dispatch',
+            '--consumer', 'testeso',
+            '--from-runtime-key', 'cursor:cursor-agent',
+            '--to-runtime-key', 'agy:agy',
+            '--prompt', 'Flow task',
+            '--remote-token', 'secret-token-123',
+            '--host-token', 'host-tok',
+            '--dispatch-id', '3',
+            '--deadline-at', '2099-01-01T00:00:00.000Z',
+        ]);
+        expect(withOverrides.command).toBe('dispatch');
+        if (withOverrides.command === 'dispatch' && withOverrides.options?.kind === 'dispatch') {
+            expect(withOverrides.options.dispatchId).toBe(3);
+            expect(withOverrides.options.deadlineAt).toBe('2099-01-01T00:00:00.000Z');
+        } else {
+            throw new Error('expected dispatch options');
+        }
+    });
 });

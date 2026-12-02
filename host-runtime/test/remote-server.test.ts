@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'bun:test';
+import { existsSync } from 'node:fs';
+
 import { startRemoteServer } from '../src/remote/server';
 import type { RemoteServerOptions } from '../src/remote/server';
 import { signJob, verifyResultSignature } from '../src/remote/envelope';
 import type { JobEnvelope, SignedJobEnvelope } from '../src/remote/envelope';
+import { resolveWorkspaceLockPath } from '../src/remote/workspace';
 import {
     AGY_RUNTIME_KEY,
     B_HOST_TOKEN,
@@ -64,6 +67,8 @@ async function signedJob(workspaceRepo: string, overrides: Partial<JobEnvelope> 
     return signJob(
         {
             jobId: 'job-server-1',
+            dispatchId: 1,
+            deadlineAt: '2099-01-01T00:00:00.000Z',
             fromRuntimeKey: TEST_RUNTIME_KEY,
             toRuntimeKey: AGY_RUNTIME_KEY,
             workspaceRef: { repo: workspaceRepo },
@@ -85,6 +90,11 @@ function postJobs(url: string, body: unknown, token?: string): Promise<Response>
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (token) headers.authorization = `Bearer ${token}`;
     return fetch(`${url}/jobs`, { method: 'POST', headers, body: JSON.stringify(body) });
+}
+
+/** True when the per-workspace lock file still exists (it lives outside the workspace). */
+function workspaceLockHeld(workspace: string): boolean {
+    return existsSync(resolveWorkspaceLockPath(workspace));
 }
 
 describe('remote server (host B)', () => {
@@ -127,6 +137,8 @@ describe('remote server (host B)', () => {
             const forged = await signJob(
                 {
                     jobId: 'job-forged',
+                    dispatchId: 1,
+                    deadlineAt: '2099-01-01T00:00:00.000Z',
                     fromRuntimeKey: TEST_RUNTIME_KEY,
                     toRuntimeKey: AGY_RUNTIME_KEY,
                     workspaceRef: { repo: temp.dir },
@@ -404,7 +416,9 @@ describe('remote server (host B)', () => {
 
             const first = await signedJob(temp.dir, { jobId: 'job-nonce-a', nonce: 'nonce-shared' });
             expect((await postJobs(harness.url, first, REMOTE_SECRET)).status).toBe(200);
-            const second = await signedJob(temp.dir, { jobId: 'job-nonce-b', nonce: 'nonce-shared' });
+            // Different dispatchId => a DIFFERENT ledger key `(fromRuntimeKey, traceId, dispatchId)`,
+            // so this envelope reaches the nonce check instead of being served from the ledger.
+            const second = await signedJob(temp.dir, { jobId: 'job-nonce-b', dispatchId: 2, nonce: 'nonce-shared' });
             const replayResponse = await postJobs(harness.url, second, REMOTE_SECRET);
             expect(replayResponse.status).toBe(409);
             expect((await replayResponse.json()).code).toBe('JOB_REPLAY');
@@ -448,4 +462,281 @@ describe('remote server (host B)', () => {
         })).toThrow(/mTLS requires/);
     });
 
+    it('P1.2: rejects expired deadlineAt (422 JOB_EXPIRED) without calling adapter', async () => {
+        const temp = makeTempDir();
+        let adapterCalls = 0;
+        const harness = await startHarness(temp.dir, {
+            adapterOverride: {
+                name: 'dry',
+                async run() {
+                    adapterCalls += 1;
+                    return { adapter: 'dry', command: ['dry'], ok: true, exitCode: 0, stdout: 'OUTCOME: PASS', stderr: '', durationMs: 0, timedOut: false, blocked: false, dry: true };
+                },
+            },
+        });
+        try {
+            const expired = await signedJob(temp.dir, { deadlineAt: '2020-01-01T00:00:00.000Z' });
+            const res = await postJobs(harness.url, expired, REMOTE_SECRET);
+            expect(res.status).toBe(422);
+            expect(((await res.json()) as { code: string }).code).toBe('JOB_EXPIRED');
+            expect(adapterCalls).toBe(0);
+        } finally {
+            await harness.stop();
+            temp.cleanup();
+        }
+    });
+
+    it('P1.2: returns 409 JOB_IN_FLIGHT when duplicate dispatch arrives while running', async () => {
+        const temp = makeTempDir();
+        let releaseRun!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            releaseRun = resolve;
+        });
+        let started!: () => void;
+        const startedPromise = new Promise<void>((resolve) => {
+            started = resolve;
+        });
+        const harness = await startHarness(temp.dir, {
+            adapterOverride: {
+                name: 'dry',
+                async run() {
+                    started();
+                    await gate;
+                    return { adapter: 'dry', command: ['dry'], ok: true, exitCode: 0, stdout: 'OUTCOME: PASS', stderr: '', durationMs: 0, timedOut: false, blocked: false, dry: true };
+                },
+            },
+        });
+        try {
+            const firstEnv = await signedJob(temp.dir, { traceId: 'trace-flight', dispatchId: 1 });
+            const secondEnv = await signedJob(temp.dir, { traceId: 'trace-flight', dispatchId: 1, nonce: 'nonce-2' });
+            const firstReq = postJobs(harness.url, firstEnv, REMOTE_SECRET);
+            await startedPromise;
+            const secondRes = await postJobs(harness.url, secondEnv, REMOTE_SECRET);
+            expect(secondRes.status).toBe(409);
+            expect(((await secondRes.json()) as { code: string }).code).toBe('JOB_IN_FLIGHT');
+            releaseRun();
+            const firstRes = await firstReq;
+            expect(firstRes.status).toBe(200);
+        } finally {
+            await harness.stop();
+            temp.cleanup();
+        }
+    });
+
+    it('P1.2: returns 200 cached ledger result even when createdAt is outside replay window', async () => {
+        const temp = makeTempDir();
+        const harness = await startHarness(temp.dir);
+        try {
+            const first = await signedJob(temp.dir, { traceId: 'trace-old', dispatchId: 1 });
+            const res1 = await postJobs(harness.url, first, REMOTE_SECRET);
+            expect(res1.status).toBe(200);
+
+            const staleRetry = await signedJob(temp.dir, {
+                traceId: 'trace-old',
+                dispatchId: 1,
+                createdAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+                deadlineAt: '2020-01-01T00:00:00.000Z',
+                nonce: 'nonce-retry-late',
+            });
+            const res2 = await postJobs(harness.url, staleRetry, REMOTE_SECRET);
+            expect(res2.status).toBe(200);
+        } finally {
+            await harness.stop();
+            temp.cleanup();
+        }
+    });
+
+    it('P1.4: returns 409 WORKSPACE_BUSY when another job holds the workspace lock without calling adapter', async () => {
+        const temp = makeTempDir();
+        let releaseRun!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            releaseRun = resolve;
+        });
+        let started!: () => void;
+        const startedPromise = new Promise<void>((resolve) => {
+            started = resolve;
+        });
+        let adapterCalls = 0;
+        const harness = await startHarness(temp.dir, {
+            adapterOverride: {
+                name: 'dry',
+                async run() {
+                    adapterCalls += 1;
+                    started();
+                    await gate;
+                    return { adapter: 'dry', command: ['dry'], ok: true, exitCode: 0, stdout: 'OUTCOME: PASS', stderr: '', durationMs: 0, timedOut: false, blocked: false, dry: true };
+                },
+            },
+        });
+        try {
+            const job1 = await signedJob(temp.dir, { jobId: 'job-a', traceId: 'trace-a', dispatchId: 1 });
+            const job2 = await signedJob(temp.dir, { jobId: 'job-b', traceId: 'trace-b', dispatchId: 1, nonce: 'nonce-b' });
+            const req1 = postJobs(harness.url, job1, REMOTE_SECRET);
+            await startedPromise;
+            const res2 = await postJobs(harness.url, job2, REMOTE_SECRET);
+            expect(res2.status).toBe(409);
+            expect(((await res2.json()) as { code: string }).code).toBe('WORKSPACE_BUSY');
+            expect(adapterCalls).toBe(1);
+            releaseRun();
+            expect((await req1).status).toBe(200);
+        } finally {
+            await harness.stop();
+            temp.cleanup();
+        }
+    });
+
+    it('admission: a WORKSPACE_BUSY rejection does not burn the nonce, so the same envelope retries to 200', async () => {
+        const temp = makeTempDir('hr-server-admission-');
+        let releaseRun!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            releaseRun = resolve;
+        });
+        let started!: () => void;
+        const startedPromise = new Promise<void>((resolve) => {
+            started = resolve;
+        });
+        const harness = await startHarness(temp.dir, {
+            adapterOverride: {
+                name: 'dry',
+                async run() {
+                    started();
+                    await gate;
+                    return { adapter: 'dry', command: ['dry'], ok: true, exitCode: 0, stdout: 'OUTCOME: PASS', stderr: '', durationMs: 0, timedOut: false, blocked: false, dry: true };
+                },
+            },
+        });
+        try {
+            // B is a distinct job that keeps its own signed envelope and nonce throughout.
+            const jobA = await signedJob(temp.dir, { jobId: 'job-a', traceId: 'trace-a', dispatchId: 1, nonce: 'nonce-a' });
+            const jobB = await signedJob(temp.dir, { jobId: 'job-b', traceId: 'trace-b', dispatchId: 2, nonce: 'nonce-b' });
+
+            const reqA = postJobs(harness.url, jobA, REMOTE_SECRET);
+            await startedPromise;
+
+            // B is rejected by the workspace lock — it must NOT have consumed its nonce.
+            const busy = await postJobs(harness.url, jobB, REMOTE_SECRET);
+            expect(busy.status).toBe(409);
+            expect(((await busy.json()) as { code: string }).code).toBe('WORKSPACE_BUSY');
+
+            releaseRun();
+            expect((await reqA).status).toBe(200);
+
+            // The caller's legitimate retry sends the SAME signed envelope B (same nonce).
+            const retry = await postJobs(harness.url, jobB, REMOTE_SECRET);
+            const retryBody = (await retry.json()) as { code?: string; envelope?: { jobId: string } };
+            expect(retryBody.code).toBeUndefined();
+            expect(retry.status).toBe(200);
+            expect(retryBody.envelope?.jobId).toBe('job-b');
+        } finally {
+            await harness.stop();
+            temp.cleanup();
+        }
+    });
+
+    it('admission: re-submitting an identical envelope after completion is served from the ledger, not re-run', async () => {
+        const temp = makeTempDir('hr-server-replay-after-');
+        let adapterCalls = 0;
+        const harness = await startHarness(temp.dir, {
+            adapterOverride: {
+                name: 'dry',
+                async run() {
+                    adapterCalls += 1;
+                    return { adapter: 'dry', command: ['dry'], ok: true, exitCode: 0, stdout: 'OUTCOME: PASS', stderr: '', durationMs: 0, timedOut: false, blocked: false, dry: true };
+                },
+            },
+        });
+        try {
+            const envelope = await signedJob(temp.dir, { jobId: 'job-dup', traceId: 'trace-dup', dispatchId: 1, nonce: 'nonce-dup' });
+
+            const first = await postJobs(harness.url, envelope, REMOTE_SECRET);
+            expect(first.status).toBe(200);
+            const firstSigned = (await first.json()) as { envelope: { nonce: string; jobId: string } };
+            expect(adapterCalls).toBe(1);
+
+            // Same envelope (same jobId + traceId + dispatchId) => same ledger key. Ordered BEFORE the
+            // nonce check, the cached 200 is the correct answer: the job is finished, and answering
+            // with its own signed result is what makes a lost response safe to retry. A completed
+            // job must never be re-executed. JOB_REPLAY remains the backstop when the ledger entry
+            // is no longer there (TTL expiry / different job sharing a nonce).
+            const second = await postJobs(harness.url, envelope, REMOTE_SECRET);
+            expect(second.status).toBe(200);
+            const secondSigned = (await second.json()) as { envelope: { nonce: string; jobId: string } };
+            expect(adapterCalls).toBe(1);
+            // Byte-identical: the SAME cached result is replayed, not a freshly built one.
+            expect(secondSigned).toEqual(firstSigned);
+        } finally {
+            await harness.stop();
+            temp.cleanup();
+        }
+    });
+
+    it('admission: a failing result build releases the lock and the in-flight marker so a retry is not 409', async () => {
+        const temp = makeTempDir('hr-server-admit-fail-');
+        // The step's adapter is the override's `name`, and resultFromReport copies it into
+        // `evidence.adapter`, which the result validator caps at 30 chars. A name longer than that
+        // runs the job successfully and THEN makes signResult throw — exactly the window that used
+        // to leave the ledger key in_flight with the workspace lock never released.
+        const OVERLONG_ADAPTER = `dry-${'x'.repeat(40)}`;
+        expect(OVERLONG_ADAPTER.length).toBeGreaterThan(30);
+        let adapterCalls = 0;
+        const harness = await startHarness(temp.dir, {
+            adapterOverride: {
+                name: OVERLONG_ADAPTER,
+                async run() {
+                    adapterCalls += 1;
+                    return { adapter: OVERLONG_ADAPTER, command: ['dry'], ok: true, exitCode: 0, stdout: 'OUTCOME: PASS', stderr: '', durationMs: 0, timedOut: false, blocked: false, dry: true };
+                },
+            },
+        });
+        try {
+            const failing = await signedJob(temp.dir, {
+                jobId: 'job-warn',
+                traceId: 'trace-warn',
+                dispatchId: 1,
+                nonce: 'nonce-warn',
+            });
+            const first = await postJobs(harness.url, failing, REMOTE_SECRET);
+            expect(first.status).not.toBe(200);
+            expect(adapterCalls).toBe(1);
+            // The lock is released, so the workspace is free again.
+            expect(workspaceLockHeld(temp.dir)).toBe(false);
+
+            // A retry of that same envelope is answered on its own merits: not a stale
+            // 409 JOB_IN_FLIGHT (the in-flight marker was cleared) and not 409 JOB_REPLAY (the nonce
+            // was rolled back, because the job never completed).
+            const retry = await postJobs(harness.url, failing, REMOTE_SECRET);
+            const retryBody = (await retry.json()) as { code?: string };
+            expect(retryBody.code).not.toBe('JOB_IN_FLIGHT');
+            expect(retryBody.code).not.toBe('JOB_REPLAY');
+            // It is re-attempted; the trigger is deterministic, so it fails the same way.
+            expect(retry.status).toBe(first.status);
+            expect(adapterCalls).toBe(2);
+            expect(workspaceLockHeld(temp.dir)).toBe(false);
+
+            // The workspace is genuinely free and the admission was rolled back: a healthy job on
+            // the SAME workspace + ledger runs to completion instead of meeting an orphaned
+            // in_flight entry (the failure above never reached the ledger `set`).
+            await harness.stop();
+            const healthy = await startHarness(temp.dir, {
+                adapterOverride: {
+                    name: 'dry',
+                    async run() {
+                        adapterCalls += 1;
+                        return { adapter: 'dry', command: ['dry'], ok: true, exitCode: 0, stdout: 'OUTCOME: PASS', stderr: '', durationMs: 0, timedOut: false, blocked: false, dry: true };
+                    },
+                },
+            });
+            try {
+                const other = await signedJob(temp.dir, { jobId: 'job-next', traceId: 'trace-next', dispatchId: 1, nonce: 'nonce-next' });
+                expect((await postJobs(healthy.url, other, REMOTE_SECRET)).status).toBe(200);
+                expect(adapterCalls).toBe(3);
+                expect(workspaceLockHeld(temp.dir)).toBe(false);
+            } finally {
+                await healthy.stop();
+            }
+        } finally {
+            await harness.stop();
+            temp.cleanup();
+        }
+    });
 });

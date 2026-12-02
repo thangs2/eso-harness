@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { validateWorkspace } from '../src/remote/workspace';
+import {
+    acquireWorkspaceLock,
+    clampLockTtlMs,
+    resolveWorkspaceLockPath,
+    validateWorkspace,
+} from '../src/remote/workspace';
 import { initGitRepo, makeTempDir } from './remote-fixtures';
 
 describe('remote workspace validation', () => {
@@ -124,6 +129,190 @@ describe('remote workspace validation', () => {
             expect(result.commit).toBe(null);
         } finally {
             temp.cleanup();
+        }
+    });
+
+    it('P1.4: ws.lock lives in host-local cache, never in the target repo', () => {
+        const temp = makeTempDir();
+        const cache = makeTempDir('host-runtime-ws-locks-');
+        try {
+            const repo = join(temp.dir, 'repo');
+            mkdirSync(repo);
+
+            const lock = acquireWorkspaceLock(repo, { cacheDir: cache.dir });
+            expect(lock.ok).toBe(true);
+            if (!lock.ok) return;
+
+            // Never pollute the consumer repo: no .harness/ under the workspace.
+            expect(existsSync(join(repo, '.harness'))).toBe(false);
+            // The lock is under the host-local cache dir.
+            expect(lock.lockPath.startsWith(join(cache.dir, 'ws-locks'))).toBe(true);
+            expect(existsSync(lock.lockPath)).toBe(true);
+
+            lock.release();
+            expect(existsSync(lock.lockPath)).toBe(false);
+            expect(existsSync(join(repo, '.harness'))).toBe(false);
+        } finally {
+            temp.cleanup();
+            cache.cleanup();
+        }
+    });
+
+    it('P1.4: ws.lock resolves realpath (blocks symlink alias) and releases cleanly', () => {
+        if (process.platform === 'win32') return;
+        const temp = makeTempDir();
+        const cache = makeTempDir('host-runtime-ws-locks-');
+        try {
+            const realDir = join(temp.dir, 'repo');
+            const aliasDir = join(temp.dir, 'alias');
+            mkdirSync(realDir);
+            symlinkSync(realDir, aliasDir);
+
+            const lock1 = acquireWorkspaceLock(realDir, { cacheDir: cache.dir });
+            expect(lock1.ok).toBe(true);
+            if (!lock1.ok) return;
+            expect(lock1.lockPath.startsWith(join(cache.dir, 'ws-locks'))).toBe(true);
+
+            // The alias resolves to the same realpath, so it contends on the same lock.
+            const lock2 = acquireWorkspaceLock(aliasDir, { cacheDir: cache.dir });
+            expect(lock2.ok).toBe(false);
+            if (!lock2.ok) {
+                expect(lock2.code).toBe('WORKSPACE_BUSY');
+                expect(lock2.lockPath).toBe(lock1.lockPath);
+            }
+
+            lock1.release();
+            expect(existsSync(lock1.lockPath)).toBe(false);
+
+            const lock3 = acquireWorkspaceLock(aliasDir, { cacheDir: cache.dir });
+            expect(lock3.ok).toBe(true);
+            if (lock3.ok) lock3.release();
+        } finally {
+            temp.cleanup();
+            cache.cleanup();
+        }
+    });
+
+    it('P1.4: lock path is <cacheDir>/ws-locks/<sha256(realpath)>.lock and is alias-stable', () => {
+        if (process.platform === 'win32') return;
+        const temp = makeTempDir();
+        const cache = makeTempDir('host-runtime-ws-locks-');
+        try {
+            const realDir = join(temp.dir, 'repo');
+            const aliasDir = join(temp.dir, 'alias');
+            mkdirSync(realDir);
+            symlinkSync(realDir, aliasDir);
+
+            const fromReal = resolveWorkspaceLockPath(realDir, { cacheDir: cache.dir });
+            const fromAlias = resolveWorkspaceLockPath(aliasDir, { cacheDir: cache.dir });
+            expect(fromAlias).toBe(fromReal);
+            expect(fromReal.startsWith(join(cache.dir, 'ws-locks'))).toBe(true);
+            // basename = 64 hex chars (sha256) + '.lock'
+            const base = fromReal.slice(fromReal.lastIndexOf('/') + 1);
+            expect(base).toMatch(/^[0-9a-f]{64}\.lock$/);
+        } finally {
+            temp.cleanup();
+            cache.cleanup();
+        }
+    });
+
+    it('clamps the lock TTL so a caller-chosen policy.timeoutMs cannot expire it mid-run', () => {
+        expect(clampLockTtlMs(1)).toBe(5 * 60 * 1000);
+        expect(clampLockTtlMs(undefined)).toBe(15 * 60 * 1000);
+        expect(clampLockTtlMs(10 * 24 * 60 * 60 * 1000)).toBe(24 * 60 * 60 * 1000);
+        // Non-positive / garbage requests fall back to the default, then clamp.
+        expect(clampLockTtlMs(0)).toBe(15 * 60 * 1000);
+        expect(clampLockTtlMs(Number.NaN)).toBe(15 * 60 * 1000);
+        // A request already inside the range is honored unchanged.
+        expect(clampLockTtlMs(7 * 60 * 1000)).toBe(7 * 60 * 1000);
+    });
+
+    it('P1.4: reclaims a stale ws.lock when the owner PID is dead', () => {
+        const temp = makeTempDir();
+        const cache = makeTempDir('host-runtime-ws-locks-');
+        try {
+            const repo = join(temp.dir, 'repo');
+            mkdirSync(repo);
+            const lockPath = resolveWorkspaceLockPath(repo, { cacheDir: cache.dir });
+            mkdirSync(join(cache.dir, 'ws-locks'), { recursive: true });
+            writeFileSync(
+                lockPath,
+                JSON.stringify({ token: 'old', pid: 999999, host: 'test-host', acquiredAt: Date.now(), ttlMs: 60_000 }),
+                'utf8',
+            );
+            const lock = acquireWorkspaceLock(repo, {
+                cacheDir: cache.dir,
+                host: 'test-host',
+                isPidAliveImpl: () => false,
+            });
+            expect(lock.ok).toBe(true);
+            if (!lock.ok) return;
+            expect(lock.lockPath).toBe(lockPath);
+            lock.release();
+            expect(existsSync(lockPath)).toBe(false);
+        } finally {
+            temp.cleanup();
+            cache.cleanup();
+        }
+    });
+
+    it('P1.4: reclaims an expired ws.lock once the recorded TTL elapses', () => {
+        const temp = makeTempDir();
+        const cache = makeTempDir('host-runtime-ws-locks-');
+        try {
+            const repo = join(temp.dir, 'repo');
+            mkdirSync(repo);
+            const lockPath = resolveWorkspaceLockPath(repo, { cacheDir: cache.dir });
+            mkdirSync(join(cache.dir, 'ws-locks'), { recursive: true });
+            const acquiredAt = 1_000_000;
+            writeFileSync(
+                lockPath,
+                JSON.stringify({ token: 'old', pid: process.pid, host: 'test-host', acquiredAt, ttlMs: 60_000 }),
+                'utf8',
+            );
+            // Owner PID is alive and same host: only the TTL can reclaim it.
+            const lock = acquireWorkspaceLock(repo, {
+                cacheDir: cache.dir,
+                host: 'test-host',
+                isPidAliveImpl: () => true,
+                nowImpl: () => acquiredAt + 60_001,
+            });
+            expect(lock.ok).toBe(true);
+            if (lock.ok) lock.release();
+        } finally {
+            temp.cleanup();
+            cache.cleanup();
+        }
+    });
+
+    it('P1.4: a live same-host owner keeps the lock busy', () => {
+        const temp = makeTempDir();
+        const cache = makeTempDir('host-runtime-ws-locks-');
+        try {
+            const repo = join(temp.dir, 'repo');
+            mkdirSync(repo);
+            const lock1 = acquireWorkspaceLock(repo, {
+                cacheDir: cache.dir,
+                host: 'test-host',
+                isPidAliveImpl: () => true,
+            });
+            expect(lock1.ok).toBe(true);
+            if (!lock1.ok) return;
+            const lock2 = acquireWorkspaceLock(repo, {
+                cacheDir: cache.dir,
+                host: 'test-host',
+                isPidAliveImpl: () => true,
+            });
+            expect(lock2.ok).toBe(false);
+            if (!lock2.ok) {
+                expect(lock2.code).toBe('WORKSPACE_BUSY');
+                expect(lock2.lockPath).toBe(lock1.lockPath);
+            }
+            lock1.release();
+            expect(existsSync(lock1.lockPath)).toBe(false);
+        } finally {
+            temp.cleanup();
+            cache.cleanup();
         }
     });
 });
