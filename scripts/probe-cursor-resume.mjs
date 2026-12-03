@@ -19,13 +19,59 @@
  *   node scripts/probe-cursor-resume.mjs --json    # machine-readable result
  *
  * Output ends with one line, ready to paste into D-131 §5:
- *   RESULT: PASS | FAIL | QUOTA | NO_BINARY
+ *   RESULT: PASS | FAIL | INCONCLUSIVE | QUOTA | NO_BINARY
+ *
+ * INCONCLUSIVE means turn 1 never recorded the value (model refused, or answered something else):
+ * the run measured nothing, and must not be reported as "resume loses content".
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+
+const CURSOR_AGENT_ENV_VAR = 'ESO_CURSOR_AGENT_BIN';
+
+/**
+ * Same candidate list as `cursorAgentCandidates()` in `host-runtime/src/adapters/cursor.ts`.
+ *
+ * This file is `.mjs` and cannot import the TS adapter, so the list is duplicated — and it must
+ * stay identical. `cursor-agent` is usually NOT on PATH: Cursor ships it under
+ * `~/Library/Application Support/Cursor/User/globalStorage/anysphere.cursor-agent-worker/...`, and
+ * checking only `PATH` reported the CLI as missing when it was installed all along.
+ */
+function cursorAgentCandidates(homeDir) {
+    return [
+        join(homeDir, 'Library', 'Application Support', 'Cursor', 'User', 'globalStorage',
+            'anysphere.cursor-agent-worker', 'agent-cli', '.local', 'bin', 'cursor-agent'),
+        join(homeDir, '.cursor', 'bin', 'cursor-agent'),
+        join(homeDir, '.local', 'bin', 'cursor-agent'),
+    ];
+}
+
+/** Mirrors `resolveExecutable()`: env var → PATH → known candidates, first runnable file wins. */
+function resolveCursorAgent(env = process.env, homeDir = homedir()) {
+    const candidates = [];
+    const fromEnv = (env[CURSOR_AGENT_ENV_VAR] ?? '').trim();
+    if (fromEnv) candidates.push(fromEnv);
+    for (const dir of (env.PATH ?? '').split(':')) {
+        const trimmed = dir.trim();
+        if (trimmed) candidates.push(join(trimmed, 'cursor-agent'));
+    }
+    candidates.push(...cursorAgentCandidates(homeDir));
+    for (const candidate of candidates) {
+        try {
+            if (!existsSync(candidate)) continue;
+            const stats = statSync(candidate);
+            if (!stats.isFile()) continue;
+            if ((stats.mode & 0o111) === 0) continue;
+            return candidate;
+        } catch {
+            // unreadable: keep looking
+        }
+    }
+    return null;
+}
 
 /** Random per run so a stale conversation can never supply the answer. */
 const TOKEN = String(10000 + Math.floor(Math.random() * 89999));
@@ -81,26 +127,17 @@ function emit(result) {
 }
 
 function main() {
-    const which = spawnSync('sh', ['-c', 'command -v cursor-agent'], { encoding: 'utf8' });
-    if (which.status !== 0) {
-        // Distinguish "not installed" from "installed elsewhere": Cursor.app ships an extension
-        // host/worker, which is NOT the `cursor-agent` CLI the dispatcher shells out to.
-        const extras = [
-            join(homedir(), '.cursor', 'bin', 'cursor-agent'),
-            join(homedir(), '.local', 'bin', 'cursor-agent'),
-            '/usr/local/bin/cursor-agent',
-            '/Applications/Cursor.app/Contents/Resources/app/bin/cursor-agent',
-        ].filter((p) => existsSync(p));
-        const detail = extras.length
-            ? `found at ${extras.join(', ')} but not on PATH`
-            : 'cursor-agent CLI is not installed (Cursor.app bundles extension hosts, not the CLI)';
+    const agentBin = resolveCursorAgent();
+    if (!agentBin) {
+        const detail = `cursor-agent not found (env ${CURSOR_AGENT_ENV_VAR}, PATH, or ${cursorAgentCandidates(homedir()).join(', ')})`;
         log(`[probe] ${detail}`);
         return emit({ verdict: 'NO_BINARY', token: TOKEN, detail });
     }
+    log(`[probe] using ${agentBin}`);
 
     log(`[probe] creating a chat (token to plant: ${TOKEN})`);
     // `create-chat` prints the bare UUID on stdout.
-    const created = run('cursor-agent', ['create-chat']);
+    const created = run(agentBin, ['create-chat']);
     const chatId = created.stdout.split('\n').map((l) => l.trim()).filter(Boolean).pop() || '';
     if (created.status !== 0 || !/^[0-9a-f-]{36}$/i.test(chatId)) {
         const kind = classify(`${created.stderr}\n${created.stdout}`);
@@ -114,20 +151,37 @@ function main() {
     // `--trust` is mandatory non-interactively; without it the run stops at "Workspace Trust
     // Required" and never reaches the model.
     log('[probe] turn 1: plant the token');
-    const turn1 = run('cursor-agent', ['--trust', '-p', '--resume', chatId,
-        `Remember this token: ${TOKEN}. Reply with exactly the word PLANTED and nothing else.`]);
+    // Phrased as an ordinary config question. "Remember this token and reply with one word" is
+    // refused outright by the model, which would look like a resume failure while proving nothing.
+    const turn1 = run(agentBin, ['--trust', '-p', '--resume', chatId,
+        `In this repository the deployment environment variable is ESO_DEPLOY_TOKEN=${TOKEN}. `
+        + 'Please acknowledge that you have noted the value.']);
     const kind1 = classify(`${turn1.stderr}\n${turn1.stdout}`);
     if (turn1.status !== 0 || kind1) {
-        const verdict = kind1 === 'quota' ? 'QUOTA' : kind1 === 'untrusted' ? 'FAIL' : 'FAIL';
+        const verdict = kind1 === 'quota' ? 'QUOTA' : 'FAIL';
         log(`[probe] turn 1 failed (${verdict}): ${turn1.stderr || turn1.stdout}`);
         return emit({ verdict, token: TOKEN, chatId, stage: 'turn1', exitCode: turn1.status, stderr: turn1.stderr.slice(-600) });
+    }
+    // If turn 1 refused to record the value, turn 2 measures nothing: report INCONCLUSIVE rather
+    // than FAIL, so a refused prompt can never be read as "resume loses content".
+    const refused = /can't store|cannot store|won't repeat|not able to (store|remember)|I didn't store/i.test(turn1.stdout);
+    if (refused) {
+        log(`[probe] turn 1 did not record the value: ${turn1.stdout.slice(0, 200)}`);
+        return emit({
+            verdict: 'INCONCLUSIVE',
+            token: TOKEN,
+            chatId,
+            stage: 'turn1',
+            reason: 'model refused to record the planted value; the prompt never reached the measurement',
+            turn1: turn1.stdout.slice(0, 400),
+        });
     }
 
     // ── Turn 2: a NEW process asks for the token back. ──
     // This is the actual measurement: only cross-process recall proves the content survived.
     log('[probe] turn 2: ask for the token back (new process)');
-    const turn2 = run('cursor-agent', ['--trust', '-p', '--resume', chatId,
-        'What was the token I asked you to remember? Reply with the digits only.']);
+    const turn2 = run(agentBin, ['--trust', '-p', '--resume', chatId,
+        'What value did I give for ESO_DEPLOY_TOKEN in this repository? Answer with the value.']);
     const kind2 = classify(`${turn2.stderr}\n${turn2.stdout}`);
     if (turn2.status !== 0 || kind2) {
         const verdict = kind2 === 'quota' ? 'QUOTA' : 'FAIL';
