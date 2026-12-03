@@ -62,6 +62,13 @@ test('SLP skill documents the swarm contract', () => {
 });
 
 test('trace stage reports the execution shape', () => {
+  // `executionShape` replaced the old hard-coded "swarm workers (post_message / read_board /
+  // swarm_wait)" label: the shape is now DERIVED from the events, so a turn with no shape marker
+  // says "not reported" instead of claiming swarm. Assert that derivation, not the dead string.
+  assert.match(REQ, /const shapeMarkers = events/);
+  assert.match(REQ, /evidence\['executionShape'\] \|\| event\.evidence\['subagentKind'\]/);
   assert.match(REQ, /const executionShape = shapeMarkers\.includes\('swarm'\)/);
-  assert.match(REQ, /swarm workers \(post_message \/ read_board \/ swarm_wait\)/);
+  // Swarm wins over subagent when both appear, and absence is reported as absence.
+  assert.match(REQ, /shapeMarkers\.includes\('swarm'\) \? 'swarm' : shapeMarkers\.includes\('subagent'\) \? 'subagent' : 'not reported'/);
+  assert.doesNotMatch(REQ, /swarm workers \(post_message/);
 });
