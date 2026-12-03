@@ -22,6 +22,7 @@ export function parseFlowArgs(argv = []) {
     let startWorker = '';
     let resume = false;
     let dryRun = false;
+    let viaMailbox = false;
     let traceDir = '';
     for (let i = 0; i < argv.length; i += 1) {
         const arg = argv[i];
@@ -32,6 +33,8 @@ export function parseFlowArgs(argv = []) {
             i += 1;
         } else if (arg.startsWith('--start-worker=')) {
             startWorker = arg.slice('--start-worker='.length).trim();
+        } else if (arg === '--via-mailbox') {
+            viaMailbox = true;
         } else if (arg === '--trace-dir') {
             traceDir = String(argv[i + 1] ?? '').trim();
             i += 1;
@@ -39,7 +42,7 @@ export function parseFlowArgs(argv = []) {
             traceDir = arg.slice('--trace-dir='.length).trim();
         }
     }
-    return { startWorker, resume, dryRun, traceDir };
+    return { startWorker, resume, dryRun, viaMailbox, traceDir };
 }
 
 export function traceCheckpointPath(traceId, baseDir = process.cwd()) {
@@ -136,6 +139,9 @@ export async function orchestrateFlow(opts = {}) {
     const dry = cli.dryRun || env.ESO_DRY !== '0';
     const nowImpl = opts.nowImpl ?? (() => Date.now());
     const dispatchTtlMs = Number(env.ESO_DISPATCH_TTL_MS || DEFAULT_DISPATCH_TTL_MS);
+    // Mailbox transport (P3/P6): a host behind NAT has no `remoteUrl`, so the envelope has to travel
+    // through ESO. Enabled by `--via-mailbox` or ESO_VIA_MAILBOX=1.
+    const viaMailbox = cli.viaMailbox || String(env.ESO_VIA_MAILBOX || '') === '1';
 
     if (!consumer || !flowId || !prompt || !runtimeKey || !operator || !remoteToken) {
         throw new Error('missing env: ESO_CONSUMER/ESO_FLOW/ESO_PROMPT/ESO_RUNTIME_KEY/ESO_OPERATOR_TOKEN/ESO_REMOTE_TOKEN');
@@ -208,11 +214,15 @@ export async function orchestrateFlow(opts = {}) {
             return local ? modes.includes('A') : modes.includes('B');
         };
         const ordered = [];
+        // With the mailbox, a remote host is reachable even without a `remoteUrl` — that is the whole
+        // reason the transport exists. Requiring `remoteHosts[key]` here would drop every NAT host
+        // from the candidate list and the flow would look unroutable.
+        const reachable = (key) => key === runtimeKey || key === 'main-chat' || Boolean(remoteHosts[key]) || viaMailbox;
         for (const key of allowed) {
-            if ((key === runtimeKey || remoteHosts[key]) && modeAllows(key)) ordered.push(key);
+            if (reachable(key) && modeAllows(key)) ordered.push(key);
         }
         for (const key of fallbackHosts) {
-            if (!ordered.includes(key) && (key === runtimeKey || key === 'main-chat' || remoteHosts[key]) && modeAllows(key)) ordered.push(key);
+            if (!ordered.includes(key) && reachable(key) && modeAllows(key)) ordered.push(key);
         }
         return ordered;
     }
@@ -284,11 +294,15 @@ export async function orchestrateFlow(opts = {}) {
             }
         }
         try {
+            // Without a `remoteUrl` (host behind NAT) the mailbox is the only way to reach the target;
+            // passing `--remote-url undefined` used to be the outcome, which failed on URL validation.
+            const useMailbox = viaMailbox || !remoteHosts[target];
             const report = run('bun', [
                 'src/cli.ts', 'dispatch', '--consumer', consumer, '--from-runtime-key', runtimeKey,
                 '--to-runtime-key', target, '--flow', flowId, '--worker', currentWorkerId, '--adapter', adapter,
                 ...(dry ? ['--dry-run'] : []), '--max-steps', '1', '--prompt', prompt,
-                '--remote-url', remoteHosts[target], '--remote-token', remoteToken,
+                ...(useMailbox ? ['--via-mailbox'] : ['--remote-url', remoteHosts[target]]),
+                '--remote-token', remoteToken,
                 '--workspace-repo', workspaceRepo, '--trace-id', traceId, '--job-id', jobId,
                 '--dispatch-id', String(dispatchId), '--deadline-at', deadlineAt,
                 '--task-type', taskType, '--json',

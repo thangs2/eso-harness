@@ -137,5 +137,8 @@ declare module 'bun:test' {
     export const test: TestFn;
     export function beforeEach(fn: () => void | Promise<void>): void;
     export function afterEach(fn: () => void | Promise<void>): void;
+    /** File-scoped teardown: used to kill a spawned process exactly once per test file. */
+    export function afterAll(fn: () => void | Promise<void>): void;
+    export function beforeAll(fn: () => void | Promise<void>): void;
     export function expect(actual: any): any;
 }

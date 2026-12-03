@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import type { ChildProcessLike } from 'node:child_process';
@@ -127,7 +127,20 @@ async function admin(url: string, method: string, body: unknown): Promise<any> {
 }
 
 let esoPromise: Promise<EsoProc> | null = null;
+
+/**
+ * Kill the control plane once the file finishes. Each spawn holds a Postgres pool, and Postgres
+ * refuses the eleventh client with `53300 too many clients already`; a leaked process per run turns
+ * the next run into a failure that looks like a mailbox bug.
+ */
+function killEso(): void {
+    void esoPromise?.then((eso) => {
+        try { eso.child.kill('SIGKILL'); } catch { /* already gone */ }
+    }).catch(() => undefined);
+}
 let provisioned: Promise<Context> | null = null;
+
+afterAll(killEso);
 
 async function ctx(): Promise<Context | null> {
     if (!ENABLED) return null;
