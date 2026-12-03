@@ -19,6 +19,8 @@ import type { WorkerSelection } from './worker-policy';
 import { ModelUnavailableError, resolveModel } from './model-resolver';
 import type { ModelResolution } from './model-resolver';
 import { buildPrompt, promptFingerprint } from './prompt-builder';
+import { ProviderThreadStore } from './provider-thread';
+import { AppThreadClient, renderDelta, threadIdForTrace } from './remote/app-thread-client';
 import { retrieveBudgetFromEnv, retrieveKnowledge } from './knowledge-retrieve';
 import { buildBlockedEvidence, buildEvidence, eventForOutcome, parseEvidenceReport } from './evidence';
 import type { EvidenceRedaction, Outcome, WorkerEvidence } from './evidence';
@@ -73,6 +75,18 @@ export interface EntrypointOptions {
     repromptEvidence?: boolean;
     /** Test seam: use this adapter instead of constructing one by name. */
     adapterOverride?: HostAdapter;
+    /**
+     * `P4` — native session store. Defaults to `<cacheDir>/provider-threads.json`. Passing `false`
+     * disables resume entirely (single-shot runs, tests), which is the behaviour before `P4`.
+     */
+    providerThreads?: ProviderThreadStore | false;
+    /**
+     * `P4` — opt in to AppThread sync (delta context + turn history). Off by default: a consumer
+     * that never used threads would otherwise trigger failed reads and two warnings every step.
+     */
+    appThread?: boolean;
+    /** `P4` — AppThread client override (tests); implies `appThread` when supplied. */
+    appThreads?: AppThreadClient | false;
     env?: Record<string, string | undefined>;
     homeDir?: string;
     log?: (line: string) => void;
@@ -655,14 +669,75 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
               }
             : undefined;
 
+        // ── P4: resume the provider's own session, and rebuild context only when it has to ──
+        //
+        // A native session already holds the earlier turns, so the default is to send just this
+        // step's prompt with `--conversation`/`--resume`. The AppThread delta exists for the case
+        // where that session is gone (expired, or a different host): then the context is rebuilt
+        // from ESO instead of being silently lost.
+        const threadId = threadIdForTrace(traceId);
+        const threads = options.providerThreads === false
+            ? null
+            : options.providerThreads ?? new ProviderThreadStore({ env: options.env ?? process.env });
+        // Off unless asked for. Threading is opt-in (`--app-thread`), because a consumer that never
+        // used threads would otherwise pay two failed requests — and two warnings — on every step.
+        // `options.appThreads === false` also disables it for callers that want the pre-P4 shape.
+        const appThreads = options.appThreads === false || !(options.appThread || options.appThreads)
+            ? null
+            : options.appThreads ?? new AppThreadClient({
+                baseUrl: options.baseUrl,
+                consumer,
+                authToken: options.authToken,
+                fetchImpl: options.fetchImpl,
+            });
+        const existingThread = threads?.get(traceId, runtimeKey) ?? null;
+        let deltaBlock = '';
+        let lastKnownSeq = existingThread?.lastSyncedSeq ?? 0;
+        if (appThreads) {
+            try {
+                const turns = await appThreads.listTurns(threadId, existingThread?.lastSyncedSeq ?? 0);
+                if (turns.length) {
+                    deltaBlock = renderDelta(turns);
+                    lastKnownSeq = Math.max(lastKnownSeq, ...turns.map((t) => t.seq));
+                }
+            } catch (error) {
+                // Context is an optimisation: a thread read failure must not fail the step.
+                warnings.push('APP_THREAD_READ_FAILED');
+                log(`[warn] app-thread read failed: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        }
+        // `deltaBlock` is already exactly the turns this runtime has not consumed: the read used
+        // `afterSeq = lastSyncedSeq`, so a run that only ever executed here yields an empty block.
+        // Gating on `existingThread` too was the bug — Host A (T1-3) → Host B (T4-5) → Host A (T6)
+        // would drop T4-5 from the prompt and then advance the cursor past them, leaving Host A's
+        // session permanently blind to what B did.
+        const promptWithDelta = (deltaBlock
+            ? buildPrompt({
+                consumerId: consumer,
+                runtimeKey,
+                flow,
+                worker: current.worker,
+                placement: current.placement,
+                model: resolution.model,
+                adapter: adapterName,
+                userPrompt: options.prompt,
+                hostStep,
+                maxSteps,
+                taskType: options.taskType ?? flow.taskType,
+                knowledgeContext: retrieved?.block,
+                deltaTurns: deltaBlock,
+            })
+            : prompt);
+
         const adapterRequest: AdapterRequest = {
             workerId: current.worker.id,
             model: resolution.model,
             ...(resolution.effort ? { effort: resolution.effort } : {}),
-            prompt,
+            prompt: promptWithDelta,
             timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
             cwd: stepCwd,
             env: options.env ?? process.env,
+            ...(existingThread?.nativeSessionId ? { sessionId: existingThread.nativeSessionId } : {}),
         };
         let result = await adapter.run(adapterRequest);
         let report = parseEvidenceReport(result.stdout);
@@ -725,6 +800,44 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             ...(preTurnJudgmentSummary ? { judgment: preTurnJudgmentSummary } : {}),
             redaction,
         });
+
+        // ── P4: persist what this step taught us, for the NEXT host or a later resume ──
+        //
+        // The session id is captured from the run itself (`--output-format json`), never guessed:
+        // binding a trace to an invented id would resume somebody else's conversation. A failure
+        // here is a warning, not a step failure — the work already happened.
+        if (threads && result.sessionId) {
+            try {
+                const previous = threads.get(traceId, runtimeKey);
+                if (!previous || previous.nativeSessionId !== result.sessionId) {
+                    threads.setSession(traceId, runtimeKey, result.sessionId);
+                }
+            } catch (error) {
+                warnings.push('PROVIDER_THREAD_WRITE_FAILED');
+                log(`[warn] provider thread write failed: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        }
+        if (appThreads) {
+            try {
+                // Upsert first: a first turn against an unknown thread is a 404 (P2.3 contract).
+                await appThreads.upsertThread(threadId, { traceId, runtimeKey });
+                // Host-issued seq continues from what we already know; the server dedupes on
+                // (threadId, seq), so a replayed step lands on the same row instead of a new one.
+                const nextSeq = lastKnownSeq + 1;
+                await appThreads.appendTurn(threadId, {
+                    seq: nextSeq,
+                    role: 'assistant',
+                    content: `[${current.worker.id}] ${evidence.outcome}`,
+                });
+                lastKnownSeq = nextSeq;
+                if (threads && threads.get(traceId, runtimeKey)) {
+                    threads.markSynced(traceId, runtimeKey, nextSeq);
+                }
+            } catch (error) {
+                warnings.push('APP_THREAD_WRITE_FAILED');
+                log(`[warn] app-thread write failed: ${error instanceof Error ? error.message : String(error)}`);
+            }
+        }
 
         const edge = evidence.outcome === 'PASS' ? nextEdge(flow, current.worker.id, evidence.outcome) : null;
         let nextWorkerId: string | null = null;

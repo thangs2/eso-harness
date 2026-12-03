@@ -9,7 +9,7 @@
 
 import { join } from 'node:path';
 import type { AdapterRequest, AdapterResult, ExecutableAdapterOptions, HostAdapter } from './types';
-import { DEFAULT_TIMEOUT_MS, blockedResult, resolveExecutable, sanitizeChildEnv, spawnProcess } from './types';
+import { DEFAULT_TIMEOUT_MS, blockedResult, resolveExecutable, sanitizeChildEnv, spawnProcess, unwrapJsonOutput } from './types';
 
 export const AGY_ENV_VAR = 'ESO_AGY_BIN';
 
@@ -55,22 +55,40 @@ export class AgyAdapter implements HostAdapter {
         }
 
         const effortArgs = agyEffortArgs(request.effort);
-        const args = ['--model', request.model, ...effortArgs, '-p', request.prompt];
+        const timeoutMs = request.timeoutMs || DEFAULT_TIMEOUT_MS;
+        // `-p` CONSUMES the next argument, so the prompt must never be followed by a flag:
+        // `-p "<prompt>" --output-format json` makes agy take `--output-format` as the prompt and
+        // silently drop the real one. `-p=<prompt>` is the only order that cannot go wrong.
+        // `--print-timeout` requires a unit ("60" is rejected: missing unit in duration), and it
+        // must not exceed the outer spawn timeout or the CLI is killed before it can answer.
+        const printTimeout = `${Math.max(1, Math.floor(timeoutMs / 1000) - 1)}s`;
+        const resume = String(request.sessionId ?? '').trim();
+        const args = [
+            '--model', request.model,
+            ...effortArgs,
+            '--print-timeout', printTimeout,
+            ...(resume ? ['--conversation', resume] : []),
+            '--output-format', 'json',
+            `-p=${request.prompt}`,
+        ];
         const result = await spawnProcess(executable, args, {
             cwd: request.cwd,
             // The host-runtime already emits the Mode A prompt/worker observations.
             // Prevent the child AGY hook from double-posting the worker prompt.
             env: sanitizeChildEnv({ ...(request.env ?? this.options.env ?? process.env), ESO_OBSERVE_DISABLED: '1' }),
-            timeoutMs: request.timeoutMs || DEFAULT_TIMEOUT_MS,
+            timeoutMs,
         });
+        const unwrapped = unwrapJsonOutput(result.stdout);
 
         return {
             adapter: this.name,
-            command: [executable, '--model', request.model, ...effortArgs, '-p', '<prompt>'],
+            command: [executable, '--model', request.model, ...effortArgs, '--output-format', 'json', '-p=<prompt>'],
             ok: result.ok,
             exitCode: result.exitCode,
-            stdout: result.stdout,
+            // Plain text, not the JSON envelope: deriveOutcome/evidence read the reply.
+            stdout: unwrapped.text,
             stderr: result.stderr,
+            ...(unwrapped.sessionId ? { sessionId: unwrapped.sessionId } : {}),
             durationMs: result.durationMs,
             timedOut: result.timedOut,
             blocked: Boolean(result.spawnError),

@@ -15,7 +15,7 @@
 
 import { join } from 'node:path';
 import type { AdapterRequest, AdapterResult, ExecutableAdapterOptions, HostAdapter } from './types';
-import { DEFAULT_TIMEOUT_MS, blockedResult, resolveExecutable, sanitizeChildEnv, spawnProcess } from './types';
+import { DEFAULT_TIMEOUT_MS, blockedResult, resolveExecutable, sanitizeChildEnv, spawnProcess, unwrapJsonOutput } from './types';
 
 export const CURSOR_AGENT_ENV_VAR = 'ESO_CURSOR_AGENT_BIN';
 
@@ -71,21 +71,33 @@ export class CursorAdapter implements HostAdapter {
         }
 
         // Deliberately no --effort: cursor-agent does not support it (effort lives in the model id).
-        const args = ['--trust', '-p', '--model', request.model, request.prompt];
+        // `--trust` is mandatory non-interactively (measured in P1.5: without it the run stops at
+        // "Workspace Trust Required" and never reaches the model). `--output-format json` is where
+        // `session_id` comes from, so the next step can resume this chat instead of replaying it.
+        const resume = String(request.sessionId ?? '').trim();
+        const args = [
+            '--trust', '--model', request.model,
+            '--output-format', 'json',
+            ...(resume ? ['--resume', resume] : []),
+            `-p=${request.prompt}`,
+        ];
         const result = await spawnProcess(executable, args, {
             cwd: request.cwd,
             env: sanitizeChildEnv(request.env ?? this.options.env ?? process.env),
             timeoutMs: request.timeoutMs || DEFAULT_TIMEOUT_MS,
         });
+        const unwrapped = unwrapJsonOutput(result.stdout);
 
         return {
             adapter: this.name,
             // Prompt arg is masked: adapter results are logged and must not carry the prompt body.
-            command: [executable, '--trust', '-p', '--model', request.model, '<prompt>'],
+            command: [executable, '--trust', '--model', request.model, '--output-format', 'json', ...(resume ? ['--resume', '<sessionId>'] : []), '-p=<prompt>'],
             ok: result.ok,
             exitCode: result.exitCode,
-            stdout: result.stdout,
+            // Plain text, not the JSON envelope: deriveOutcome/evidence read the reply.
+            stdout: unwrapped.text,
             stderr: result.stderr,
+            ...(unwrapped.sessionId ? { sessionId: unwrapped.sessionId } : {}),
             durationMs: result.durationMs,
             timedOut: result.timedOut,
             blocked: Boolean(result.spawnError),

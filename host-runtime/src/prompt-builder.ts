@@ -26,6 +26,15 @@ export interface PromptInput {
      * caller, so determinism here is unchanged.
      */
     knowledgeContext?: string;
+    /**
+     * `P4` — turns from the `AppThread` the resumed session has not seen yet
+     * (`GET /app-threads/:id/turns?afterSeq=<lastSyncedSeq>`), already rendered by the caller.
+     *
+     * Empty/absent ⇒ no delta block. A provider that resumed natively already holds these turns;
+     * this section exists for the fallback where the session was lost and the context has to be
+     * rebuilt from ESO.
+     */
+    deltaTurns?: string;
 }
 
 function list(value: string[] | undefined): string {
@@ -93,6 +102,9 @@ export function buildPrompt(input: PromptInput): string {
         '## Worker instructions',
         worker.instructions?.trim() || 'No worker instructions were published in the config snapshot.',
         '',
+        // `P4` delta: prior turns the resumed provider does not have. Placed before the user request
+        // so the request stays the last thing the agent reads.
+        ...(input.deltaTurns?.trim() ? ['## Prior turns (delta)', input.deltaTurns.trim(), ''] : []),
         // Only when retrieval actually produced something. `knowledge` is a single array element
         // that carries its own trailing newline: pushing it as its own entry and '' as another
         // would insert TWO blank lines (one part terminator + one blank element) where the

@@ -25,6 +25,11 @@ export interface AdapterRequest {
     timeoutMs: number;
     cwd?: string;
     env?: Record<string, string | undefined>;
+    /**
+     * Provider-native session to resume (`P4`). Supplied by the host from its `ProviderThread`
+     * store; absent on the first step of a trace or after the session was lost.
+     */
+    sessionId?: string;
 }
 
 export interface AdapterResult {
@@ -44,10 +49,47 @@ export interface AdapterResult {
     /** Profile actually booted, for adapters that take one (DSH). */
     profile?: string;
     /**
+     * Provider-native session id for `P4` resume (`agy` conversation uuid / cursor chat uuid).
+     * Undefined when the adapter could not read one — never invented, because resuming a guessed id
+     * would attach the trace to somebody else's conversation.
+     */
+    sessionId?: string;
+    /**
      * False when the request named a model the adapter could not pass to the runtime, so the model
      * that actually ran is the profile's, not ESO's. Reported rather than implied.
      */
     modelApplied?: boolean;
+}
+
+/**
+ * Turn `--output-format json` stdout back into the plain text the outcome/evidence readers expect.
+ *
+ * Adapters now ask the CLI for JSON because that is where the session id lives. Downstream code
+ * (`deriveOutcome`, `evidence.ts`) still parses the model's reply, not the envelope, so the adapters
+ * unwrap here once instead of teaching every consumer a second format.
+ *
+ * If the CLI printed something that is not JSON (crash, or a version without the flag), the raw
+ * stdout is returned untouched: evidence quality must not depend on the wrapper succeeding.
+ */
+export function unwrapJsonOutput(rawStdout: string): { text: string; sessionId?: string } {
+    const raw = String(rawStdout ?? '');
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return { text: raw };
+    let parsed: any;
+    try {
+        parsed = JSON.parse(trimmed);
+    } catch {
+        return { text: raw };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { text: raw };
+    // `agy`: response · `cursor-agent`: result. Both carry the id under a different name.
+    const text = typeof parsed.response === 'string'
+        ? parsed.response
+        : typeof parsed.result === 'string'
+            ? parsed.result
+            : raw;
+    const sessionId = String(parsed.conversation_id ?? parsed.session_id ?? '').trim();
+    return { text, ...(sessionId ? { sessionId } : {}) };
 }
 
 export interface HostAdapter {

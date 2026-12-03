@@ -27,10 +27,12 @@ describe('cursor adapter', () => {
         expect(result.exitCode).toBe(0);
         expect(result.blocked).toBe(false);
         expect(result.dry).toBe(false);
-        expect(result.stdout).toContain('--trust -p --model auto');
+        expect(result.stdout).toContain('--trust --model auto');
         expect(result.stdout).toContain(request.prompt);
+        // --output-format json is where session_id comes from (P4).
+        expect(result.stdout).toContain('--output-format json');
         // The command recorded for logs masks the prompt body.
-        expect(result.command).toEqual(['/bin/echo', '--trust', '-p', '--model', 'auto', '<prompt>']);
+        expect(result.command).toEqual(['/bin/echo', '--trust', '--model', 'auto', '--output-format', 'json', '-p=<prompt>']);
         expect(result.command?.includes(request.prompt)).toBe(false);
     });
 
@@ -77,7 +79,10 @@ describe('agy adapter', () => {
         expect(adapter.resolve()).toBe('/bin/echo');
         const result = await adapter.run(request);
         expect(result.ok).toBe(true);
-        expect(result.stdout).toContain('--model auto -p');
+        expect(result.stdout).toContain('--model auto');
+        expect(result.stdout).toContain('--output-format json');
+        // -p=<prompt>: bare `-p <prompt>` would swallow the next flag as the prompt.
+        expect(result.stdout).toContain('-p=');
         expect(result.stdout).not.toContain('--effort');
     });
 
@@ -85,8 +90,8 @@ describe('agy adapter', () => {
         const adapter = new AgyAdapter({ env: { [AGY_ENV_VAR]: '/bin/echo', PATH: '' }, homeDir: '/nonexistent' });
         const result = await adapter.run({ ...request, effort: 'high' });
         expect(result.ok).toBe(true);
-        expect(result.stdout).toContain('--model auto --effort high -p');
-        expect(result.command).toEqual(['/bin/echo', '--model', 'auto', '--effort', 'high', '-p', '<prompt>']);
+        expect(result.stdout).toContain('--model auto --effort high');
+        expect(result.command).toEqual(['/bin/echo', '--model', 'auto', '--effort', 'high', '--output-format', 'json', '-p=<prompt>']);
     });
 
     it('never invents an unsupported agy effort value', async () => {
