@@ -826,8 +826,12 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
                 const nextSeq = lastKnownSeq + 1;
                 await appThreads.appendTurn(threadId, {
                     seq: nextSeq,
-                    role: 'assistant',
-                    content: `[${current.worker.id}] ${evidence.outcome}`,
+                    // ESO validates this on every append; omitting it is a 422, not a defaulted field.
+                    runtimeKey,
+                    workerId: current.worker.id,
+                    model: resolution.model,
+                    outcome: evidence.outcome,
+                    resultSummary: `${current.worker.id} ${evidence.outcome}`,
                 });
                 lastKnownSeq = nextSeq;
                 if (threads && threads.get(traceId, runtimeKey)) {

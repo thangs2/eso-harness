@@ -372,3 +372,105 @@ describe('P6 drill 3 — RESUME: A crashes mid-flow and --resume does not repeat
         }
     }, 90_000);
 });
+
+/**
+ * `Fix 4` — drills 2 and 3 against a REAL ESO process.
+ *
+ * The first pass exercised STALE and RESUME through `orchestrateFlow`'s seams, which proves the
+ * orchestrator's bookkeeping but not that the mailbox preserves the property end to end. These
+ * cases send the envelopes through the real control plane (Postgres-backed), so the stale
+ * `dispatchId` is dropped by something that actually stored it, and the resume cursor is read back
+ * from a thread ESO actually persisted.
+ *
+ * Gated on `ESO_TEST_DB_URL` like the NAT case; `afterAll(killEso)` keeps one control plane per
+ * file so the Postgres pool is not leaked between runs.
+ */
+
+describe('Fix 4 — drill 2 STALE over a real ESO process', () => {
+    run('two results for one trace: only the highest dispatchId is ever selected', async () => {
+        const c = await env();
+        if (!c) return;
+        const mailboxA = { baseUrl: c.eso.url, consumer: CONSUMER, authToken: c.tokenA, secret: REMOTE_SECRET, fromRuntimeKey: HOST_A };
+        const mailboxC = { baseUrl: c.eso.url, consumer: CONSUMER, authToken: c.tokenC, secret: REMOTE_SECRET, fromRuntimeKey: HOST_C };
+
+        // C answers the fallback dispatch (2) first; the abandoned dispatch (1) answers late.
+        await postSignedEnvelopeToMailbox(
+            { fromRuntimeKey: HOST_C, toRuntimeKey: HOST_A, traceId: 'trace-stale-e2e', dispatchId: 2, kind: 'result' },
+            await signedPass('trace-stale-e2e-2', 2),
+            mailboxC,
+        );
+        await postSignedEnvelopeToMailbox(
+            { fromRuntimeKey: HOST_C, toRuntimeKey: HOST_A, traceId: 'trace-stale-e2e', dispatchId: 1, kind: 'result' },
+            await signedPass('trace-stale-e2e-1', 1),
+            mailboxC,
+        );
+
+        // Both are stored by ESO (it is passive: it does not judge which one is current).
+        const outbox = await listPendingFor(HOST_A, mailboxA);
+        const stale = outbox.filter((m) => m.kind === 'result' && m.traceId === 'trace-stale-e2e');
+        expect(stale).toHaveLength(2);
+
+        // The coordinator's rule picks the highest; the stale envelope is present but never chosen.
+        const chosen = stale.reduce((best, item) => (item.dispatchId > best.dispatchId ? item : best));
+        expect(chosen.dispatchId).toBe(2);
+        const verified = await verifyResultSignature(chosen.signedEnvelope, REMOTE_SECRET);
+        expect(verified.jobId).toBe('trace-stale-e2e-2');
+        // And the dropped one is still individually valid: the filter is by dispatchId, not by trust.
+        const dropped = stale.find((m) => m.dispatchId === 1)!;
+        await expect(verifyResultSignature(dropped.signedEnvelope, REMOTE_SECRET)).resolves.toBeDefined();
+    }, 90_000);
+});
+
+describe('Fix 4 — drill 3 RESUME over a real ESO process', () => {
+    run('a thread persisted by ESO feeds the delta after a restart, and the cursor is not rewound', async () => {
+        const c = await env();
+        if (!c) return;
+
+        const { AppThreadClient, renderDelta, threadIdForTrace } = await import('../src/remote/app-thread-client');
+        const { ProviderThreadStore } = await import('../src/provider-thread');
+        const { makeTempDir } = await import('./remote-fixtures');
+
+        const cache = makeTempDir('hr-fix4-resume-');
+        // The AppThread routes authenticate with a host token (P2.3), exactly as listen/dispatch do.
+        const client = new AppThreadClient({
+            baseUrl: c.eso.url,
+            consumer: CONSUMER,
+            authToken: c.tokenA,
+        }).withRuntimeKey(HOST_A);
+        const threadId = threadIdForTrace('trace-resume-e2e');
+        try {
+            // ── Run 1: upsert, append turn 1, and bind a native session at seq 1.
+            await client.upsertThread(threadId, { traceId: 'trace-resume-e2e', runtimeKey: HOST_A });
+            const first = await client.appendTurn(threadId, { seq: 1, workerId: 'w1', outcome: 'PASS', resultSummary: 'w1 PASS' });
+            expect(first.created).toBe(true);
+            const store = new ProviderThreadStore({ cacheDir: cache.dir });
+            store.setSession('trace-resume-e2e', HOST_A, 'conv-e2e');
+            store.markSynced('trace-resume-e2e', HOST_A, 1);
+
+            // ── Host B runs while A is "down": its turn is written by the same thread API.
+            const second = await client.appendTurn(threadId, { seq: 2, workerId: 'w-from-B', outcome: 'PASS', resultSummary: 'w-from-B PASS' });
+            expect(second.created).toBe(true);
+
+            // ── Run 2 (after restart): a NEW store instance reads the cursor back from disk.
+            const reopened = new ProviderThreadStore({ cacheDir: cache.dir });
+            const entry = reopened.get('trace-resume-e2e', HOST_A)!;
+            expect(entry.nativeSessionId).toBe('conv-e2e');
+            expect(entry.lastSyncedSeq).toBe(1);
+
+            // The delta is exactly what A missed — turn 2 from B, never its own turn 1.
+            const turns = await client.listTurns(threadId, entry.lastSyncedSeq);
+            expect(turns.map((t) => t.seq)).toEqual([2]);
+            const block = renderDelta(turns);
+            expect(block).toContain('w-from-B');
+            expect(block).not.toContain('w1');
+
+            // Replaying turn 2 with the same seq is idempotent: the server dedupes on (threadId, seq).
+            const replay = await client.appendTurn(threadId, { seq: 2, workerId: 'w-from-B', outcome: 'PASS', resultSummary: 'w-from-B PASS' });
+            expect(replay.created).toBe(false);
+            // The thread still has exactly two turns, not three.
+            expect((await client.listTurns(threadId, 0)).length).toBe(2);
+        } finally {
+            cache.cleanup();
+        }
+    }, 90_000);
+});

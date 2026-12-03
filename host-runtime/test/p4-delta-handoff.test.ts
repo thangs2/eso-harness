@@ -37,7 +37,12 @@ function accepted(request: AdapterRequest[], extra: Partial<AdapterResult> = {})
 }
 
 /** Control plane that serves the snapshot, observations, and the AppThread turn log. */
-function harness(snapshot: ConfigSnapshot, turns: Array<{ seq: number; role: string; content: string }>) {
+/**
+ * Turns use the REAL `turnDto` shape (`workerId`/`outcome`/`resultSummary`, no `role`/`content`).
+ * The earlier fake here returned an invented `{role, content}` shape, which is why `P4` looked green
+ * while every real delta rendered empty — the fake was validating the client against itself.
+ */
+function harness(snapshot: ConfigSnapshot, turns: Array<{ seq: number; workerId?: string; outcome?: string; resultSummary?: string }>) {
     const appThreadCalls: Array<{ method: string; url: string; body: any }> = [];
     const fetchImpl: FetchLike = async (url, init) => {
         const method = init?.method ?? 'GET';
@@ -48,8 +53,9 @@ function harness(snapshot: ConfigSnapshot, turns: Array<{ seq: number; role: str
             appThreadCalls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : null });
             if (method === 'GET') {
                 const afterSeq = Number(/afterSeq=(\d+)/.exec(url)?.[1] ?? 0);
-                const items = turns.filter((t) => t.seq > afterSeq);
-                return new Response(JSON.stringify({ items }), { status: 200 });
+                const list = turns.filter((t) => t.seq > afterSeq);
+                // The route answers `{ threadId, turns }`.
+                return new Response(JSON.stringify({ threadId: 'trace-cross', turns: list }), { status: 200 });
             }
             if (method === 'PUT') return new Response(JSON.stringify({ ok: true }), { status: 200 });
             return new Response(JSON.stringify({ ok: true, created: true }), { status: 201 });
@@ -75,11 +81,11 @@ describe('P4 delta handoff across hosts', () => {
 
             // The thread holds 1-3 (A's own work) plus 4-5 (written by host B).
             const { fetchImpl, appThreadCalls } = harness(snapshot, [
-                { seq: 1, role: 'assistant', content: '[w1] PASS' },
-                { seq: 2, role: 'assistant', content: '[w1] PASS' },
-                { seq: 3, role: 'assistant', content: '[w1] PASS' },
-                { seq: 4, role: 'assistant', content: '[w-from-B] PASS' },
-                { seq: 5, role: 'assistant', content: '[w-from-B] PASS' },
+                { seq: 1, workerId: 'w1', outcome: 'PASS', resultSummary: 'own turn' },
+                { seq: 2, workerId: 'w1', outcome: 'PASS', resultSummary: 'own turn' },
+                { seq: 3, workerId: 'w1', outcome: 'PASS', resultSummary: 'own turn' },
+                { seq: 4, workerId: 'w-from-B', outcome: 'PASS', resultSummary: 'done by B' },
+                { seq: 5, workerId: 'w-from-B', outcome: 'PASS', resultSummary: 'done by B' },
             ]);
 
             const requests: AdapterRequest[] = [];
@@ -112,7 +118,7 @@ describe('P4 delta handoff across hosts', () => {
             // ...AND carries exactly B's turns 4-5, not A's 1-3 (already consumed).
             expect(requests[0].prompt).toContain('## Prior turns (delta)');
             expect(requests[0].prompt).toContain('w-from-B');
-            expect(requests[0].prompt).not.toContain('[1] assistant');
+            expect(requests[0].prompt).not.toContain('own turn');
 
             // The read was scoped to what A had not seen.
             expect(appThreadCalls.some((c) => c.method === 'GET' && c.url.includes('afterSeq=3'))).toBe(true);
@@ -130,8 +136,8 @@ describe('P4 delta handoff across hosts', () => {
             threads.markSynced('trace-solo', TEST_RUNTIME_KEY, 2);
 
             const { fetchImpl } = harness(snapshot, [
-                { seq: 1, role: 'assistant', content: '[w1] PASS' },
-                { seq: 2, role: 'assistant', content: '[w1] PASS' },
+                { seq: 1, workerId: 'w1', outcome: 'PASS', resultSummary: 'own turn' },
+                { seq: 2, workerId: 'w1', outcome: 'PASS', resultSummary: 'own turn' },
             ]);
 
             const requests: AdapterRequest[] = [];

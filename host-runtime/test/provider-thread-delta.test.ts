@@ -41,33 +41,33 @@ function fakeEso(handler: (url: string, init: any) => { status: number; body: an
 describe('renderDelta (P4)', () => {
     it('renders turns in order with their seq', () => {
         const text = renderDelta([
-            { seq: 1, role: 'user', content: 'first' },
-            { seq: 2, role: 'assistant', content: '[w1] PASS' },
+            { seq: 1, workerId: 'w1', outcome: 'PASS', resultSummary: 'first' },
+            { seq: 2, workerId: 'w1', outcome: 'PASS', resultSummary: '[w1] PASS' },
         ]);
-        expect(text).toContain('[1] user: first');
-        expect(text).toContain('[2] assistant: [w1] PASS');
+        expect(text).toContain('[1] w1 — PASS — first');
+        expect(text).toContain('[2] w1 — PASS — [w1] PASS');
     });
 
     it('is deterministic for the same turns', () => {
-        const turns = [{ seq: 1, role: 'user', content: 'a' }];
+        const turns = [{ seq: 1, workerId: 'w1', outcome: 'PASS', resultSummary: 'a' }];
         expect(renderDelta(turns)).toBe(renderDelta(turns));
     });
 
     it('truncates a long history so it cannot crowd out the request', () => {
-        const huge = Array.from({ length: 500 }, (_, i) => ({ seq: i + 1, role: 'user', content: 'x'.repeat(100) }));
+        const huge = Array.from({ length: 500 }, (_, i) => ({ seq: i + 1, workerId: 'w1', outcome: 'PASS', resultSummary: 'x'.repeat(100) }));
         const text = renderDelta(huge, 500);
         expect(text.length).toBeLessThan(700);
         expect(text).toContain('(truncated)');
     });
 
     it('skips empty turns', () => {
-        expect(renderDelta([{ seq: 1, role: 'user', content: '   ' }])).toBe('');
+        expect(renderDelta([{ seq: 1, workerId: 'w1', outcome: 'PASS', resultSummary: '   ' }])).toBe('[1] w1 — PASS');
     });
 });
 
 describe('buildPrompt delta block (P4)', () => {
     it('adds ## Prior turns (delta) when deltaTurns is given', () => {
-        const prompt = buildPrompt({ ...basePromptInput(), deltaTurns: '[1] user: earlier ask' });
+        const prompt = buildPrompt({ ...basePromptInput(), deltaTurns: '[1] w1 — PASS — earlier ask' });
         expect(prompt).toContain('## Prior turns (delta)');
         expect(prompt).toContain('earlier ask');
         // The request must stay the last thing before the reply contract.
@@ -100,7 +100,7 @@ describe('AppThreadClient (P4)', () => {
         const { calls, fetchImpl } = fakeEso(() => ({ status: 200, body: { created: true } }));
         const client = new AppThreadClient(opts(fetchImpl));
         await client.upsertThread('trace-1', { traceId: 'trace-1' });
-        await client.appendTurn('trace-1', { seq: 1, role: 'assistant', content: 'x' });
+        await client.appendTurn('trace-1', { seq: 1, runtimeKey: 'agy:agy', workerId: 'w1' });
         expect(calls[0].method).toBe('PUT');
         expect(calls[1].method).toBe('POST');
         expect(calls[1].url).toContain('/turns');
@@ -108,7 +108,7 @@ describe('AppThreadClient (P4)', () => {
 
     it('treats a 200 on the same (threadId, seq) as a normal replay, not an error', async () => {
         const { fetchImpl } = fakeEso(() => ({ status: 200, body: { created: false } }));
-        const result = await new AppThreadClient(opts(fetchImpl)).appendTurn('t', { seq: 3, role: 'assistant', content: 'x' });
+        const result = await new AppThreadClient(opts(fetchImpl)).appendTurn('t', { seq: 3, runtimeKey: 'agy:agy', workerId: 'w1' });
         expect(result.created).toBe(false);
     });
 
