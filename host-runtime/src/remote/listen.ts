@@ -24,6 +24,14 @@ import type { MailboxTransportOptions, MailboxMessage } from './mailbox-transpor
 
 export type ListenDecision = 'acked' | 'retry' | 'dead-letter';
 
+/** Raised before the first poll when the loop would otherwise spin against ESO. */
+export class ListenIntervalError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'ListenIntervalError';
+    }
+}
+
 export interface ListenOptions {
     deps: RemoteServerDeps;
     mailbox: MailboxTransportOptions;
@@ -131,15 +139,31 @@ export async function pollOnce(options: ListenOptions): Promise<{ handled: numbe
 }
 
 /**
+ * Minimum poll interval for an UNBOUNDED listener.
+ *
+ * A bounded run (`maxCycles`) may poll as fast as it likes — tests rely on it. An unbounded one has
+ * no other brake, so a 1ms interval would hammer ESO forever. The rule lives here, next to the loop
+ * that enforces it, because a guard only in the CLI is bypassed by any direct `listenLoop` caller.
+ */
+export const MIN_LISTEN_INTERVAL_MS = 250;
+
+/**
  * Poll until `signal` aborts. Sequential by design: one workspace is one lock, so running several
  * jobs from the same poll pass would only queue behind `ws.lock` anyway.
  */
 export async function listenLoop(
     options: ListenOptions & { intervalMs?: number; signal?: AbortSignal; maxCycles?: number },
 ): Promise<void> {
-    // Only clamp to 1ms: a caller that asks for 50ms must get 50ms, not "at least 50" silently
-    // turned into something else, and tests use small values deliberately.
-    const interval = Math.max(1, options.intervalMs ?? 2000);
+    const bounded = options.maxCycles !== undefined;
+    const requested = options.intervalMs ?? 2000;
+    if (!bounded && requested < MIN_LISTEN_INTERVAL_MS) {
+        throw new ListenIntervalError(
+            `intervalMs must be at least ${MIN_LISTEN_INTERVAL_MS} for an unbounded listener (got ${requested}); ` +
+            'pass maxCycles to bound the run',
+        );
+    }
+    // Clamp only to 1ms: a caller that asks for 50ms must get 50ms.
+    const interval = Math.max(1, requested);
     const sleep = options.mailbox.sleepImpl ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     let cycles = 0;
     for (;;) {

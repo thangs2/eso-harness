@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import { main, parseArgs } from '../src/cli';
 import type { ParsedListenOptions } from '../src/cli';
+import { listenLoop } from '../src/remote/listen';
 
 /**
  * `P3` — `listen` must be reachable from the command line.
@@ -63,6 +64,16 @@ describe('listen CLI (P3)', () => {
         ], { ESO_REMOTE_TOKEN: 'short' })).toThrow(/ESO_REMOTE_TOKEN/);
     });
 
+    it('boundary: 249 is rejected, 250 is accepted for an unbounded listener', () => {
+        expect(() => parseArgs(argv(['--interval-ms', '249']), {})).toThrow(/at least 250/);
+        expect(() => parseArgs(argv(['--interval-ms', '250']), {})).not.toThrow();
+    });
+
+    it('boundary: a bounded run accepts any positive interval, including below 250', () => {
+        expect(() => parseArgs(argv(['--interval-ms', '1', '--max-cycles', '1']), {})).not.toThrow();
+        expect(() => parseArgs(argv(['--interval-ms', '249', '--max-cycles', '2']), {})).not.toThrow();
+    });
+
     it('rejects a fast interval when the listener is unbounded', () => {
         // A bounded run may poll at 1ms; an unbounded one must not spin against ESO.
         expect(() => parseArgs(argv(['--interval-ms', '10']), {})).toThrow(/at least 250/);
@@ -112,5 +123,45 @@ describe('listen CLI (P3)', () => {
         } finally {
             (globalThis as any).fetch = originalFetch;
         }
+    });
+});
+
+describe('listenLoop interval guard (bypass-proof)', () => {
+    const deps = () => ({
+        options: { runtimeKey: 'agy:agy', port: 0, secret: 'secret-1234', esoBaseUrl: 'http://eso.test', consumer: 'c', hostToken: 't', allowedWorkspaces: ['/tmp'] },
+        log: () => undefined,
+        ledger: { getState: () => null, markInFlight: () => true, clearInFlight: () => undefined, set: () => undefined } as any,
+        nonces: new Map<string, number>(),
+    }) as any;
+    const mailbox = (fetchImpl: any) => ({ baseUrl: 'http://eso.test', consumer: 'c', authToken: 't', secret: 'secret-1234', fromRuntimeKey: 'agy:agy', fetchImpl, sleepImpl: async () => undefined });
+
+    it('rejects a sub-250ms interval when unbounded, even though the CLI guard is skipped', async () => {
+        // Called directly, as a programmatic caller would: the CLI never sees this.
+        let polls = 0;
+        const fetchImpl = async () => { polls += 1; return new Response(JSON.stringify({ items: [] }), { status: 200 }); };
+        await expect(listenLoop({ deps: deps(), mailbox: mailbox(fetchImpl), intervalMs: 10 })).rejects.toThrow(/at least 250/);
+        // It must refuse BEFORE polling, not after hammering once.
+        expect(polls).toBe(0);
+    });
+
+    it('accepts exactly 250 when unbounded', async () => {
+        let polls = 0;
+        const fetchImpl = async () => { polls += 1; return new Response(JSON.stringify({ items: [] }), { status: 200 }); };
+        const controller = new AbortController();
+        await listenLoop({
+            deps: deps(),
+            mailbox: mailbox(fetchImpl),
+            intervalMs: 250,
+            maxCycles: 1,
+        });
+        expect(polls).toBe(1);
+        void controller;
+    });
+
+    it('allows a tiny interval when the run is bounded by maxCycles', async () => {
+        let polls = 0;
+        const fetchImpl = async () => { polls += 1; return new Response(JSON.stringify({ items: [] }), { status: 200 }); };
+        await listenLoop({ deps: deps(), mailbox: mailbox(fetchImpl), intervalMs: 1, maxCycles: 3 });
+        expect(polls).toBe(3);
     });
 });

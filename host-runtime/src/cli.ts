@@ -31,7 +31,7 @@ import { DEFAULT_DISPATCH_TIMEOUT_MS, DispatchError, runDispatch } from './remot
 import type { DispatchOptions, DispatchReport } from './remote/dispatch';
 import { DEFAULT_REMOTE_HOST, DEFAULT_REMOTE_PORT, startRemoteServer } from './remote/server';
 import type { RemoteServerDeps } from './remote/server';
-import { listenLoop } from './remote/listen';
+import { listenLoop, MIN_LISTEN_INTERVAL_MS } from './remote/listen';
 import { JobLedger } from './remote/job-ledger';
 import { ObservationClient } from './observation-client';
 import { installHostHooks } from './hooks';
@@ -123,9 +123,6 @@ export interface ParsedServeOptions {
     tls?: { key: string; cert: string };
     mtls?: { ca: string };
 }
-
-/** An unbounded listener must not hammer ESO; a `--max-cycles` run may poll faster. */
-export const MIN_LISTEN_INTERVAL_MS = 250;
 
 export interface ParsedListenOptions {
     kind: 'listen';
@@ -233,6 +230,8 @@ export function helpText(): string {
         'listen (P3 — outbound mailbox worker, behind NAT):',
         '  listen --consumer <id> --runtime-key <hostId:runtimeId> --allowed-workspace <dir>',
         '         [--interval-ms <n>] [--max-cycles <n>] [--cache-dir <dir>] [--ledger-path <file>] [--json]',
+        '  --interval-ms defaults to 2000; without --max-cycles it must be >= 250 (an unbounded',
+        '  listener would otherwise poll ESO in a tight loop). With --max-cycles any value is allowed.',
         '  env: ESO_BASE_URL · ESO_HOST_TOKEN · ESO_REMOTE_TOKEN',
         '  --remote-token <t>     shared Mode B secret (env ESO_REMOTE_TOKEN, min 8 chars)',
         '  --remote-timeout-ms <n> dispatch timeout (default: ' + DEFAULT_REMOTE_TIMEOUT_MS + ')',
