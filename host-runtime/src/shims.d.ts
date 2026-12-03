@@ -21,6 +21,10 @@ declare const process: {
     /** Paired with `on` so a long-running command can unregister its signal handlers. */
     off(event: string, listener: (...args: any[]) => void): unknown;
     removeListener(event: string, listener: (...args: any[]) => void): unknown;
+    /** Diagnostics: lets a test prove a handler was removed, not merely that it looked removed. */
+    listenerCount(event: string): number;
+    /** Deliver a signal to the handlers registered for it (tests simulate a shutdown). */
+    emit(event: string, ...args: any[]): boolean;
 };
 
 interface ImportMeta {

@@ -945,13 +945,23 @@ async function serveCommand(parsed: ParsedServeOptions, json: boolean, io: CliIo
     const startup = { ok: true, mode: 'B', runtimeKey: handle.runtimeKey, url: handle.url, host: handle.host, port: handle.port };
     io.stdout(json ? `${JSON.stringify(startup)}\n` : `serving Mode B on ${handle.url} as ${handle.runtimeKey}\n`);
 
-    await new Promise<void>((resolve) => {
-        const stop = () => {
-            void handle.stop().then(() => resolve()).catch(() => resolve());
-        };
-        process.on('SIGINT', stop);
-        process.on('SIGTERM', stop);
-    });
+    // The handlers must come off once the server stops. `main()` can be called more than once in a
+    // process (tests, embedded use); leaving them attached accumulates listeners on every serve and
+    // the leaked closures keep a stopped handle alive.
+    const stop = () => {
+        void handle.stop().then(() => resolveServe()).catch(() => resolveServe());
+    };
+    let resolveServe: () => void = () => undefined;
+    try {
+        await new Promise<void>((resolve) => {
+            resolveServe = resolve;
+            process.on('SIGINT', stop);
+            process.on('SIGTERM', stop);
+        });
+    } finally {
+        process.off('SIGINT', stop);
+        process.off('SIGTERM', stop);
+    }
     io.stderr('[remote] stopped\n');
     return 0;
 }
