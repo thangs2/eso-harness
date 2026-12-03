@@ -16,6 +16,32 @@ import { fileURLToPath } from 'node:url';
 /** Execution shape of an SLP run: isolated subagents (default) or a persistent swarm. */
 export const SWARM_SCOPE = new Set(['all', 'build', 'qc']);
 
+/**
+ * `P5` — next `dispatchId` for a trace.
+ *
+ * The receiver's ledger keys on `(fromRuntimeKey, traceId, dispatchId)`, so two requests in one
+ * trace MUST get different ids or the second replays the first's cached result. The counter is the
+ * trace checkpoint the orchestrator already keeps, so the router and `flow-orchestrate` cannot
+ * hand out the same id for the same trace.
+ */
+function nextDispatchId(traceId, baseDir = process.env.ESO_TRACE_DIR || process.cwd()) {
+    const safeId = String(traceId).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const file = join(baseDir, '.harness', 'runtime', 'traces', `${safeId}.json`);
+    let last = 0;
+    try {
+        if (existsSync(file)) {
+            const parsed = JSON.parse(readFileSync(file, 'utf8'));
+            const candidate = Number(parsed?.lastDispatchId);
+            if (Number.isSafeInteger(candidate) && candidate > 0) last = candidate;
+        }
+    } catch {
+        // An unreadable checkpoint must not stop the dispatch: start from 1 rather than guess.
+    }
+    return last + 1;
+}
+
+export { nextDispatchId };
+
 function parseSwarm(rest) {
     const match = rest.match(/^\s*swarm(?:\s*=\s*([a-z-]+))?\b\s*([\s\S]*)$/i);
     if (!match) return { swarm: null, rest };
@@ -147,7 +173,13 @@ function runHostRuntime(esoRoot, args) {
 export async function routeMode(input, options = {}) {
     const parsed = parseModePrompt(input);
     if (parsed.error) throw new Error(parsed.error);
-    if (parsed.slp && parsed.mode) throw new Error('SLP + mode is not wired yet; use mode=A|B standalone or run SLP separately');
+    // `P5`: SLP + mode=B is allowed — the router sends the SLP request to the remote host, which
+    // runs the pack there. `mode=A` + SLP stays rejected on purpose: locally the SLP skill runs the
+    // pack itself, and routing it would duplicate the work.
+    if (parsed.slp && parsed.mode === 'A') throw new Error('SLP + mode=A is not supported; run SLP directly or use mode=B');
+    // Swarm is local-only by design (D-131 §2.1): the parse layer already rejects `swarm + mode=B`,
+    // and this guard stays so a future parser change cannot silently route one.
+    if (parsed.slp && parsed.mode === 'B' && parsed.swarm) throw new Error('swarm + mode=B is not supported; swarm workers must stay on the local host');
     if (parsed.slp && !parsed.mode) throw new Error('SLP-only prompts are executed by the SLP skill, not the mode router');
     const config = readConfig();
     if (!config.consumer) throw new Error('missing consumer in .harness/eso-host.json');
@@ -185,14 +217,27 @@ export async function routeMode(input, options = {}) {
             '--prompt', parsed.task, '--trace-id', traceId, '--max-steps', '1', '--json'];
         return { ok: true, plan, report: runHostRuntime(config.esoRoot, args) };
     }
-    const remoteUrl = requireEnv('ESO_REMOTE_URL');
+    // `P5`: a host behind NAT has no `remoteUrl` at all — the mailbox is the only way to reach it.
+    // Mailbox is used when asked for, or automatically when there is no URL but a host token is set.
+    const hostToken = (process.env.ESO_HOST_TOKEN || '').trim();
+    const remoteUrl = (process.env.ESO_REMOTE_URL || '').trim();
+    const viaMailbox = String(process.env.ESO_VIA_MAILBOX || '') === '1' || Boolean(options.viaMailbox)
+        || (!remoteUrl && Boolean(hostToken));
+    if (!viaMailbox && !remoteUrl) {
+        throw new Error('mode=B needs ESO_REMOTE_URL (direct) or ESO_HOST_TOKEN with ESO_VIA_MAILBOX=1 (mailbox)');
+    }
     const remoteToken = requireEnv('ESO_REMOTE_TOKEN');
+    // The job id embeds a dispatch counter, not a hard-coded 1: two SLP requests in one trace must
+    // not land on the same (traceId, dispatchId) key, or the second would replay the first's result.
+    const dispatchId = nextDispatchId(traceId);
     const args = ['dispatch', '--consumer', config.consumer,
         '--from-runtime-key', config.runtimeKey, '--to-runtime-key', target.runtimeKey,
         '--flow', String(flowId), '--worker', workerId, '--adapter', adapter,
-        '--prompt', parsed.task, '--remote-url', remoteUrl, '--remote-token', remoteToken,
-        '--trace-id', traceId, '--job-id', `${traceId}-1`, '--max-steps', '1', '--json'];
-    return { ok: true, plan, report: runHostRuntime(config.esoRoot, args) };
+        '--prompt', parsed.task, '--remote-token', remoteToken,
+        ...(viaMailbox ? ['--via-mailbox'] : ['--remote-url', remoteUrl]),
+        '--trace-id', traceId, '--job-id', `${traceId}-${dispatchId}`, '--dispatch-id', String(dispatchId),
+        '--max-steps', '1', '--json'];
+    return { ok: true, plan: { ...plan, viaMailbox, dispatchId }, report: runHostRuntime(config.esoRoot, args) };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

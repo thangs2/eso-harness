@@ -108,6 +108,21 @@ These apply to every `impl … slp g` run. They do not replace audit; they const
 
 Guardrail failures are `BLOCKED_SCOPE` or `BLOCKED_CONTRACT`, never a silent PASS.
 
+### 4.3 Cross-host placement — `mode=B` and `swarm` (`D-131` `P5`)
+
+An SLP run may be placed on another host. The mode directive decides placement, not the worker and
+not the prompt:
+
+| Prompt | Behaviour |
+|---|---|
+| `mode=B impl <KEY> slp g <task>` | Router dispatches the SLP request to the remote host from `worker-placement`; the pack runs **there**. Transport is direct (`ESO_REMOTE_URL`) or the ESO mailbox when the target is behind NAT (`ESO_VIA_MAILBOX=1` / `ESO_HOST_TOKEN`). |
+| `mode=A impl <KEY> slp g <task>` | **Rejected** by the router: locally the SLP skill runs the pack itself, so routing it would duplicate the work. Run `impl <KEY> slp g` directly instead. |
+| `mode=B … swarm` | **Always rejected**, at parse **and** at routing time. Native `swarm` keeps its subagents on one host (`D-131` §2.1); a cross-host swarm has no board to converge on. Use `mode=A` for a swarm, or drop `swarm` for `mode=B`. |
+
+Cross-host SLP keeps every rule above unchanged: one Lead, disjoint slices, the same gates. What
+changes is only **where** a worker runs. The Lead must not run a slice remotely and then also run it
+locally "to be safe" — that dispatches the same work twice under one `traceId`.
+
 ### 4.2 Why rule 10 exists — three incidents, 2026-11-28
 
 All three happened in one SLP run (ESO-639 → ESO-640 → ESO-641). Every one had a good outcome and every one was avoidable.
