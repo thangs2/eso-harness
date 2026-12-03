@@ -37,7 +37,10 @@ export class PromptModeMatrixComponent {
         { host: 'AGY', prompt: 'impl ESO-123 slp g swarm=qc', mode: 'SWARM', protocol: 'inject → SLP skill → swarm chỉ phase qc', target: 'AGY local', tone: 'ok' },
         { host: 'DSH', prompt: 'impl ESO-123 slp g swarm', mode: 'SWARM', protocol: 'guard blocks (ESO_SWARM_SUPPORTED=1 to opt in)', target: '—', tone: 'bad' },
         { host: 'any', prompt: 'mode=B impl ESO-123 slp g swarm', mode: 'SWARM', protocol: 'router rejects (swarm stays local)', target: '—', tone: 'bad' },
-        { host: 'any', prompt: 'impl ESO-123 slp g mode=A|B', mode: 'SLP', protocol: 'router rejects (not wired)', target: '—', tone: 'bad' },
+        // `P5`: SLP + mode=B runs cross-host. SLP + mode=A is still rejected (locally the SLP skill
+        // runs the pack itself), so the row splits instead of saying "not wired" for both.
+        { host: 'any', prompt: 'mode=B impl ESO-123 slp g', mode: 'SLP', protocol: 'router → dispatch cross-host (mailbox khi NAT) → SLP skill ở host đích', target: 'host từ placement', tone: 'ok' },
+        { host: 'any', prompt: 'mode=A impl ESO-123 slp g', mode: 'SLP', protocol: 'router rejects (local SLP skill runs the pack itself)', target: '—', tone: 'bad' },
         { host: 'any', prompt: 'mode=B … to=dsh:main-chat', mode: 'B', protocol: 'router rejects (target from placement)', target: '—', tone: 'bad' },
         { host: 'any', prompt: 'mode=A (no task)', mode: 'A', protocol: 'router rejects (task required)', target: '—', tone: 'bad' },
         { host: 'any', prompt: 'mode=auto …', mode: '—', protocol: 'not supported', target: '—', tone: 'bad' },

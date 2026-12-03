@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const UI = readFileSync(new URL('../eso/ui/apps/control-plane/src/app/features/consumers/components/prompt-mode-matrix.component.ts', import.meta.url), 'utf8');
+// Rows live in the `.ts`; the prose and hints live in the template. Assertions about rendered text
+// must read the template, or they can never match no matter what the UI says.
+const TEMPLATE = readFileSync(new URL('../eso/ui/apps/control-plane/src/app/features/consumers/components/prompt-mode-matrix.component.html', import.meta.url), 'utf8');
 const OVERVIEW = readFileSync(new URL('../eso/ui/apps/control-plane/src/app/features/consumers/components/worker-overview.component.html', import.meta.url), 'utf8');
 const DOC = readFileSync(new URL('../sdlc/02.governance/01.standard/17.prompt-mode-guideline.md', import.meta.url), 'utf8');
 
@@ -36,12 +39,13 @@ test('documented matrix matches the rendered contract', () => {
 });
 
 test('swarm rules are stated in the panel', () => {
-  assert.match(UI, /AGY-only execution shape for SLP/);
-  assert.match(UI, /One shape per run; never with Mode B/);
+  assert.match(TEMPLATE, /AGY-only execution shape for SLP/);
+  assert.match(TEMPLATE, /One shape per run; never with Mode B/);
+  // The opt-in hint is a matrix cell, so it lives in the component class.
   assert.match(UI, /ESO_SWARM_SUPPORTED=1/);
 });
 
 test('matrix explains that target comes from placement, never the prompt', () => {
-  assert.match(UI, /Never write <code>to=<\/code> in the prompt/);
+  assert.match(TEMPLATE, /Never write <code>to=<\/code> in the prompt/);
   assert.match(UI, /sdlc\/02\.governance\/01\.standard\/17\.prompt-mode-guideline\.md/);
 });
