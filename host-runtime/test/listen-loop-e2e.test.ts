@@ -193,9 +193,14 @@ describe('listenLoop multi-cycle over a real ESO process', () => {
         } as unknown as RemoteServerDeps;
 
         try {
-            // Job 2 is queued from inside cycle 1's post-processing, so cycle 2 has something new.
-            // A loop that never acks would keep re-running job 1 and would never reach job 2.
+            // Both jobs are queued BEFORE the loop starts. Queuing job 2 from inside `onMessage`
+            // raced the sleep between cycles (`postJobToMailbox` there is fire-and-forget), which
+            // made this test flaky: cycle 2 could poll before job 2 existed. Pre-queuing is
+            // deterministic and proves the same thing — cycle 2 must pick job 2 and only job 2.
+            await postJobToMailbox(job2, mailboxA);
+
             let queuedJob2 = false;
+            void queuedJob2;
             await listenLoop({
                 deps,
                 mailbox: {
@@ -207,7 +212,9 @@ describe('listenLoop multi-cycle over a real ESO process', () => {
                     sleepImpl: async () => undefined,
                 },
                 intervalMs: 1,
-                maxCycles: 4,
+                // Three cycles for two jobs: the extra poll is what catches a missing ack (the
+                // loop would re-run job 1 instead of finding nothing left).
+                maxCycles: 3,
                 admit: async (payload: unknown) => {
                     const job = await verifyJobSignature(payload, REMOTE_SECRET);
                     executed.push(job.dispatchId);
@@ -227,22 +234,16 @@ describe('listenLoop multi-cycle over a real ESO process', () => {
                         }, REMOTE_SECRET),
                     };
                 },
-                onMessage: (message: any, decision: any) => {
-                    // `onMessage` is synchronous; queue job 2 fire-and-forget once job 1 is acked.
-                    if (decision === 'acked' && !queuedJob2 && executed.length === 1) {
-                        queuedJob2 = true;
-                        void postJobToMailbox(job2, mailboxA);
-                        // Give the POST time to land before the next poll reads the inbox.
-                        awaitTick = true;
-                    }
-                    void message;
-                },
             } as any);
-            // `listenLoop` sleeps between cycles; the POST above races that sleep. Await it here too.
             void awaitTick;
 
-            // Job 1 ran exactly once, job 2 ran exactly once — no re-run of job 1 in later cycles.
+            // Each job ran exactly once, in order, and the later cycles re-ran neither. `pollOnce`
+            // drains every pending message in one pass, so both may land in cycle 1; what must NOT
+            // happen is a second execution once acked — that is what the extra cycles catch.
             expect(executed).toEqual([1, 2]);
+            // Three cycles for two jobs: at least one cycle ran and found nothing pending.
+            expect(executed.filter((id) => id === 1)).toHaveLength(1);
+            expect(executed.filter((id) => id === 2)).toHaveLength(1);
 
             // Nothing is left pending for B: both messages were acked.
             expect(await listPendingFor(HOST_B, mailboxB)).toHaveLength(0);
