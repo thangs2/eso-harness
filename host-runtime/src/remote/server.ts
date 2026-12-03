@@ -140,8 +140,58 @@ function resultFromReport(
     };
 }
 
-async function handleJob(request: Request, deps: RemoteServerDeps): Promise<Response> {
+/**
+ * Verify, admit, run and sign one already-parsed job envelope.
+ *
+ * Shared by `POST /jobs` (direct Mode B) and `host-runtime listen` (mailbox pickup). Both must apply
+ * exactly the same admission order — signature, scope, workspace, ledger, deadline, replay window,
+ * nonce, lock, in-flight — because a difference between them is a hole in whichever path is looser.
+ * Extracting it here is what keeps the two callers from drifting apart (the `P2.3` auth bug was
+ * exactly that class of drift).
+ *
+ * Returns the HTTP-shaped outcome; the caller decides how to transport it.
+ */
+export async function executeSignedJob(payload: unknown, deps: RemoteServerDeps): Promise<{ status: number; body: unknown }> {
     const { options, log } = deps;
+    const reply = (status: number, body: unknown) => ({ status, body });
+
+    let job: JobEnvelope;
+    try {
+        job = await verifyJobSignature(payload, options.secret);
+    } catch (error) {
+        if (error instanceof EnvelopeError) {
+            const status = error.code === 'ENVELOPE_SIGNATURE_INVALID' ? 401 : 422;
+            return reply(status, { code: error.code, message: error.message });
+        }
+        throw error;
+    }
+
+    if (job.toRuntimeKey !== options.runtimeKey) {
+        return reply(422, {
+            code: 'JOB_SCOPE_MISMATCH',
+            message: `job targets ${job.toRuntimeKey}, this runtime is ${options.runtimeKey}`,
+        });
+    }
+
+    // Workspace policy is enforced even for a ledger replay: a cached result is only returned
+    // for a workspace that still passes validation (R7d).
+    const workspace = await validateWorkspace(job.workspaceRef, {
+        allowedRoots: options.allowedWorkspaces ?? [],
+        env: process.env,
+    });
+    if (!workspace.ok || !workspace.realpath) {
+        log(`[remote] job=${job.jobId} workspace rejected: ${workspace.code ?? 'WORKSPACE_INVALID'}`);
+        return reply(422, {
+            code: workspace.code ?? 'WORKSPACE_INVALID',
+            message: workspace.reason ?? 'workspace is invalid',
+        });
+    }
+
+    return runAdmittedJob(job, workspace.realpath, deps, reply);
+}
+
+async function handleJob(request: Request, deps: RemoteServerDeps): Promise<Response> {
+    const { options } = deps;
     const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
 
     const authFailure = checkAuth(request, options.secret);
@@ -169,64 +219,46 @@ async function handleJob(request: Request, deps: RemoteServerDeps): Promise<Resp
         return json(400, { code: 'JOB_INVALID', message: 'job body is not valid JSON' });
     }
 
-    let job: JobEnvelope;
-    try {
-        job = await verifyJobSignature(payload, options.secret);
-    } catch (error) {
-        if (error instanceof EnvelopeError) {
-            const status = error.code === 'ENVELOPE_SIGNATURE_INVALID' ? 401 : 422;
-            return json(status, { code: error.code, message: error.message });
-        }
-        throw error;
-    }
+    // Everything from here on is identical to the `listen` path — by construction, not by copy.
+    const outcome = await executeSignedJob(payload, deps);
+    return json(outcome.status, outcome.body);
+}
 
-    if (job.toRuntimeKey !== options.runtimeKey) {
-        return json(422, {
-            code: 'JOB_SCOPE_MISMATCH',
-            message: `job targets ${job.toRuntimeKey}, this runtime is ${options.runtimeKey}`,
-        });
-    }
-
-    // Workspace policy is enforced even for a ledger replay: a cached result is only returned
-    // for a workspace that still passes validation (R7d).
-    const workspace = await validateWorkspace(job.workspaceRef, {
-        allowedRoots: options.allowedWorkspaces ?? [],
-        env: process.env,
-    });
-    if (!workspace.ok || !workspace.realpath) {
-        log(`[remote] job=${job.jobId} workspace rejected: ${workspace.code ?? 'WORKSPACE_INVALID'}`);
-        return json(422, {
-            code: workspace.code ?? 'WORKSPACE_INVALID',
-            message: workspace.reason ?? 'workspace is invalid',
-        });
-    }
+async function runAdmittedJob(
+    job: JobEnvelope,
+    realpath: string,
+    deps: RemoteServerDeps,
+    reply: (status: number, body: unknown) => { status: number; body: unknown },
+): Promise<{ status: number; body: unknown }> {
+    const { options, log } = deps;
+    const workspace = { realpath };
 
     const key = jobLedgerKey(job);
     const ledgerState = deps.ledger.getState(key);
     if (ledgerState?.status === 'completed') {
         log(`[remote] replay job=${job.jobId} dispatch=${job.dispatchId} (ledger result)`);
-        return json(200, ledgerState.signed);
+        return reply(200, ledgerState.signed);
     }
     if (ledgerState?.status === 'in_flight') {
         log(`[remote] job=${job.jobId} dispatch=${job.dispatchId} rejected: in flight`);
-        return json(409, { code: 'JOB_IN_FLIGHT', message: 'job is already in flight' });
+        return reply(409, { code: 'JOB_IN_FLIGHT', message: 'job is already in flight' });
     }
 
     const now = Date.now();
     const deadlineMs = Date.parse(job.deadlineAt);
     if (!Number.isFinite(deadlineMs) || now >= deadlineMs) {
         log(`[remote] job=${job.jobId} dispatch=${job.dispatchId} expired at deadlineAt=${job.deadlineAt}`);
-        return json(422, { code: 'JOB_EXPIRED', message: 'job deadlineAt has passed' });
+        return reply(422, { code: 'JOB_EXPIRED', message: 'job deadlineAt has passed' });
     }
 
     const replayWindowMs = options.replayWindowMs ?? 5 * 60_000;
     const createdAt = Date.parse(String((job as any).createdAt ?? ''));
     if (!Number.isFinite(createdAt) || Math.abs(now - createdAt) > replayWindowMs) {
-        return json(422, { code: 'JOB_EXPIRED', message: 'job timestamp is outside the replay window' });
+        return reply(422, { code: 'JOB_EXPIRED', message: 'job timestamp is outside the replay window' });
     }
     for (const [nonce, seenAt] of deps.nonces) if (now - seenAt > replayWindowMs) deps.nonces.delete(nonce);
     if (deps.nonces.has(job.nonce)) {
-        return json(409, { code: 'JOB_REPLAY', message: 'job nonce already used' });
+        return reply(409, { code: 'JOB_REPLAY', message: 'job nonce already used' });
     }
     // The nonce exists to stop replay of a COMPLETED job; it must not punish a rejected attempt.
     // It is therefore committed only after admission (lock held + in-flight marked), never before
@@ -235,11 +267,11 @@ async function handleJob(request: Request, deps: RemoteServerDeps): Promise<Resp
     const lock = acquireWorkspaceLock(workspace.realpath, { ttlMs: job.policy.timeoutMs });
     if (!lock.ok) {
         log(`[remote] job=${job.jobId} workspace busy: ${lock.reason}`);
-        return json(409, { code: lock.code, message: lock.reason });
+        return reply(409, { code: lock.code, message: lock.reason });
     }
     if (!deps.ledger.markInFlight(key)) {
         lock.release();
-        return json(409, { code: 'JOB_IN_FLIGHT', message: 'job is already in flight' });
+        return reply(409, { code: 'JOB_IN_FLIGHT', message: 'job is already in flight' });
     }
 
     // Committed: this attempt owns the nonce from here until it either completes (ledger `set`)
@@ -295,7 +327,7 @@ async function handleJob(request: Request, deps: RemoteServerDeps): Promise<Resp
         // The job is now COMPLETED and its result is in the ledger: that is exactly the state the
         // nonce exists to protect, so it stays recorded on this path. Nothing here deletes it.
         log(`[remote] job=${job.jobId} dispatch=${job.dispatchId} outcome=${result.outcome} observation=${result.observationId ?? 'none'}`);
-        return json(200, signed);
+        return reply(200, signed);
     } catch (error) {
         // The job did not complete: roll the admission back so the caller's retry of the same signed
         // envelope is decided on its own merits instead of a stale 409/502. The error keeps the code
@@ -309,7 +341,7 @@ async function handleJob(request: Request, deps: RemoteServerDeps): Promise<Resp
         // the entry completed, and rolling the nonce back there would re-open replay of a done job.
         deps.ledger.clearInFlight(key);
         deps.nonces.delete(job.nonce);
-        return json(status, { code, message: status === 502 ? 'remote run failed' : 'remote result build failed' });
+        return reply(status, { code, message: status === 502 ? 'remote run failed' : 'remote result build failed' });
     } finally {
         lock.release();
     }

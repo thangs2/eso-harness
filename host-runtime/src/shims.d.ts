@@ -18,6 +18,9 @@ declare const process: {
     stdout: { write(chunk: string): boolean };
     stderr: { write(chunk: string): boolean };
     on(event: string, listener: (...args: any[]) => void): unknown;
+    /** Paired with `on` so a long-running command can unregister its signal handlers. */
+    off(event: string, listener: (...args: any[]) => void): unknown;
+    removeListener(event: string, listener: (...args: any[]) => void): unknown;
 };
 
 interface ImportMeta {

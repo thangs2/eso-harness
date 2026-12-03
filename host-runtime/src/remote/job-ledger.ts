@@ -26,6 +26,12 @@ export interface JobLedgerOptions {
     ttlMs?: number;
     maxEntries?: number;
     nowImpl?: () => number;
+    /**
+     * Env used to resolve the path. Defaults to `process.env`; a caller that received an explicit
+     * env (tests, or a CLI that was handed one) must pass it here or the ledger silently binds to
+     * the real process environment.
+     */
+    env?: Record<string, string | undefined>;
 }
 
 /** Ledger path: explicit → ESO_REMOTE_LEDGER → <cacheDir>/modeb-jobs.json. */
@@ -80,7 +86,9 @@ export class JobLedger {
     private entries = new Map<string, LedgerEntryState>();
 
     constructor(options: JobLedgerOptions = {}) {
-        this.filePath = resolveLedgerPath(options.filePath, options.cacheDir);
+        // Passing `options.env` through is what makes `ESO_REMOTE_LEDGER` and the cache dir follow
+        // the caller's environment instead of whatever `process.env` happens to hold.
+        this.filePath = resolveLedgerPath(options.filePath, options.cacheDir, options.env ?? process.env);
         this.ttlMs = Math.max(1, options.ttlMs ?? DEFAULT_LEDGER_TTL_MS);
         this.maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_LEDGER_MAX_ENTRIES);
         this.nowImpl = options.nowImpl ?? (() => Date.now());

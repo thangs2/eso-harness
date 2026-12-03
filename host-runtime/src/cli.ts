@@ -30,6 +30,9 @@ import type { AdapterName } from './adapters/types';
 import { DEFAULT_DISPATCH_TIMEOUT_MS, DispatchError, runDispatch } from './remote/dispatch';
 import type { DispatchOptions, DispatchReport } from './remote/dispatch';
 import { DEFAULT_REMOTE_HOST, DEFAULT_REMOTE_PORT, startRemoteServer } from './remote/server';
+import type { RemoteServerDeps } from './remote/server';
+import { listenLoop } from './remote/listen';
+import { JobLedger } from './remote/job-ledger';
 import { ObservationClient } from './observation-client';
 import { installHostHooks } from './hooks';
 import type { JudgmentGateOptions } from './judgment-client';
@@ -41,7 +44,7 @@ export const DEFAULT_BASE_URL = 'http://127.0.0.1:8787';
 export const ADAPTER_NAMES: AdapterName[] = ['dry', 'cursor', 'agy', 'main-chat'];
 const DEFAULT_REMOTE_TIMEOUT_MS = DEFAULT_DISPATCH_TIMEOUT_MS;
 
-export type CliCommand = 'run' | 'dispatch' | 'serve' | 'flush-observations' | 'install-hooks' | 'check-write' | 'check-mapping' | 'help';
+export type CliCommand = 'run' | 'dispatch' | 'serve' | 'listen' | 'flush-observations' | 'install-hooks' | 'check-write' | 'check-mapping' | 'help';
 
 export interface ParsedRunOptions {
     kind: 'run';
@@ -95,6 +98,10 @@ export interface ParsedDispatchOptions {
     jobId?: string;
     dispatchId?: number;
     deadlineAt?: string;
+    /** `P3`: carry the envelope through the ESO mailbox instead of `POST /jobs`. */
+    viaMailbox?: boolean;
+    /** With `viaMailbox`: wait for the result (default true). */
+    wait?: boolean;
     taskType?: string;
     offline: boolean;
     repromptEvidence?: boolean;
@@ -115,6 +122,25 @@ export interface ParsedServeOptions {
     ledgerPath?: string;
     tls?: { key: string; cert: string };
     mtls?: { ca: string };
+}
+
+/** An unbounded listener must not hammer ESO; a `--max-cycles` run may poll faster. */
+export const MIN_LISTEN_INTERVAL_MS = 250;
+
+export interface ParsedListenOptions {
+    kind: 'listen';
+    baseUrl: string;
+    consumer: string;
+    runtimeKey: string;
+    hostToken: string;
+    remoteToken: string;
+    allowedWorkspaces: string[];
+    ledgerPath?: string;
+    cacheDir?: string;
+    intervalMs?: number;
+    maxCycles?: number;
+    /** The env this parse was given, so the ledger resolves paths from it rather than `process.env`. */
+    env?: Record<string, string | undefined>;
 }
 
 export interface ParsedFlushOptions {
@@ -148,7 +174,7 @@ export interface ParsedCheckWriteOptions {
     access: 'read' | 'write';
 }
 
-export type ParsedOptions = ParsedRunOptions | ParsedDispatchOptions | ParsedServeOptions | ParsedFlushOptions | ParsedInstallHooksOptions | ParsedCheckWriteOptions | ParsedCheckMappingOptions;
+export type ParsedOptions = ParsedRunOptions | ParsedDispatchOptions | ParsedServeOptions | ParsedListenOptions | ParsedFlushOptions | ParsedInstallHooksOptions | ParsedCheckWriteOptions | ParsedCheckMappingOptions;
 
 export interface ParsedCli {
     command: CliCommand;
@@ -201,6 +227,13 @@ export function helpText(): string {
         '  --from-runtime-key <k> host A runtimeKey (env ESO_RUNTIME_KEY)',
         '  --to-runtime-key <k>   host B runtimeKey (must be in worker placement allowedHosts)',
         '  --remote-url <url>     host B endpoint; overrides snapshot host runtime remoteUrl (env ESO_REMOTE_URL)',
+        '  --via-mailbox          carry the envelope through the ESO mailbox instead of POST /jobs (NAT-safe)',
+        '  --no-wait              with --via-mailbox: return once ESO accepts the job (default: wait for the result)',
+        '',
+        'listen (P3 — outbound mailbox worker, behind NAT):',
+        '  listen --consumer <id> --runtime-key <hostId:runtimeId> --allowed-workspace <dir>',
+        '         [--interval-ms <n>] [--max-cycles <n>] [--cache-dir <dir>] [--ledger-path <file>] [--json]',
+        '  env: ESO_BASE_URL · ESO_HOST_TOKEN · ESO_REMOTE_TOKEN',
         '  --remote-token <t>     shared Mode B secret (env ESO_REMOTE_TOKEN, min 8 chars)',
         '  --remote-timeout-ms <n> dispatch timeout (default: ' + DEFAULT_REMOTE_TIMEOUT_MS + ')',
         '  --workspace-repo <p>   workspace path on host B (default: consumer.root)',
@@ -276,7 +309,7 @@ function parsePositiveInt(name: string, value: string, max?: number): number {
     return parsed;
 }
 
-const COMMANDS: CliCommand[] = ['run', 'dispatch', 'serve', 'flush-observations', 'install-hooks', 'check-write', 'check-mapping'];
+const COMMANDS: CliCommand[] = ['run', 'dispatch', 'serve', 'listen', 'flush-observations', 'install-hooks', 'check-write', 'check-mapping'];
 
 interface RawFlags {
     values: Record<string, string>;
@@ -284,6 +317,8 @@ interface RawFlags {
     dryRun: boolean;
     repromptEvidence: boolean;
     offline: boolean;
+    viaMailbox: boolean;
+    noWait: boolean;
     json: boolean;
     help: boolean;
     command: CliCommand | null;
@@ -331,6 +366,8 @@ const VALUE_FLAGS = new Set([
     '--job-id',
     '--dispatch-id',
     '--deadline-at',
+    '--interval-ms',
+    '--max-cycles',
     '--task-type',
     '--target',
     '--access',
@@ -378,13 +415,15 @@ const FLAG_KEYS: Record<string, string> = {
     '--job-id': 'jobId',
     '--dispatch-id': 'dispatchId',
     '--deadline-at': 'deadlineAt',
+    '--interval-ms': 'intervalMs',
+    '--max-cycles': 'maxCycles',
     '--task-type': 'taskType',
     '--target': 'target',
     '--access': 'access',
 };
 
 function parseRaw(argv: string[]): RawFlags {
-    const raw: RawFlags = { values: {}, lists: {}, dryRun: false, repromptEvidence: false, offline: false, json: false, help: false, command: null };
+    const raw: RawFlags = { values: {}, lists: {}, dryRun: false, repromptEvidence: false, offline: false, viaMailbox: false, noWait: false, json: false, help: false, command: null };
     const positionals: string[] = [];
 
     for (let index = 0; index < argv.length; index += 1) {
@@ -410,6 +449,14 @@ function parseRaw(argv: string[]): RawFlags {
                 break;
             case '--offline':
                 raw.offline = true;
+                break;
+            // `P3` mailbox transport. `--wait` is the default so `flow-orchestrate` keeps getting an
+            // outcome synchronously; `--no-wait` returns once ESO has accepted the job.
+            case '--via-mailbox':
+                raw.viaMailbox = true;
+                break;
+            case '--no-wait':
+                raw.noWait = true;
                 break;
             default: {
                 if (!VALUE_FLAGS.has(flag)) throw new CliUsageError(`Unknown option: ${arg} (try --help)`);
@@ -636,6 +683,14 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
             options.deadlineAt = raw.values.deadlineAt;
         }
         if (raw.values.taskType) options.taskType = raw.values.taskType;
+        if (raw.viaMailbox) {
+            options.viaMailbox = true;
+            // The mailbox call is authorised by a host token scoped to this runtime.
+            if (!options.authToken) throw new CliUsageError('--via-mailbox requires a host token (--host-token or ESO_HOST_TOKEN)');
+            options.wait = !raw.noWait;
+        } else if (raw.noWait) {
+            throw new CliUsageError('--no-wait only applies with --via-mailbox');
+        }
         if (raw.values.cacheDir) options.cacheDir = raw.values.cacheDir;
         if (raw.values.bufferDir) options.bufferDir = raw.values.bufferDir;
         if (raw.values.mtlsCa || raw.values.mtlsCert || raw.values.mtlsKey) {
@@ -664,6 +719,43 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
         };
         if (raw.values.cacheDir) options.cacheDir = raw.values.cacheDir;
         if (raw.values.bufferDir) options.bufferDir = raw.values.bufferDir;
+        return { command, json: raw.json, options };
+    }
+
+    // `P3` listen — outbound mailbox poller. Shares the runtime/token resolution with `serve`, which
+    // is why it sits directly above it: both are "this host runs jobs", differing only in transport.
+    if (command === 'listen') {
+        const listenConsumer = requireConsumer(raw, env);
+        const listenRuntimeKey = (raw.values.runtimeKey ?? '').trim() || envText(env, 'ESO_RUNTIME_KEY');
+        if (!/^[^:\s]+:[^:\s]+$/.test(listenRuntimeKey)) {
+            throw new CliUsageError('listen --runtime-key must be hostId:runtimeId (or set ESO_RUNTIME_KEY)');
+        }
+        const listenHostToken = (raw.values.hostToken ?? '').trim() || envText(env, 'ESO_HOST_TOKEN');
+        if (!listenHostToken) throw new CliUsageError('listen requires ESO_HOST_TOKEN (host B scoped token)');
+        const listenRemoteToken = (raw.values.remoteToken ?? '').trim() || envText(env, 'ESO_REMOTE_TOKEN');
+        if (listenRemoteToken.length < 8) {
+            throw new CliUsageError('listen requires ESO_REMOTE_TOKEN (min 8 characters, or --remote-token)');
+        }
+        const options: ParsedListenOptions = {
+            kind: 'listen',
+            baseUrl,
+            consumer: listenConsumer,
+            runtimeKey: listenRuntimeKey,
+            hostToken: listenHostToken,
+            remoteToken: listenRemoteToken,
+            allowedWorkspaces: raw.lists.allowedWorkspace ?? [],
+            ledgerPath: raw.values.ledgerPath,
+            cacheDir: raw.values.cacheDir,
+            intervalMs: raw.values.intervalMs ? parsePositiveInt('--interval-ms', raw.values.intervalMs) : undefined,
+            maxCycles: raw.values.maxCycles ? parsePositiveInt('--max-cycles', raw.values.maxCycles) : undefined,
+            env,
+        };
+        // A bounded run may poll as fast as it likes; an unbounded one must not spin against ESO.
+        if (options.maxCycles === undefined && options.intervalMs !== undefined && options.intervalMs < MIN_LISTEN_INTERVAL_MS) {
+            throw new CliUsageError(
+                `--interval-ms must be at least ${MIN_LISTEN_INTERVAL_MS} without --max-cycles (unbounded listener)`,
+            );
+        }
         return { command, json: raw.json, options };
     }
 
@@ -757,6 +849,10 @@ export function toDispatchOptions(parsed: ParsedDispatchOptions, log?: (line: st
     if (parsed.jobId) options.jobId = parsed.jobId;
     if (parsed.dispatchId !== undefined) options.dispatchId = parsed.dispatchId;
     if (parsed.deadlineAt) options.deadlineAt = parsed.deadlineAt;
+    // Without these two the parsed flag never reaches `runDispatch`, and `--via-mailbox` would
+    // silently fall back to the direct P2P path.
+    if (parsed.viaMailbox) options.viaMailbox = true;
+    if (parsed.wait !== undefined) options.wait = parsed.wait;
     if (parsed.taskType) options.taskType = parsed.taskType;
     if (parsed.cacheDir) options.cacheDir = parsed.cacheDir;
     if (parsed.bufferDir) options.bufferDir = parsed.bufferDir;
@@ -860,6 +956,76 @@ async function serveCommand(parsed: ParsedServeOptions, json: boolean, io: CliIo
     return 0;
 }
 
+/**
+ * `P3` — outbound mailbox worker. Same admission path as `serve` (`executeSignedJob`), but the job
+ * arrives by polling ESO instead of an inbound `POST /jobs`, so it works behind NAT.
+ */
+async function listenCommand(parsed: ParsedListenOptions, json: boolean, io: CliIo): Promise<number> {
+    if (!parsed.allowedWorkspaces.length) {
+        const message = 'listen requires at least one --allowed-workspace (same policy as serve)';
+        if (json) io.stdout(`${JSON.stringify({ ok: false, error: { code: 'LISTEN_FAILED', message } }, null, 2)}\n`);
+        else io.stderr(`error: LISTEN_FAILED: ${message}\n`);
+        return 2;
+    }
+    const log = (line: string) => io.stderr(`${line}\n`);
+    // `cacheDir` must reach the ledger, otherwise `--cache-dir` is parsed and silently ignored; and
+    // the env passed to `main()` has to win, or tests cannot isolate the ledger from the real one.
+    const ledger = new JobLedger({
+        ...(parsed.ledgerPath ? { filePath: parsed.ledgerPath } : {}),
+        ...(parsed.cacheDir ? { cacheDir: parsed.cacheDir } : {}),
+        ...(parsed.env ? { env: parsed.env } : {}),
+    });
+    const deps: RemoteServerDeps = {
+        options: {
+            runtimeKey: parsed.runtimeKey,
+            port: 0,
+            secret: parsed.remoteToken,
+            esoBaseUrl: parsed.baseUrl,
+            consumer: parsed.consumer,
+            hostToken: parsed.hostToken,
+            allowedWorkspaces: parsed.allowedWorkspaces,
+        },
+        log,
+        ledger,
+        nonces: new Map<string, number>(),
+    };
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    io.stdout(json
+        ? `${JSON.stringify({ ok: true, mode: 'B-mailbox', runtimeKey: parsed.runtimeKey, consumer: parsed.consumer })}\n`
+        : `listening on the ESO mailbox as ${parsed.runtimeKey}\n`);
+    try {
+        await listenLoop({
+            deps,
+            mailbox: {
+                baseUrl: parsed.baseUrl,
+                consumer: parsed.consumer,
+                authToken: parsed.hostToken,
+                secret: parsed.remoteToken,
+                fromRuntimeKey: parsed.runtimeKey,
+                log,
+            },
+            signal: controller.signal,
+            intervalMs: parsed.intervalMs,
+            maxCycles: parsed.maxCycles,
+        });
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (json) io.stdout(`${JSON.stringify({ ok: false, error: { code: 'LISTEN_FAILED', message } }, null, 2)}\n`);
+        else io.stderr(`error: LISTEN_FAILED: ${message}\n`);
+        return 2;
+    } finally {
+        // Unregister both, or a caller that invokes `main()` repeatedly (tests, embedded use)
+        // accumulates handlers on the same process.
+        process.off('SIGINT', stop);
+        process.off('SIGTERM', stop);
+    }
+    io.stderr('[listen] stopped\n');
+    return 0;
+}
+
 async function flushCommand(parsed: ParsedFlushOptions, json: boolean, io: CliIo): Promise<number> {
     const client = new ObservationClient({
         baseUrl: parsed.baseUrl,
@@ -925,6 +1091,9 @@ export async function main(
         }
         if (parsed.command === 'serve') {
             return await serveCommand(parsed.options as ParsedServeOptions, parsed.json, io);
+        }
+        if (parsed.command === 'listen') {
+            return await listenCommand(parsed.options as ParsedListenOptions, parsed.json, io);
         }
         if (parsed.command === 'dispatch') {
             return await dispatchCommand(parsed.options as ParsedDispatchOptions, parsed.json, io);

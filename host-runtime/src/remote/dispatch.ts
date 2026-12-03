@@ -14,6 +14,8 @@ import { entryWorkerId } from '../flow-engine';
 import { FALLBACK_WORKER_ID, findPlacement, findWorker, placementAllows } from '../worker-policy';
 import { ObservationClient, ObservationClientError } from '../observation-client';
 import { dispatchRemote, RemoteClientError } from './client';
+import { listPendingFor, MailboxTransportError, postJobToMailbox, signatureMatches } from './mailbox-transport';
+import type { MailboxTransportOptions } from './mailbox-transport';
 import { createNonce, EnvelopeError } from './envelope';
 import type { JobEnvelope, RemoteOutcome, ResultEnvelope, WorkspaceRef } from './envelope';
 import type { AuthKind } from '../entrypoint';
@@ -79,6 +81,18 @@ export interface DispatchOptions {
     jobId?: string;
     /** Monotonic positive integer dispatch id; defaults to 1 for one-shot dispatch. */
     dispatchId?: number;
+    /**
+     * `P3`: carry the envelope through the ESO passive mailbox instead of a direct `POST /jobs`,
+     * so host B does not need to be dialable (NAT).
+     */
+    viaMailbox?: boolean;
+    /**
+     * With `viaMailbox`: wait for the signed result before returning (default true). `false` returns
+     * as soon as ESO accepts the job, for callers that resume later.
+     */
+    wait?: boolean;
+    /** Poll interval while waiting for the mailbox result. */
+    mailboxPollMs?: number;
     /** ISO-8601 deadline; defaults to now + remoteTimeoutMs. */
     deadlineAt?: string;
     /** ESO fetch seam (snapshot + observations). */
@@ -96,6 +110,9 @@ export interface DispatchOptions {
 
 export interface DispatchReport {
     ok: boolean;
+    /** `--via mailbox --no-wait`: the job is queued and no outcome exists yet. */
+    pending?: boolean;
+    mailboxMsgId?: string;
     jobId: string;
     fromRuntimeKey: string;
     toRuntimeKey: string;
@@ -213,6 +230,62 @@ async function writeLocalObservation(
     return { observationId: written.observation.observationId, created: written.created };
 }
 
+/**
+ * `--via mailbox` with waiting: post the signed job, then poll until the signed result for this
+ * `(traceId, dispatchId)` appears or the envelope's `deadlineAt` passes.
+ *
+ * The shape returned matches `dispatchRemote` so the rest of `runDispatch` (observation, report)
+ * is unchanged: ESO is only a transport here.
+ */
+async function dispatchViaMailbox(
+    job: JobEnvelope,
+    mailbox: MailboxTransportOptions,
+): Promise<Awaited<ReturnType<typeof dispatchRemote>>> {
+    const startedAt = Date.now();
+    const posted = await postJobToMailbox(job, mailbox);
+    const deadlineAt = job.deadlineAt;
+    const deadlineMs = Date.parse(deadlineAt);
+    const pollMs = Math.max(50, mailbox.pollMs ?? 1000);
+    const sleep = mailbox.sleepImpl ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const traceId = job.traceId ?? job.jobId;
+
+    for (;;) {
+        const messages = await listPendingFor(mailbox.fromRuntimeKey, mailbox);
+        const candidate = messages.find(
+            (item) => item.kind === 'result'
+                && item.traceId === traceId
+                && Number(item.dispatchId) === job.dispatchId
+                && item.fromRuntimeKey === job.toRuntimeKey,
+        );
+        if (candidate) {
+            // Verify here: ESO never held the secret, so a tampered envelope must fail this check.
+            const { verifyResultSignature } = await import('./envelope');
+            const result = await verifyResultSignature(candidate.signedEnvelope, mailbox.secret);
+            if (!signatureMatches(String(result.jobId), String(job.jobId))) {
+                throw new MailboxTransportError(
+                    'MAILBOX_RESULT_MISMATCH',
+                    `mailbox result jobId ${result.jobId} does not match dispatched job ${job.jobId}`,
+                );
+            }
+            return {
+                job,
+                result,
+                signed: candidate.signedEnvelope as any,
+                endpoint: `mailbox://${job.toRuntimeKey}`,
+                httpStatus: 202,
+                durationMs: Date.now() - startedAt,
+            };
+        }
+        if (Date.now() >= deadlineMs) {
+            throw new MailboxTransportError(
+                'MAILBOX_TIMEOUT',
+                `no mailbox result for dispatch ${job.dispatchId} before ${deadlineAt}`,
+            );
+        }
+        await sleep(pollMs);
+    }
+}
+
 export async function runDispatch(options: DispatchOptions): Promise<DispatchReport> {
     const log = options.log ?? (() => undefined);
     const startedAt = Date.now();
@@ -301,7 +374,11 @@ export async function runDispatch(options: DispatchOptions): Promise<DispatchRep
     const toRuntime = findHostRuntime(snapshot, options.toRuntimeKey);
     if (!toRuntime) fail('REMOTE_RUNTIME_NOT_FOUND', `target runtime ${options.toRuntimeKey} is not registered in the snapshot`);
 
-    const remoteUrl = validateRemoteUrl(options.remoteUrl ?? toRuntime.remoteUrl ?? null);
+    // A mailbox dispatch exists precisely because host B is not dialable, so a missing `remoteUrl`
+    // is NOT an error on that path — requiring it would make `--via-mailbox` unusable behind NAT.
+    const remoteUrl = options.viaMailbox
+        ? String(options.remoteUrl ?? toRuntime.remoteUrl ?? '')
+        : validateRemoteUrl(options.remoteUrl ?? toRuntime.remoteUrl ?? null);
 
     const workspaceRepo = (options.workspaceRepo ?? snapshot.consumer.root ?? '').trim();
     if (!workspaceRepo) fail('WORKSPACE_REF_MISSING', 'no workspace repo: pass --workspace-repo (consumer.root is empty)');
@@ -346,15 +423,70 @@ export async function runDispatch(options: DispatchOptions): Promise<DispatchRep
             `adapter=${job.policy.adapter}${job.policy.dryRun ? ' dry-run' : ''} remote=${remoteUrl}`,
     );
 
+    // `P3`: the same envelope, carried by the ESO mailbox rather than a direct POST to host B.
+    // ESO stores and routes it; host B verifies on pickup and A verifies the result here.
+    const mailboxOptions = {
+        baseUrl: options.baseUrl,
+        consumer: options.consumer,
+        authToken: String(options.authToken ?? ''),
+        secret: options.remoteToken,
+        fromRuntimeKey: options.fromRuntimeKey,
+        fetchImpl: options.fetchImpl,
+        sleepImpl: options.sleepImpl,
+        pollMs: options.mailboxPollMs,
+        log,
+    };
+    if (options.viaMailbox && options.wait === false) {
+        if (!options.authToken) fail('DISPATCH_FAILED', 'via mailbox requires a host token (ESO_HOST_TOKEN)');
+        let posted: Awaited<ReturnType<typeof postJobToMailbox>>;
+        try {
+            posted = await postJobToMailbox(job, mailboxOptions);
+        } catch (error) {
+            const detail = error instanceof MailboxTransportError ? `${error.code}: ${error.message}` : String(error);
+            fail('DISPATCH_FAILED', `mailbox dispatch failed: ${detail}`);
+        }
+        log(`[dispatch] job=${jobId} queued in mailbox msg=${posted.msgId} (no-wait)`);
+        // No outcome exists yet: `pending: true` tells the caller to resume instead of reading `ok`
+        // as a verdict. `flow-orchestrate` keeps the default (wait) for exactly this reason.
+        return {
+            ok: true,
+            pending: true,
+            jobId,
+            fromRuntimeKey: options.fromRuntimeKey,
+            toRuntimeKey: options.toRuntimeKey,
+            remoteUrl: '',
+            remoteHttpStatus: posted.httpStatus,
+            outcome: 'PASS',
+            remoteObservationId: null,
+            localObservationId: null,
+            localObservationCreated: false,
+            workerId,
+            flowId: flow.id,
+            snapshotVersion: snapshot.version,
+            snapshotVersionValid: validation.ok,
+            snapshotSource: configClient.lastSource === 'cache' ? 'cache' : 'network',
+            model: null,
+            modelSource: null,
+            effort: null,
+            tier: null,
+            transportDurationMs: 0,
+            durationMs: Date.now() - startedAt,
+            warnings: [...warnings, `MAILBOX_QUEUED:${posted.msgId}`, `MAILBOX_DISPATCH_ID:${job.dispatchId}`],
+            mailboxMsgId: posted.msgId,
+        } as DispatchReport;
+    }
+
     let dispatched: Awaited<ReturnType<typeof dispatchRemote>>;
     try {
-        dispatched = await dispatchRemote(job, {
-            endpoint: remoteUrl,
-            secret: options.remoteToken,
-            timeoutMs: options.remoteTimeoutMs ?? DEFAULT_DISPATCH_TIMEOUT_MS,
-            fetchImpl: options.remoteFetchImpl,
-            tls: options.remoteTls,
-        });
+        dispatched = options.viaMailbox
+            ? await dispatchViaMailbox(job, mailboxOptions)
+            : await dispatchRemote(job, {
+                endpoint: remoteUrl,
+                secret: options.remoteToken,
+                timeoutMs: options.remoteTimeoutMs ?? DEFAULT_DISPATCH_TIMEOUT_MS,
+                fetchImpl: options.remoteFetchImpl,
+                tls: options.remoteTls,
+            });
     } catch (error) {
         const code = error instanceof RemoteClientError || error instanceof EnvelopeError ? error.code : 'DISPATCH_FAILED';
         const detail = error instanceof RemoteClientError ? (error.serverCode ?? error.code) : code;
