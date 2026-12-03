@@ -127,9 +127,14 @@ declare const Bun: {
 };
 
 declare module 'bun:test' {
+    interface TestFn {
+        (label: string, fn: () => void | Promise<void>, timeoutMs?: number): void;
+        /** Conditional gating: a skipped test is reported as skipped, never as a pass. */
+        skip(label: string, fn: () => void | Promise<void>, timeoutMs?: number): void;
+    }
     export function describe(label: string, fn: () => void | Promise<void>): void;
-    export function it(label: string, fn: () => void | Promise<void>): void;
-    export const test: typeof it;
+    export const it: TestFn;
+    export const test: TestFn;
     export function beforeEach(fn: () => void | Promise<void>): void;
     export function afterEach(fn: () => void | Promise<void>): void;
     export function expect(actual: any): any;
