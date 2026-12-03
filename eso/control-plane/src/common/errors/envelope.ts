@@ -19,6 +19,9 @@ export const BRD_ERROR_CODES: ReadonlySet<string> = new Set([
     // ERROR_STATUS code must be a BRD/06 code) requires them here too.
     'MAILBOX_INVALID',
     'MAILBOX_NOT_FOUND',
+    // D-131 AppThread: same rule, same reason as the mailbox pair above (AC-16-3).
+    'THREAD_INVALID',
+    'THREAD_NOT_FOUND',
     // P1 contract: registered in ERROR_STATUS and BRD/06, so the envelope set must know it too.
     'SCHEMA_UNSUPPORTED',
     // P8 pipeline v2: JEV report without confidence ⇒ 422, added to BRD/06 with the contract.

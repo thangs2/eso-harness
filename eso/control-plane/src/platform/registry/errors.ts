@@ -65,6 +65,8 @@ export const ERROR_STATUS: Readonly<Record<string, number>> = {
     // leaving them out made a rejected envelope answer 500 instead of 422/404.
     MAILBOX_INVALID: 422,
     MAILBOX_NOT_FOUND: 404,
+    THREAD_INVALID: 422,
+    THREAD_NOT_FOUND: 404,
 };
 
 export const ERROR_MESSAGE: Readonly<Record<string, string>> = {
@@ -78,6 +80,8 @@ export const ERROR_MESSAGE: Readonly<Record<string, string>> = {
     CONSUMER_NOT_FOUND: 'Consumer not found',
     MAILBOX_INVALID: 'Invalid mailbox message',
     MAILBOX_NOT_FOUND: 'Mailbox message not found',
+    THREAD_INVALID: 'Invalid thread request',
+    THREAD_NOT_FOUND: 'Thread not found',
     STALE_VERSION: 'Consumer version is stale',
     INVALID_STATE: 'Transition is not allowed from the current state',
     PURGE_CONFIRM_MISMATCH: 'Purge confirmation does not match the consumer id',

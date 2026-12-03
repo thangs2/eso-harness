@@ -412,3 +412,42 @@ CREATE INDEX IF NOT EXISTS knowledge_mailbox_inbox
   ON knowledge_mailbox (to_runtime_key, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS knowledge_mailbox_ttl
   ON knowledge_mailbox (ttl_at);
+
+-- D-131 — AppThread ledger. Canonical turns of one conversation, so a later hop on any host can
+-- continue with the right context. ESO stores what the host already said; it never decides what
+-- comes next.
+--
+-- `seq` is HOST-ISSUED (a positive bigint), exactly like `dispatchId`: ESO does not allocate or
+-- manage turn order, so `UNIQUE (thread_id, seq)` plus `ON CONFLICT DO NOTHING` makes a retried
+-- append idempotent instead of creating a second copy of the same turn.
+CREATE TABLE IF NOT EXISTS knowledge_app_thread (
+  thread_id    text PRIMARY KEY,
+  consumer_id  text NOT NULL,
+  trace_id     text NOT NULL,
+  title        text,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  updated_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS knowledge_app_thread_trace
+  ON knowledge_app_thread (trace_id);
+
+CREATE TABLE IF NOT EXISTS knowledge_app_thread_turn (
+  thread_id       text NOT NULL,
+  seq             bigint NOT NULL,
+  consumer_id     text NOT NULL,
+  runtime_key     text NOT NULL,
+  worker_id       text,
+  model           text,
+  prompt_digest   text,
+  result_summary  text,
+  artifacts       jsonb NOT NULL DEFAULT '[]'::jsonb,
+  outcome         text,
+  created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS knowledge_app_thread_turn_seq
+  ON knowledge_app_thread_turn (thread_id, seq);
+
+CREATE INDEX IF NOT EXISTS knowledge_app_thread_turn_order
+  ON knowledge_app_thread_turn (thread_id, seq ASC);

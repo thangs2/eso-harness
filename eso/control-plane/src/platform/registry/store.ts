@@ -168,6 +168,10 @@ export interface PlatformStore {
     listMailboxMessages(consumerId: string, toRuntimeKey: string, options?: any): Promise<any[]>;
     ackMailboxMessage(consumerId: string, toRuntimeKey: string, msgId: string): Promise<any | null>;
     pruneMailbox(consumerId: string, now: string): Promise<number>;
+    upsertAppThread(consumerId: string, thread: any): Promise<any>;
+    getAppThread(consumerId: string, threadId: string): Promise<any | null>;
+    appendAppThreadTurn(consumerId: string, threadId: string, turn: any): Promise<{ turn: any; created: boolean }>;
+    listAppThreadTurns(consumerId: string, threadId: string, afterSeq: number, limit?: number): Promise<any[]>;
     /**
      * BUG-46: append-only evidence, idempotent by `(origin, evidence_id)`. No update/delete member
      * exists on purpose — AC-19's 405 is a property of the surface, not a route check.
@@ -342,6 +346,11 @@ export class MemoryPlatformStore implements PlatformStore {
     private observations = new Map<string, any[]>();
     /** D-131 passive mailbox rows, keyed by consumer id. */
     private mailbox = new Map<string, any[]>();
+    /** D-131 AppThread headers, keyed by consumer id.
+     */
+    private appThreads = new Map<string, Map<string, any>>();
+    /** D-131 AppThread turns, keyed by consumer id (ordered by seq on read). */
+    private appThreadTurns = new Map<string, any[]>();
     private evidence = new Map<string, any[]>();
     private artifacts = new Map<string, Map<string, ConsumerArtifact>>();
     private evidenceSeq = 0;
@@ -830,6 +839,56 @@ export class MemoryPlatformStore implements PlatformStore {
         });
         this.mailbox.set(consumerId, kept);
         return rows.length - kept.length;
+    }
+
+    // D-131 — AppThread ledger, mirroring the SQL store. `seq` is host-issued; a repeat is a no-op.
+    async upsertAppThread(consumerId: string, thread: any): Promise<any> {
+        const threads = this.appThreads.get(consumerId) ?? new Map<string, any>();
+        const now = new Date().toISOString();
+        const existing = threads.get(thread.threadId);
+        const row = existing
+            ? { ...existing, updated_at: now }
+            : { thread_id: thread.threadId, consumer_id: consumerId, trace_id: thread.traceId, title: thread.title ?? null, created_at: now, updated_at: now };
+        threads.set(thread.threadId, row);
+        this.appThreads.set(consumerId, threads);
+        return clone(row);
+    }
+
+    async getAppThread(consumerId: string, threadId: string): Promise<any | null> {
+        const row = this.appThreads.get(consumerId)?.get(threadId);
+        return row ? clone(row) : null;
+    }
+
+    async appendAppThreadTurn(consumerId: string, threadId: string, turn: any): Promise<{ turn: any; created: boolean }> {
+        const turns = this.appThreadTurns.get(consumerId) ?? [];
+        const existing = turns.find((row) => row.thread_id === threadId && Number(row.seq) === Number(turn.seq));
+        if (existing) return { turn: clone(existing), created: false };
+        const row = {
+            thread_id: threadId,
+            seq: turn.seq,
+            consumer_id: consumerId,
+            runtime_key: turn.runtimeKey,
+            worker_id: turn.workerId ?? null,
+            model: turn.model ?? null,
+            prompt_digest: turn.promptDigest ?? null,
+            result_summary: turn.resultSummary ?? null,
+            artifacts: clone(turn.artifacts ?? []),
+            outcome: turn.outcome ?? null,
+            created_at: new Date().toISOString(),
+        };
+        turns.push(row);
+        this.appThreadTurns.set(consumerId, turns);
+        return { turn: clone(row), created: true };
+    }
+
+    async listAppThreadTurns(consumerId: string, threadId: string, afterSeq: number, limit = 500): Promise<any[]> {
+        const cap = Math.max(1, Math.min(Number(limit) || 500, 2000));
+        return (this.appThreadTurns.get(consumerId) ?? [])
+            .filter((row) => row.thread_id === threadId && Number(row.seq) > afterSeq)
+            .slice()
+            .sort((a, b) => Number(a.seq) - Number(b.seq))
+            .slice(0, cap)
+            .map((row) => clone(row));
     }
 
     async appendEvidence(consumerId: string, records: ReadonlyArray<EvidenceWrite>): Promise<EvidenceAppended[]> {
@@ -2030,6 +2089,61 @@ export class BunSqlPlatformStore implements PlatformStore {
             [now]
         );
         return rows.length;
+    }
+
+    // D-131 — AppThread ledger. `seq` is host-issued, so a retried append is a no-op rather than a
+    // second turn: `ON CONFLICT DO NOTHING` on (thread_id, seq) and the row already stored is echoed.
+    async upsertAppThread(consumerId: string, thread: any): Promise<any> {
+        const schema = quoteSchema(schemaNameFor(consumerId));
+        const rows = await this.sql.unsafe(
+            `INSERT INTO ${schema}.knowledge_app_thread (thread_id,consumer_id,trace_id,title)
+             VALUES ($1,$2,$3,$4)
+             ON CONFLICT (thread_id) DO UPDATE SET updated_at = now()
+             RETURNING thread_id,consumer_id,trace_id,title,created_at,updated_at`,
+            [thread.threadId, consumerId, thread.traceId, thread.title ?? null]
+        );
+        return rows[0] || null;
+    }
+
+    async getAppThread(consumerId: string, threadId: string): Promise<any | null> {
+        const schema = quoteSchema(schemaNameFor(consumerId));
+        const rows = await this.sql.unsafe(
+            `SELECT thread_id,consumer_id,trace_id,title,created_at,updated_at
+             FROM ${schema}.knowledge_app_thread WHERE thread_id=$1`,
+            [threadId]
+        );
+        return rows[0] || null;
+    }
+
+    async appendAppThreadTurn(consumerId: string, threadId: string, turn: any): Promise<{ turn: any; created: boolean }> {
+        const schema = quoteSchema(schemaNameFor(consumerId));
+        const rows = await this.sql.unsafe(
+            `INSERT INTO ${schema}.knowledge_app_thread_turn
+             (thread_id,seq,consumer_id,runtime_key,worker_id,model,prompt_digest,result_summary,artifacts,outcome)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
+             ON CONFLICT (thread_id,seq) DO NOTHING
+             RETURNING thread_id,seq,consumer_id,runtime_key,worker_id,model,prompt_digest,result_summary,artifacts,outcome,created_at`,
+            [threadId, turn.seq, consumerId, turn.runtimeKey, turn.workerId ?? null, turn.model ?? null,
+             turn.promptDigest ?? null, turn.resultSummary ?? null, turn.artifacts ?? [], turn.outcome ?? null]
+        );
+        if (rows.length) return { turn: rows[0], created: true };
+        const existing = await this.sql.unsafe(
+            `SELECT thread_id,seq,consumer_id,runtime_key,worker_id,model,prompt_digest,result_summary,artifacts,outcome,created_at
+             FROM ${schema}.knowledge_app_thread_turn WHERE thread_id=$1 AND seq=$2`,
+            [threadId, turn.seq]
+        );
+        return { turn: existing[0] || null, created: false };
+    }
+
+    async listAppThreadTurns(consumerId: string, threadId: string, afterSeq: number, limit = 500): Promise<any[]> {
+        const schema = quoteSchema(schemaNameFor(consumerId));
+        const cap = Math.max(1, Math.min(Number(limit) || 500, 2000));
+        return await this.sql.unsafe(
+            `SELECT thread_id,seq,consumer_id,runtime_key,worker_id,model,prompt_digest,result_summary,artifacts,outcome,created_at
+             FROM ${schema}.knowledge_app_thread_turn
+             WHERE thread_id=$1 AND seq > $2 ORDER BY seq ASC LIMIT $3`,
+            [threadId, afterSeq, cap]
+        );
     }
 
     async appendEvidence(consumerId: string, records: ReadonlyArray<EvidenceWrite>): Promise<EvidenceAppended[]> {

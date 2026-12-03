@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { AuthService, loadAuthConfig, parseAuthorization, type AuthConfig } from '../auth/auth.js';
 import { HostTokenService } from '../auth/host-token.service.js';
 import { MailboxService } from '../../modules/mailbox/mailbox.service.js';
+import { AppThreadService } from '../../modules/threads/app-thread.service.js';
 import { corsHeaders } from '../errors/cors.js';
 import { toErrorResponse } from '../errors/envelope.js';
 import {
@@ -213,6 +214,8 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     const hostTokens = new HostTokenService(store);
     // D-131 — passive mailbox: stores and routes a signed envelope; never opens or verifies it.
     const mailbox = new MailboxService(store);
+    // D-131 — AppThread ledger: stores the turns a host already decided; never orders them.
+    const appThreads = new AppThreadService(store);
     const configSnapshot = new ConfigSnapshotService(store, flowFiles, workerFiles, hostRuntime);
     const observations = new ObservationService(store);
     // ESO-645 (operator ruling 2026-11-29: inject AND enable) — the hybrid now grades real turns.
@@ -1201,6 +1204,57 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
 
     app.post('/api/v1/consumers/:id/mailbox/:msgId/ack', { preHandler: hostOrOperator }, async (request) => {
         return mailbox.ack((request.params as any).id, (request.params as any).msgId, (request as any).actor || {});
+    });
+
+    // D-131 — AppThread ledger. Hosts append the turns they already decided; ESO neither orders the
+    // conversation nor decides the next turn. `seq` is host-issued, so a retried append is a no-op.
+    // A host reads its own consumer's thread; the guard rejects a token scoped to another consumer.
+    const assertHostConsumer = (request: FastifyRequest, consumerId: string): void => {
+        const actor = (request as any).actor;
+        if (actor?.kind === 'host' && actor.consumerId !== consumerId) {
+            throw new PlatformError('AUTH_INVALID', 'Host token consumer scope mismatch');
+        }
+    };
+
+    app.put('/api/v1/consumers/:id/app-threads/:threadId', { preHandler: hostOrOperator }, async (request) => {
+        const id = (request.params as any).id;
+        assertHostConsumer(request, id);
+        const body = (request.body || {}) as any;
+        return appThreads.upsertThread(id, {
+            ...body,
+            threadId: (request.params as any).threadId,
+        });
+    });
+
+    // `hostOrOperator`: a later hop only holds `ESO_HOST_TOKEN`, and it must be able to read the
+    // conversation it is continuing. Operator-only here would have made `P4` answer 401.
+    app.get('/api/v1/consumers/:id/app-threads/:threadId', { preHandler: hostOrOperator }, async (request) => {
+        const id = (request.params as any).id;
+        assertHostConsumer(request, id);
+        return appThreads.getThread(id, (request.params as any).threadId);
+    });
+
+    app.post('/api/v1/consumers/:id/app-threads/:threadId/turns', { preHandler: hostOrOperator }, async (request, reply) => {
+        const id = (request.params as any).id;
+        assertHostConsumer(request, id);
+        const result = await appThreads.appendTurn(
+            id,
+            (request.params as any).threadId,
+            request.body || {},
+        );
+        return reply.code(result.created ? 201 : 200).send({ created: result.created, turn: result.turn });
+    });
+
+    // `?afterSeq=N` returns turns with `seq > N`, ascending. Pure read. `hostOrOperator` for the
+    // same reason as the thread read: the next hop pulls its delta with a host token.
+    app.get('/api/v1/consumers/:id/app-threads/:threadId/turns', { preHandler: hostOrOperator }, async (request) => {
+        const id = (request.params as any).id;
+        assertHostConsumer(request, id);
+        return appThreads.listTurns(
+            id,
+            (request.params as any).threadId,
+            request.query || {},
+        );
     });
 
     // Long-poll stream over the receiver's inbox. ESO holds no "new message" state: the stream
