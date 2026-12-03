@@ -10,6 +10,7 @@
 import { join } from 'node:path';
 import type { AdapterRequest, AdapterResult, ExecutableAdapterOptions, HostAdapter } from './types';
 import { DEFAULT_TIMEOUT_MS, blockedResult, resolveExecutable, sanitizeChildEnv, spawnProcess, unwrapJsonOutput } from './types';
+import { waitNamedLock } from '../named-lock';
 
 export const AGY_ENV_VAR = 'ESO_AGY_BIN';
 
@@ -71,13 +72,32 @@ export class AgyAdapter implements HostAdapter {
             '--output-format', 'json',
             `-p=${request.prompt}`,
         ];
-        const result = await spawnProcess(executable, args, {
-            cwd: request.cwd,
+        // Creating a conversation is the one unsafe operation to run concurrently: `P1.5` measured
+        // that two simultaneous NEW runs make the `agy --hub` daemon answer one of them with
+        // `empty conversation id`. Resuming an existing conversation is safe in parallel, so the
+        // lock is taken ONLY when there is no session id to resume.
+        const lock = resume
+            ? null
+            // Merge adapter options into the request env: `request.env` is the child's sanitised env
+            // and may not carry ESO_CONFIG_CACHE_DIR, which would put the lock in a different directory
+            // than the rest of this host's state.
+            : await waitNamedLock('agy-create', {
+                env: { ...(this.options.env ?? process.env), ...(request.env ?? {}) },
+                timeoutMs: Math.min(30_000, timeoutMs),
+            });
+        let result;
+        try {
+            result = await spawnProcess(executable, args, {
+                cwd: request.cwd,
             // The host-runtime already emits the Mode A prompt/worker observations.
             // Prevent the child AGY hook from double-posting the worker prompt.
-            env: sanitizeChildEnv({ ...(request.env ?? this.options.env ?? process.env), ESO_OBSERVE_DISABLED: '1' }),
-            timeoutMs,
-        });
+                env: sanitizeChildEnv({ ...(request.env ?? this.options.env ?? process.env), ESO_OBSERVE_DISABLED: '1' }),
+                timeoutMs,
+            });
+        } finally {
+            // Released even if the spawn threw: a leaked lock would block every later new run.
+            lock?.release();
+        }
         const unwrapped = unwrapJsonOutput(result.stdout);
 
         return {
