@@ -480,3 +480,55 @@ describe('P1.3 flow-orchestrate', () => {
         }
     });
 });
+
+describe('P6/P5 — host token forwarding', () => {
+    it('forwards --host-token on the mailbox dispatch path', async () => {
+        const temp = makeTempDir('hr-orch-token-');
+        const calls: string[][] = [];
+        try {
+            await orchestrateFlow({
+                env: baseEnv(temp.dir, {
+                    ESO_VIA_MAILBOX: '1',
+                    ESO_HOST_TOKEN: 'host-a-token',
+                    ESO_REMOTE_HOSTS: JSON.stringify({ 'agy:agy': '' }),
+                }) as any,
+                argv: ['--dry-run'],
+                getImpl: async (path: string) => (path.includes('/flows/') ? twoStepFlow() : twoStepPlacement()),
+                runImpl: (_cmd: string, args: string[]) => {
+                    calls.push(args);
+                    return { ok: true, outcome: 'PASS', steps: [{ outcome: 'PASS' }] };
+                },
+            });
+            const remote = calls.find((args) => args.includes('dispatch'));
+            // The mailbox POST is authorised by host A's scoped token; omitting it made the
+            // dispatch stall to timeout instead of failing loudly.
+            expect(remote).toBeDefined();
+            expect(remote).toContain('--via-mailbox');
+            expect(remote).toContain('--host-token');
+            expect(remote![remote!.indexOf('--host-token') + 1]).toBe('host-a-token');
+        } finally {
+            temp.cleanup();
+        }
+    });
+
+    it('forwards --host-token on the local run path too', async () => {
+        const temp = makeTempDir('hr-orch-token-');
+        const calls: string[][] = [];
+        try {
+            await orchestrateFlow({
+                env: baseEnv(temp.dir, { ESO_HOST_TOKEN: 'host-a-token' }) as any,
+                argv: ['--start-worker', 'worker-build', '--dry-run'],
+                getImpl: async (path: string) => (path.includes('/flows/') ? twoStepFlow() : twoStepPlacement()),
+                runImpl: (_cmd: string, args: string[]) => {
+                    calls.push(args);
+                    return { ok: true, outcome: 'PASS', steps: [{ outcome: 'PASS' }] };
+                },
+            });
+            const local = calls.find((args) => args.includes('run'));
+            expect(local).toBeDefined();
+            expect(local![local!.indexOf('--host-token') + 1]).toBe('host-a-token');
+        } finally {
+            temp.cleanup();
+        }
+    });
+});

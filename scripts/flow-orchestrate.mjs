@@ -264,6 +264,9 @@ export async function orchestrateFlow(opts = {}) {
                 const report = run('bun', [
                     'src/cli.ts', 'run', '--consumer', consumer, '--runtime-key', runtimeKey,
                     '--flow', flowId, '--worker', currentWorkerId, '--adapter', adapter,
+                    // Explicit, never inherited: `resolveCredential` otherwise falls through to
+                    // ESO_OPERATOR_TOKEN and sends the wrong auth scheme for a host call.
+                    ...(env.ESO_HOST_TOKEN ? ['--host-token', env.ESO_HOST_TOKEN] : []),
                     ...(dry ? ['--dry-run'] : []), '--max-steps', '1', '--prompt', prompt,
                     '--trace-id', traceId, '--job-id', jobId, '--task-type', taskType, '--json',
                 ]);
@@ -301,7 +304,12 @@ export async function orchestrateFlow(opts = {}) {
                 'src/cli.ts', 'dispatch', '--consumer', consumer, '--from-runtime-key', runtimeKey,
                 '--to-runtime-key', target, '--flow', flowId, '--worker', currentWorkerId, '--adapter', adapter,
                 ...(dry ? ['--dry-run'] : []), '--max-steps', '1', '--prompt', prompt,
-                ...(useMailbox ? ['--via-mailbox'] : ['--remote-url', remoteHosts[target]]),
+                // The mailbox POST is authorised by a HOST token scoped to host A. Omitting it left
+                // `cli.ts dispatch` to resolve some other credential instead of this host's — the
+                // flag is the only way to state which host is sending.
+                ...(useMailbox
+                    ? ['--via-mailbox', ...(env.ESO_HOST_TOKEN ? ['--host-token', env.ESO_HOST_TOKEN] : [])]
+                    : ['--remote-url', remoteHosts[target]]),
                 '--remote-token', remoteToken,
                 '--workspace-repo', workspaceRepo, '--trace-id', traceId, '--job-id', jobId,
                 '--dispatch-id', String(dispatchId), '--deadline-at', deadlineAt,
