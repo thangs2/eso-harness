@@ -19,6 +19,7 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
@@ -164,7 +165,10 @@ async function startListener(url, consumer, root, runtimeKey, token, extraEnv = 
             ...process.env,
             ESO_BASE_URL: url,
             ESO_CONFIG_CACHE_DIR: join(root, `.cache-${runtimeKey.replace(':', '-')}`),
-            ...(process.env.RIVER_AI_API_KEY ? { RIVER_AI_API_KEY: process.env.RIVER_AI_API_KEY } : {}),
+            // The LIVE tier runs `dsh` through a profile whose credential store holds the provider
+            // key (0600, outside the repo). Forwarding RIVER_AI_API_KEY here would reintroduce the
+            // env exposure the profile exists to remove.
+            ESO_MAIN_CHAT_PROFILE: process.env.ESO_MAIN_CHAT_PROFILE || 'eso-headless',
         },
         stdio: 'pipe',
     }));
@@ -213,7 +217,8 @@ function orchestratorEnv(base, overrides) {
         ESO_TASK_TYPE: 'build',
         ESO_FALLBACK_HOSTS: base.localKey,
         ESO_DISPATCH_TTL_MS: String(base.dispatchTtlMs || 60_000),
-        ...(process.env.RIVER_AI_API_KEY ? { RIVER_AI_API_KEY: process.env.RIVER_AI_API_KEY } : {}),
+        // Same reason as the listener: the profile owns the credential, not the environment.
+        ESO_MAIN_CHAT_PROFILE: process.env.ESO_MAIN_CHAT_PROFILE || 'eso-headless',
         ...overrides,
     };
 }
@@ -513,8 +518,10 @@ registerCase('L2', 'LIVE 2-hop agy → dsh over the mailbox', async () => {
     if (process.env.ESO_LIVE_E2E !== '1') {
         return { failures: ['ESO_LIVE_E2E=1 is required for the live tier'], detail: 'refused' };
     }
-    if (!process.env.RIVER_AI_API_KEY) {
-        return { failures: ['RIVER_AI_API_KEY is required by the dsh profile'], detail: 'refused' };
+    // No env key is required: `eso-headless` reads it from its own 0600 credential store. What the
+    // gate checks is that the profile is actually installed.
+    if (!existsSync(join(homedir(), '.dsh', 'profiles', process.env.ESO_MAIN_CHAT_PROFILE || 'eso-headless', 'cordis.patch.yml'))) {
+        return { failures: ['the dsh profile for the live tier is not installed (expected ~/.dsh/profiles/eso-headless)'], detail: 'refused' };
     }
     const consumer = `m-${RUN_ID}-live2`;
     const root = `/tmp/matrix-L2-${RUN_ID}`;
@@ -583,7 +590,9 @@ registerCase('L2', 'LIVE 2-hop agy → dsh over the mailbox', async () => {
  */
 registerCase('L8', 'LIVE 8-hop agy ↔ dsh over the mailbox', async () => {
     if (process.env.ESO_LIVE_E2E !== '1') return { failures: ['ESO_LIVE_E2E=1 is required for the live tier'], detail: 'refused' };
-    if (!process.env.RIVER_AI_API_KEY) return { failures: ['RIVER_AI_API_KEY is required by the dsh profile'], detail: 'refused' };
+    if (!existsSync(join(homedir(), '.dsh', 'profiles', process.env.ESO_MAIN_CHAT_PROFILE || 'eso-headless', 'cordis.patch.yml'))) {
+        return { failures: ['the dsh profile for the live tier is not installed (expected ~/.dsh/profiles/eso-headless)'], detail: 'refused' };
+    }
     const workers = ['worker-scout', 'worker-plan', 'worker-build', 'worker-verify', 'worker-audit', 'worker-qc', 'worker-qc-2', 'worker-fixbug'];
     // The local runtime for this flow is agy (hops 1,3,5,7); dsh is the remote (2,4,6,8).
     const consumer = `m-${RUN_ID}-live8`;
