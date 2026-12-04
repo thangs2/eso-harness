@@ -570,6 +570,81 @@ registerCase('L2', 'LIVE 2-hop agy → dsh over the mailbox', async () => {
     };
 });
 
+/**
+ * Tier 3 — LIVE 8-hop, `agy` ↔ `dsh` alternating over the mailbox. SPENDS QUOTA.
+ *
+ * ONE flow, not two: the 8-worker pipeline is what costs money, and running it twice adds no
+ * property the first run does not already prove (alternation is covered at both ends by hop 1 and
+ * hop 8). The dry tier already covers both orderings for free.
+ *
+ * `modelTiers` is declared here so the tier path is exercised too: without it the run still works
+ * but every hop reports MODEL_TIER_NOT_MAPPED and falls back to the runtime default, which means
+ * the tier mapping was never actually tested.
+ */
+registerCase('L8', 'LIVE 8-hop agy ↔ dsh over the mailbox', async () => {
+    if (process.env.ESO_LIVE_E2E !== '1') return { failures: ['ESO_LIVE_E2E=1 is required for the live tier'], detail: 'refused' };
+    if (!process.env.RIVER_AI_API_KEY) return { failures: ['RIVER_AI_API_KEY is required by the dsh profile'], detail: 'refused' };
+    const workers = ['worker-scout', 'worker-plan', 'worker-build', 'worker-verify', 'worker-audit', 'worker-qc', 'worker-qc-2', 'worker-fixbug'];
+    // The local runtime for this flow is agy (hops 1,3,5,7); dsh is the remote (2,4,6,8).
+    const consumer = `m-${RUN_ID}-live8`;
+    const root = `/tmp/matrix-L8-${RUN_ID}`;
+    const eso = await startEso();
+    const admin = adminApi(eso.url);
+    mkdirSync(root, { recursive: true });
+    await admin('/api/v1/consumers', 'POST', { id: consumer, name: consumer, root });
+    const tokens = {};
+    for (const [runtimeKey, model] of [['agy:agy', 'gemini-4-neon-high'], ['dsh:main-chat', 'dsh-headless']]) {
+        const [hostId, runtimeId] = runtimeKey.split(':');
+        await admin(`/api/v1/hosts/${hostId}`, 'PUT', { hostType: 'workstation', label: hostId });
+        await admin(`/api/v1/hosts/${hostId}/runtimes/${runtimeId}`, 'PUT', {
+            runtimeKind: 'cli',
+            label: runtimeKey,
+            defaultModel: model,
+            models: [model],
+            // Declared on purpose: the dry tier cannot show whether the tier map is honoured.
+            modelTiers: { balanced: { model } },
+        });
+        const issued = await admin(`/api/v1/hosts/${hostId}/runtimes/${runtimeId}/tokens`, 'POST', { consumerId: consumer });
+        tokens[runtimeKey] = String(issued.token);
+    }
+    await admin(`/api/v1/consumers/${consumer}/workers`, 'PUT', {
+        workers: workers.map((id) => ({
+            id, name: id, role: id.replace('worker-', ''), layer: 'peer', status: 'active',
+            scope: root, capabilities: [], verbs: [], bar: [], escalation: 'none',
+            instructions: 'Reply with the single word OK, then end with OUTCOME: PASS.',
+        })),
+    });
+    await publishFlow(eso.url, consumer, 'f1', workers, Object.fromEntries(
+        workers.map((id, i) => [id, { allowedHosts: [i % 2 === 0 ? 'agy:agy' : 'dsh:main-chat'], modes: [i % 2 === 0 ? 'A' : 'B'], modelTier: 'balanced' }]),
+    ));
+    await startListener(eso.url, consumer, root, 'dsh:main-chat', tokens['dsh:main-chat']);
+
+    const result = await runOrchestrator(orchestratorEnv({
+        url: eso.url, consumer, flowId: 'f1', root, localKey: 'agy:agy',
+        localToken: tokens['agy:agy'], remoteHosts: { 'dsh:main-chat': '' },
+        traceId: `t-L8-${RUN_ID}`, dry: false,
+    }), 600_000);
+    const trail = result.payload?.trail ?? [];
+    const failures = [];
+    if (result.code !== 0) failures.push(`exit=${result.code}`);
+    if (trail.length !== 8) failures.push(`trail.length=${trail.length} (expected 8)`);
+    trail.forEach((hop, i) => {
+        const expected = i % 2 === 0 ? 'agy:agy' : 'dsh:main-chat';
+        if (hop.target !== expected) failures.push(`hop ${i + 1} target=${hop.target}, expected ${expected}`);
+        if (hop.outcome !== 'PASS') failures.push(`hop ${i + 1} (${hop.workerId}) outcome=${hop.outcome}`);
+        if (!hop.model) failures.push(`hop ${i + 1} reported no model`);
+        if (hop.dispatchId !== i + 1) failures.push(`hop ${i + 1} dispatchId=${hop.dispatchId}, expected ${i + 1}`);
+    });
+    // Both providers must appear: a run where every hop landed on one of them is not the test.
+    const targets = new Set(trail.map((hop) => hop.target));
+    if (!targets.has('agy:agy')) failures.push('no agy hop');
+    if (!targets.has('dsh:main-chat')) failures.push('no dsh hop');
+    return {
+        failures,
+        detail: `${trail.length} hops in ${result.ms}ms — ${trail.map((hop) => `${hop.target}:${hop.model}`).join(' | ')}`,
+    };
+});
+
 // ─────────────────────────── runner ───────────────────────────
 
 async function main() {
@@ -580,16 +655,17 @@ async function main() {
         console.error('ESO_TEST_DB_URL is required (the matrix runs a real control plane on Postgres).');
         process.exit(2);
     }
-    if (live8hop) {
-        console.error('--live-8hop is not implemented yet; run the dry matrix, then --live-2hop.');
+    if (live2hop && live8hop) {
+        console.error('pick one live tier: --live-2hop or --live-8hop');
         process.exit(2);
     }
     // A live tier runs ONLY its own case: the dry matrix must already be green before money is spent,
     // and re-running it here would waste minutes on every live attempt.
     // Dry runs only the dry cases; a live tier runs only its own. Mixing them made the dry
     // matrix report a live case as a failure.
-    const selected = live2hop ? cases.filter((c) => c.id.startsWith('L')) : cases.filter((c) => !c.id.startsWith('L'));
-    console.log(`E2E flow matrix — ${dry ? 'dry tier (ESO_DRY=1, 0 tokens)' : 'LIVE tier (spends quota)'} — ${RUN_ID}`);
+    const liveId = live2hop ? 'L2' : live8hop ? 'L8' : null;
+    const selected = liveId ? cases.filter((c) => c.id === liveId) : cases.filter((c) => !c.id.startsWith('L'));
+    console.log(`E2E flow matrix — ${dry ? 'dry tier (ESO_DRY=1, 0 tokens)' : `LIVE tier ${liveId} (spends quota)`} — ${RUN_ID}`);
     const results = [];
     for (const testCase of selected) {
         console.log(`\n=== case ${testCase.id}: ${testCase.title} ===`);
