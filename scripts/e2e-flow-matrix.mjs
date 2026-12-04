@@ -498,21 +498,100 @@ registerCase('5b', 'Mismatched --remote-token fails within the deadline', async 
     return { failures, detail: `exit=${result.code} in ${elapsed}ms (deadline ${deadlineMs}ms)` };
 });
 
+/**
+ * Tier 2 — LIVE 2-hop, `agy` ↔ `dsh`, real adapters, no `--dry-run`. SPENDS QUOTA.
+ *
+ * Not part of the dry run: `ESO_DRY=0` makes `flow-orchestrate` spawn the real CLIs. The point is
+ * what only a real provider can show — that `dsh` (main-chat, validated by its own profile) and
+ * `agy` both answer, and that a hop's work is visible to the next hop across the mailbox.
+ *
+ * The local runtime is `agy` (adapter `agy`, the model AGY itself validates); the remote one is
+ * `dsh`, which the mailbox carries. `ESO_LIVE_E2E=1` is required as a second gate so a flag typo can
+ * never spend money by accident.
+ */
+registerCase('L2', 'LIVE 2-hop agy → dsh over the mailbox', async () => {
+    if (process.env.ESO_LIVE_E2E !== '1') {
+        return { failures: ['ESO_LIVE_E2E=1 is required for the live tier'], detail: 'refused' };
+    }
+    if (!process.env.RIVER_AI_API_KEY) {
+        return { failures: ['RIVER_AI_API_KEY is required by the dsh profile'], detail: 'refused' };
+    }
+    const consumer = `m-${RUN_ID}-L2`;
+    const root = `/tmp/matrix-L2-${RUN_ID}`;
+    const eso = await startEso();
+    const workers = ['worker-build', 'worker-verify'];
+    // Real models: `agy` validates the name itself, `dsh` ignores it (its profile owns the model).
+    const admin = adminApi(eso.url);
+    mkdirSync(root, { recursive: true });
+    await admin('/api/v1/consumers', 'POST', { id: consumer, name: consumer, root });
+    const tokens = {};
+    for (const [runtimeKey, model] of [['agy:agy', 'gemini-4-neon-high'], ['dsh:main-chat', 'dsh-headless']]) {
+        const [hostId, runtimeId] = runtimeKey.split(':');
+        await admin(`/api/v1/hosts/${hostId}`, 'PUT', { hostType: 'workstation', label: hostId });
+        await admin(`/api/v1/hosts/${hostId}/runtimes/${runtimeId}`, 'PUT', { runtimeKind: 'cli', label: runtimeKey, defaultModel: model, models: [model] });
+        const issued = await admin(`/api/v1/hosts/${hostId}/runtimes/${runtimeId}/tokens`, 'POST', { consumerId: consumer });
+        tokens[runtimeKey] = String(issued.token);
+    }
+    await admin(`/api/v1/consumers/${consumer}/workers`, 'PUT', {
+        workers: workers.map((id) => ({
+            id, name: id, role: id.replace('worker-', ''), layer: 'peer', status: 'active',
+            scope: root, capabilities: [], verbs: [], bar: [], escalation: 'none',
+            instructions: 'Reply with the single word OK, then end with OUTCOME: PASS.',
+        })),
+    });
+    await publishFlow(eso.url, consumer, 'f1', workers, {
+        'worker-build': { allowedHosts: ['agy:agy'], modes: ['A'], modelTier: 'balanced' },
+        'worker-verify': { allowedHosts: ['dsh:main-chat'], modes: ['B'], modelTier: 'balanced' },
+    });
+    await startListener(eso.url, consumer, root, 'dsh:main-chat', tokens['dsh:main-chat']);
+
+    const result = await runOrchestrator(orchestratorEnv({
+        url: eso.url, consumer, flowId: 'f1', root, localKey: 'agy:agy',
+        localToken: tokens['agy:agy'], remoteHosts: { 'dsh:main-chat': '' },
+        traceId: `t-L2-${RUN_ID}`, dry: false,
+    }), CASE_TIMEOUT_MS);
+    const trail = result.payload?.trail ?? [];
+    const failures = [];
+    if (result.code !== 0) failures.push(`exit=${result.code}`);
+    if (trail.length !== 2) failures.push(`trail.length=${trail.length} (expected 2)`);
+    trail.forEach((hop, i) => {
+        if (hop.outcome !== 'PASS') failures.push(`hop ${i + 1} (${hop.workerId}@${hop.target}) outcome=${hop.outcome}`);
+    });
+    const agyHop = trail.find((hop) => hop.target === 'agy:agy');
+    const dshHop = trail.find((hop) => hop.target === 'dsh:main-chat');
+    if (!agyHop) failures.push('agy hop missing from the trail');
+    if (!dshHop) failures.push('dsh hop missing from the trail');
+    // A real run reports the model it used; a dry run would have no real model behind it.
+    if (agyHop && !agyHop.model) failures.push('agy hop reported no model');
+    if (dshHop && !dshHop.model) failures.push('dsh hop reported no model');
+    return {
+        failures,
+        detail: trail.map((hop) => `${hop.workerId}@${hop.target}:${hop.outcome}/${hop.model ?? 'no-model'}`).join(' '),
+    };
+});
+
 // ─────────────────────────── runner ───────────────────────────
 
 async function main() {
-    const dry = !process.argv.includes('--live-2hop') && !process.argv.includes('--live-8hop');
+    const live2hop = process.argv.includes('--live-2hop');
+    const live8hop = process.argv.includes('--live-8hop');
+    const dry = !live2hop && !live8hop;
     if (!DB_URL) {
         console.error('ESO_TEST_DB_URL is required (the matrix runs a real control plane on Postgres).');
         process.exit(2);
     }
-    if (!dry) {
-        console.error('LIVE tiers are not implemented yet — run the dry matrix first.');
+    if (live8hop) {
+        console.error('--live-8hop is not implemented yet; run the dry matrix, then --live-2hop.');
         process.exit(2);
     }
-    console.log(`E2E flow matrix — dry tier (ESO_DRY=1, 0 tokens) — ${RUN_ID}`);
+    // A live tier runs ONLY its own case: the dry matrix must already be green before money is spent,
+    // and re-running it here would waste minutes on every live attempt.
+    // Dry runs only the dry cases; a live tier runs only its own. Mixing them made the dry
+    // matrix report a live case as a failure.
+    const selected = live2hop ? cases.filter((c) => c.id.startsWith('L')) : cases.filter((c) => !c.id.startsWith('L'));
+    console.log(`E2E flow matrix — ${dry ? 'dry tier (ESO_DRY=1, 0 tokens)' : 'LIVE tier (spends quota)'} — ${RUN_ID}`);
     const results = [];
-    for (const testCase of cases) {
+    for (const testCase of selected) {
         console.log(`\n=== case ${testCase.id}: ${testCase.title} ===`);
         const started = Date.now();
         try {
@@ -534,7 +613,7 @@ async function main() {
     const failed = results.filter((r) => !r.passed);
     console.log(`\n=== summary ===`);
     for (const r of results) console.log(`${r.passed ? 'PASS' : 'FAIL'}  ${r.id.padEnd(3)} ${r.title} (${r.ms}ms)`);
-    console.log(`\n${results.length - failed.length}/${results.length} passed (dry tier, 0 tokens)`);
+    console.log(`\n${results.length - failed.length}/${results.length} passed (${dry ? 'dry tier, 0 tokens' : 'LIVE tier, spent quota'})`);
     process.exit(failed.length ? 1 : 0);
 }
 
