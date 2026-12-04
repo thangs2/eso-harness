@@ -495,7 +495,11 @@ export async function orchestrateFlow(opts = {}) {
         workerId = edge.to;
         saveTraceCheckpointAtomic(checkpointFile, { traceId, lastDispatchId, nextWorkerId: workerId, trail, seen: Object.fromEntries(seen), pendingDispatch });
     }
-    throw new Error(`flow exceeded ${maxSteps} steps`);
+    // Hitting the step ceiling is a STOP, not a crash: the other stop paths (`BLOCKED_INFRA`,
+    // `cycle-detected`, `BLOCKED_HUMAN`) all return exitCode 2 with the trail. Throwing here lost the
+    // trail on stdout, so a caller could not see how far the run got — and `--resume` had no way to
+    // report where it stopped either.
+    return { exitCode: 2, payload: { ok: false, flowId, traceId, taskType, stoppedReason: 'max-steps', workerId, trail } };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

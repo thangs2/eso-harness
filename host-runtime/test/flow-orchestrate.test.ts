@@ -532,3 +532,24 @@ describe('P6/P5 — host token forwarding', () => {
         }
     });
 });
+
+describe('max-steps stop', () => {
+    it('returns exitCode 2 with the trail instead of throwing', async () => {
+        const temp = makeTempDir('hr-orch-max-');
+        try {
+            // `maxSteps` smaller than the flow: the run must STOP cleanly and report how far it got.
+            // Throwing here lost the trail, so a caller could not tell a ceiling from a crash.
+            const res = await orchestrateFlow({
+                env: baseEnv(temp.dir, { ESO_MAX_STEPS: '1' }) as any,
+                argv: ['--dry-run'],
+                getImpl: async (path: string) => (path.includes('/flows/') ? twoStepFlow() : twoStepPlacement()),
+                runImpl: () => ({ ok: true, outcome: 'PASS', steps: [{ outcome: 'PASS' }] }),
+            });
+            expect(res.exitCode).toBe(2);
+            expect((res as any).payload.stoppedReason).toBe('max-steps');
+            expect((res as any).payload.trail).toHaveLength(1);
+        } finally {
+            temp.cleanup();
+        }
+    });
+});
