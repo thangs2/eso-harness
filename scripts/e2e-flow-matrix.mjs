@@ -516,7 +516,7 @@ registerCase('L2', 'LIVE 2-hop agy → dsh over the mailbox', async () => {
     if (!process.env.RIVER_AI_API_KEY) {
         return { failures: ['RIVER_AI_API_KEY is required by the dsh profile'], detail: 'refused' };
     }
-    const consumer = `m-${RUN_ID}-L2`;
+    const consumer = `m-${RUN_ID}-live2`;
     const root = `/tmp/matrix-L2-${RUN_ID}`;
     const eso = await startEso();
     const workers = ['worker-build', 'worker-verify'];
