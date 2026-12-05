@@ -46,6 +46,7 @@ import type {
     ObservationDto,
     RequestSummaryDto,
     RequestDetailDto,
+    JevBandSummaryDto,
     EvidenceReceiptDto,
     ReceiptVerificationDto,
     PromptSummaryDto,
@@ -514,6 +515,19 @@ export class ControlPlaneApiClient {
         if (!res.ok) throw await this.problem(res);
         const data = await res.json() as { items?: PromptSummaryDto[] };
         return data.items || [];
+    }
+
+    /** W-JEV-7 — descriptive band summary. Read-only; a band with no turns says so. */
+    async getJevBandSummary(id: string, window: { from?: string; to?: string } = {}): Promise<JevBandSummaryDto> {
+        const params = new URLSearchParams();
+        if (window.from) params.set('from', window.from);
+        if (window.to) params.set('to', window.to);
+        const query = params.toString() ? `?${params.toString()}` : '';
+        const res = await this.fetchImpl(`${this.baseUrl}/api/v1/consumers/${encodeURIComponent(id)}/observatory/jev-band-summary${query}`, {
+            headers: this.getHeaders(),
+        });
+        if (!res.ok) throw await this.problem(res);
+        return await res.json() as JevBandSummaryDto;
     }
 
     async getRequestDetail(id: string, requestId: string): Promise<RequestDetailDto> {

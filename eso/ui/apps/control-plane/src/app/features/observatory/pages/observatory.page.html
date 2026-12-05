@@ -135,6 +135,8 @@
         </aside>
     </section>
 
+    <eso-jev-band-summary [consumerId]="consumerId()" />
+
     <eso-request-grid [consumerId]="consumerId()" (streamTrace)="startStream($event)" />
 
 

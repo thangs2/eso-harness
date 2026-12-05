@@ -536,6 +536,35 @@ export interface PromptSummaryDto {
     status: string;
 }
 
+/**
+ * W-JEV-7 — descriptive roll-up of the JEV band. Every number is a count of turns; a band that
+ * was never observed arrives as `{ turns: 0, notCaptured: true }` and carries NO metrics, so the
+ * UI cannot render a fake zero (`28` §2 luật 1).
+ */
+export interface JevBandStatsDto {
+    turns: number;
+    notCaptured?: true;
+    receiptSealedTurns?: number;
+    matched?: number;
+    mismatched?: number;
+    pass?: number;
+    blocked?: number;
+    p50LatencyMs?: number | null;
+    tokensIn?: number;
+    tokensOut?: number;
+}
+
+export interface JevBandSummaryDto {
+    consumerId: string;
+    window: { from: string | null; to: string | null };
+    /** Constant `true`: the payload reports what happened, it does not explain why. */
+    descriptiveOnly: true;
+    criteriaDenominators: { mode: string; autoThreshold: number; confirmThreshold: number } | null;
+    bands: { open: JevBandStatsDto; confirm: JevBandStatsDto; auto: JevBandStatsDto };
+    notCapturedTurns: number;
+    totalTurns: number;
+}
+
 export interface RequestSummaryDto {
     id: string;
     traceId: string;

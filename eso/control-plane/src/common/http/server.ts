@@ -1309,6 +1309,16 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
         return requests.get((request.params as any).id, (request.params as any).requestId);
     });
 
+    // W-JEV-7 — descriptive roll-up of the JEV band over this consumer's turns. Read-only and
+    // deliberately not part of the verdict path: a mismatch is counted here, never adjudicated.
+    app.get('/api/v1/consumers/:id/observatory/jev-band-summary', { preHandler: requireAuth }, async (request) => {
+        const q = request.query as any;
+        const from = typeof q?.from === 'string' && q.from.trim() ? q.from.trim() : null;
+        const to = typeof q?.to === 'string' && q.to.trim() ? q.to.trim() : null;
+        const limit = Number(q?.limit) > 0 ? Number(q.limit) : undefined;
+        return requests.jevBandSummary((request.params as any).id, { from, to, limit });
+    });
+
     // P2 — the append-only verdict of one turn (the same object embedded in the detail response).
     app.get('/api/v1/consumers/:id/requests/:requestId/verdict', { preHandler: requireAuth }, async (request) => {
         return requests.getVerdict((request.params as any).id, (request.params as any).requestId);

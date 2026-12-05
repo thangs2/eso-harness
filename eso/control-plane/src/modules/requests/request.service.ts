@@ -581,6 +581,154 @@ export function effectivenessOf(detail: RequestDetail, events: RequestEvent[]): 
     };
 }
 
+const JEV_BAND_KEYS = ['open', 'confirm', 'auto'] as const;
+export type JevBandKey = (typeof JEV_BAND_KEYS)[number];
+
+/**
+ * W-JEV-7 — per-band counts. Every field is a COUNT or a MEASURED value copied from the detail
+ * that already exists; nothing here is modelled, inferred or extrapolated.
+ *
+ * `notCaptured` is set when the band has no turns at all. It is NOT the same as "0": a band with
+ * `turns: 0` and no verdict on its metrics would claim a measured zero, which is the "thiếu ⇒ not
+ * captured, không suy diễn" rule (`28` §2 luật 1). So the other fields are omitted rather than
+ * zero-filled.
+ */
+export interface JevBandStats {
+    turns: number;
+    notCaptured?: true;
+    /** Turns whose receipt was actually sealed — the denominator for "can this be proven". */
+    receiptSealedTurns?: number;
+    /** Reported band agreed with what the thresholds imply (from `adjudicateReported`). */
+    matched?: number;
+    /** `JEV_BAND_MISMATCH` — a check on the request, never a verdict change (`28:64`). */
+    mismatched?: number;
+    pass?: number;
+    blocked?: number;
+    /**
+     * Lower median of per-turn wall time in ms (`durationMsOf`, the same value `effectiveness` uses).
+     * `null` when the band has turns but none carried a usable timestamp pair.
+     */
+    p50LatencyMs?: number | null;
+    tokensIn?: number;
+    tokensOut?: number;
+}
+
+export interface JevBandSummary {
+    consumerId: string;
+    window: { from: string | null; to: string | null };
+    /**
+     * Constant `true`. The payload is descriptive: it reports what happened per band. Reading a
+     * cause, a calibration or a "the threshold is wrong" conclusion from it is explicitly out of
+     * scope (`28:64` forbids the `overconfident` inference; this field makes that contract
+     * machine-readable so a UI label cannot drift into claiming one).
+     */
+    descriptiveOnly: true;
+    /** The thresholds and mode the bands were produced under — without these the counts mean nothing. */
+    criteriaDenominators: { mode: string; autoThreshold: number; confirmThreshold: number } | null;
+    bands: Record<JevBandKey, JevBandStats>;
+    /** Turns that produced no usable band at all (mode off, no key, failure) — not "open". */
+    notCapturedTurns: number;
+    totalTurns: number;
+}
+
+/** Lower median of an integer list; `null` when empty. Deterministic, so p50 is reproducible. */
+export function medianOf(values: number[]): number | null {
+    if (values.length === 0) return null;
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor((sorted.length - 1) / 2)];
+}
+
+/**
+ * W-JEV-7 — roll the per-turn `jev` blocks up by band.
+ *
+ * The input is the SAME `jevOf`/`buildRequest` output the Request Detail shows, so a number here
+ * can always be traced back to the turn it came from. Nothing is re-derived: latency comes from
+ * `durationMsOf`, tokens from `requestMetrics`, pass/blocked from the event outcomes, and sealing
+ * from the receipt store.
+ */
+export function jevBandSummaryOf(
+    consumerId: string,
+    groups: Array<{ traceEvents: RequestEvent[] }>,
+    options: {
+        consumerRoot: string;
+        sealedTraceIds: ReadonlySet<string>;
+        from?: string | null;
+        to?: string | null;
+        denominators?: JevBandSummary['criteriaDenominators'];
+    },
+): JevBandSummary {
+    const buckets: Record<JevBandKey, Array<{ latency: number; tokensIn: number; tokensOut: number; sealed: boolean; match: boolean; outcome: string | null }>> = {
+        open: [], confirm: [], auto: [],
+    };
+    let notCapturedTurns = 0;
+    let totalTurns = 0;
+    const fromMs = options.from ? Date.parse(options.from) : null;
+    const toMs = options.to ? Date.parse(options.to) : null;
+
+    for (const group of groups) {
+        const detail = buildRequest(consumerId, group.traceEvents);
+        if (!detail) continue;
+        const started = Date.parse(detail.request.startedAt);
+        if (fromMs !== null && Number.isFinite(started) && started < fromMs) continue;
+        if (toMs !== null && Number.isFinite(started) && started > toMs) continue;
+        totalTurns += 1;
+
+        const jev = jevOf(group.traceEvents, options.consumerRoot);
+        // No band means the turn has no JEV evidence. That is "not captured" — never `open`.
+        if (!jev || !jev.band) {
+            notCapturedTurns += 1;
+            continue;
+        }
+        const band: JevBandKey = jev.band;
+        const outcome = group.traceEvents.some((event) => event.outcome === 'BLOCKED')
+            ? 'BLOCKED'
+            : group.traceEvents.some((event) => event.outcome === 'FAIL')
+                ? 'FAIL'
+                : group.traceEvents.some((event) => event.outcome === 'PASS')
+                    ? 'PASS'
+                    : null;
+        buckets[band].push({
+            latency: durationMsOf(detail.request),
+            tokensIn: detail.requestMetrics.inputTokens ?? 0,
+            tokensOut: detail.requestMetrics.outputTokens ?? 0,
+            sealed: options.sealedTraceIds.has(detail.request.traceId),
+            match: jev.match === true,
+            outcome,
+        });
+    }
+
+    const bands = {} as Record<JevBandKey, JevBandStats>;
+    for (const band of JEV_BAND_KEYS) {
+        const rows = buckets[band];
+        if (rows.length === 0) {
+            // `28` §2 luật 1: absence is reported, not zeroed.
+            bands[band] = { turns: 0, notCaptured: true };
+            continue;
+        }
+        bands[band] = {
+            turns: rows.length,
+            receiptSealedTurns: rows.filter((row) => row.sealed).length,
+            matched: rows.filter((row) => row.match).length,
+            mismatched: rows.filter((row) => !row.match).length,
+            pass: rows.filter((row) => row.outcome === 'PASS').length,
+            blocked: rows.filter((row) => row.outcome === 'BLOCKED').length,
+            p50LatencyMs: medianOf(rows.map((row) => row.latency)),
+            tokensIn: rows.reduce((sum, row) => sum + row.tokensIn, 0),
+            tokensOut: rows.reduce((sum, row) => sum + row.tokensOut, 0),
+        };
+    }
+
+    return {
+        consumerId,
+        window: { from: options.from ?? null, to: options.to ?? null },
+        descriptiveOnly: true,
+        criteriaDenominators: options.denominators ?? null,
+        bands,
+        notCapturedTurns,
+        totalTurns,
+    };
+}
+
 function runtimeGraphOf(events: RequestEvent[], pipeline: RequestDetailBase['pipeline']): RequestRuntimeGraph {
     const configured = [...new Set(pipeline.map((stage) => stage.workerId).filter(Boolean))];
     const workerEvents = new Set(['prompt.submitted', 'worker.completed', 'worker.remote.completed', 'worker.failed', 'worker.remote.failed']);
@@ -768,6 +916,56 @@ export class RequestService {
     ) {
         this.verdict = verdict ?? new VerdictService(store);
         this.receipt = receipt ?? new ReceiptService(store, this.verdict);
+    }
+
+    /**
+     * W-JEV-7 — descriptive band summary over the requests this consumer already recorded.
+     *
+     * Read-only: it issues no receipt (unlike `get`, which seals one) and writes nothing. Sealing
+     * is looked up from `listReceipts`, so "receiptSealedTurns" reflects what was ALREADY sealed
+     * rather than counting a seal this call would have created.
+     */
+    async jevBandSummary(
+        consumerId: string,
+        options: { from?: string | null; to?: string | null; limit?: number } = {},
+    ): Promise<JevBandSummary> {
+        const consumer = await this.store.getConsumer(assertConsumerId(consumerId));
+        if (!consumer) throw new PlatformError('CONSUMER_NOT_FOUND', `Consumer not found: ${consumerId}`);
+        const events = await this.rows(consumerId, options.limit ?? 2000);
+        const byTrace = new Map<string, RequestEvent[]>();
+        for (const event of events) {
+            if (!byTrace.has(event.traceId)) byTrace.set(event.traceId, []);
+            byTrace.get(event.traceId)!.push(event);
+        }
+        const receipts = await this.store.listReceipts(consumerId);
+        const sealedTraceIds = new Set(receipts.map((receipt) => receipt.traceId));
+
+        // The thresholds the bands were produced under. Taken from the same snapshot the host read,
+        // so the counts and the config they describe cannot disagree.
+        let denominators: JevBandSummary['criteriaDenominators'] = null;
+        if (this.configSnapshot) {
+            const snapshot = await this.configSnapshot.get(consumerId);
+            const jev = snapshot?.consumer?.jev;
+            if (jev && typeof jev === 'object') {
+                denominators = {
+                    mode: typeof jev.mode === 'string' ? jev.mode : 'off',
+                    autoThreshold: typeof jev.autoThreshold === 'number' ? jev.autoThreshold : 0.8,
+                    confirmThreshold: typeof jev.confirmThreshold === 'number' ? jev.confirmThreshold : 0.5,
+                };
+            }
+        }
+
+        return jevBandSummaryOf(
+            consumerId,
+            [...byTrace.values()].map((traceEvents) => ({ traceEvents })),
+            {
+                consumerRoot: consumer.root || '',
+                sealedTraceIds,
+                from: options.from ?? null,
+                to: options.to ?? null,
+                denominators,
+            },
+        );
     }
 
     private async rows(consumerId: string, limit = 2000): Promise<RequestEvent[]> {

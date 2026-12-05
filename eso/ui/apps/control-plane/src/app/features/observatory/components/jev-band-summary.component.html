@@ -1,0 +1,53 @@
+<section class="jev-band" aria-labelledby="jev-band-title">
+    <header class="jev-band-head">
+        <div>
+            <h2 id="jev-band-title">JEV Band Summary</h2>
+            <p class="jev-band-sub">Descriptive counts only. This panel reports what happened per band; it does not explain why, and it never changes a verdict.</p>
+        </div>
+        <button mat-stroked-button type="button" (click)="load()" [disabled]="loading() || !consumerId()">Refresh</button>
+    </header>
+
+    @if (error()) {
+        <p class="jev-band-error" role="alert">{{ error() }}</p>
+    }
+
+    <p class="jev-band-denoms">Produced under: {{ denominators() }}</p>
+    @if (coverage(); as coverageText) {
+        <p class="jev-band-coverage">{{ coverageText }}</p>
+    }
+
+    <div class="jev-band-table" role="table" aria-label="JEV band summary">
+        <div class="jev-band-row jev-band-row-head" role="row">
+            <span role="columnheader">Band</span>
+            <span role="columnheader">Turns</span>
+            <span role="columnheader">Receipt sealed</span>
+            <span role="columnheader">Match</span>
+            <span role="columnheader">Mismatch</span>
+            <span role="columnheader">PASS</span>
+            <span role="columnheader">Blocked</span>
+            <span role="columnheader">p50 latency</span>
+            <span role="columnheader">Tokens in / out</span>
+        </div>
+        @for (row of rows(); track row.key) {
+            <div class="jev-band-row" role="row" [class.jev-band-row-empty]="row.empty">
+                <span class="jev-band-name" role="cell">{{ row.label }}</span>
+                @if (row.empty) {
+                    <span class="jev-band-notcaptured" role="cell" colspan="8">
+                        <strong>not captured</strong> — no turn has produced this band yet
+                    </span>
+                } @else {
+                    <span role="cell">{{ row.stats.turns }}</span>
+                    <span role="cell">{{ row.stats.receiptSealedTurns ?? 0 }} / {{ row.stats.turns }}</span>
+                    <span role="cell">{{ row.stats.matched ?? 0 }}</span>
+                    <span role="cell" [class.jev-band-warn]="(row.stats.mismatched ?? 0) > 0">{{ row.stats.mismatched ?? 0 }}</span>
+                    <span role="cell">{{ row.stats.pass ?? 0 }}</span>
+                    <span role="cell">{{ row.stats.blocked ?? 0 }}</span>
+                    <span role="cell">{{ row.stats.p50LatencyMs === null || row.stats.p50LatencyMs === undefined ? '—' : row.stats.p50LatencyMs + ' ms' }}</span>
+                    <span role="cell">{{ row.stats.tokensIn ?? 0 }} / {{ row.stats.tokensOut ?? 0 }}</span>
+                }
+            </div>
+        }
+    </div>
+
+    <p class="jev-band-note">A mismatch is a check on the request, not a denial: the verdict is unchanged. Bands with no turns are shown as <strong>not captured</strong> rather than 0.</p>
+</section>
