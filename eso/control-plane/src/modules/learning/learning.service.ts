@@ -11,6 +11,11 @@ import { createProposal, applyProposal } from '../../../../learn/src/propose.mjs
 import { revertProposal } from '../../../../learn/src/revert.mjs';
 import { evaluateEffectiveness } from '../../../../learn/src/evaluate.mjs';
 import { parseWindowDuration } from '../../../../learn/src/apply.mjs';
+import {
+    discoverJevBandOpenModuleProposals,
+    type JevBandOpenOutcome,
+} from './jev-band-open-module.js';
+import type { RequestEvent } from '../requests/request.service.js';
 import { fail } from '../../platform/registry/errors.js';
 import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
 import type { Actor } from '../../platform/registry/types.js';
@@ -159,10 +164,63 @@ export class LearningService {
         });
     }
 
+    /**
+     * Phase 4 `Learn` — file `jev_band_open_module` proposals from the turns this consumer already
+     * recorded. Read-only discovery; the only write is the proposal record, and `propose()` still
+     * refuses to apply anything (`AC-L-5`).
+     */
+    async discoverJevBandOpenModule(
+        consumerId: string,
+        actor: Actor,
+        options: { limit?: number; window?: string } = {},
+    ): Promise<{ consumerId: string; outcomes: JevBandOpenOutcome[] }> {
+        const consumer = await this.consumer(consumerId);
+        const rows = await this.store.listObservations(consumer.id, options.limit ?? 2000);
+        const byTrace = new Map<string, RequestEvent[]>();
+        for (const row of rows) {
+            const event = toRequestEvent(row);
+            if (!event.traceId) continue;
+            if (!byTrace.has(event.traceId)) byTrace.set(event.traceId, []);
+            byTrace.get(event.traceId)!.push(event);
+        }
+        const outcomes = discoverJevBandOpenModuleProposals(
+            consumer.id,
+            [...byTrace.values()].map((traceEvents) => ({ traceEvents })),
+            consumer.root,
+            { ...(options.window ? { window: options.window } : {}) },
+        );
+        await this.audit(consumer.id, actor, 'learning.jev-band-discovered', `${outcomes.filter((o) => o.proposal).length} proposal(s)`);
+        return { consumerId: consumer.id, outcomes };
+    }
+
     private async consumer(consumerId: string) {
         const consumer = await this.store.getConsumer(assertConsumerId(consumerId));
         if (!consumer || consumer.status === 'purged') fail('CONSUMER_NOT_FOUND');
         if (consumer.status !== 'ready' && consumer.status !== 'error') fail('INVALID_STATE', `learning requires ready/error consumer, got ${consumer.status}`);
         return consumer;
     }
+}
+
+/**
+ * The same row→event projection the request surface uses. Kept local because `toEvent` is private
+ * to `request.service`; the accepted keys are identical (snake_case from SQL, camelCase from memory).
+ */
+function toRequestEvent(row: any): RequestEvent {
+    const pick = (...keys: string[]): any => {
+        for (const key of keys) if (row?.[key] !== undefined && row?.[key] !== null) return row[key];
+        return undefined;
+    };
+    const evidence = pick('evidence');
+    const at = pick('at', 'received_at', 'receivedAt');
+    return {
+        observationId: String(pick('observation_id', 'observationId') ?? ''),
+        traceId: String(pick('trace_id', 'traceId') ?? ''),
+        hostId: String(pick('host_id', 'hostId') ?? ''),
+        runtimeKey: String(pick('runtime_key', 'runtimeKey') ?? ''),
+        workerId: pick('worker_id', 'workerId') ?? null,
+        event: String(pick('event') ?? ''),
+        outcome: pick('outcome') ?? null,
+        at: at instanceof Date ? at.toISOString() : String(at ?? ''),
+        evidence: evidence && typeof evidence === 'object' ? evidence : {},
+    };
 }
