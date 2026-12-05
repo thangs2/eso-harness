@@ -371,7 +371,11 @@ function rowField(row: any, ...keys: string[]): any {
     return undefined;
 }
 
-function toEvent(row: any): RequestEvent {
+/**
+ * The ONE row→event projection. Exported so other modules that read `store.listObservations`
+ * directly reuse it instead of keeping a second copy that can drift from this one.
+ */
+export function toEvent(row: any): RequestEvent {
     const evidence = rowField(row, 'evidence') ?? {};
     return {
         observationId: String(rowField(row, 'observation_id', 'observationId') ?? ''),

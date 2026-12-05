@@ -12,7 +12,7 @@
  */
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -284,5 +284,19 @@ describe('discovery from stored observations', () => {
         }
         const result = await service.discoverJevBandOpenModule(id, operator);
         assert.deepEqual(result.outcomes, []);
+    });
+});
+
+// W-JEV-12 — the row→event projection lives in `request.service` and is exported, so the learning
+// discovery cannot drift from what the request surface shows. This test pins the reuse: a change to
+// one mapping must not silently leave a second copy behind.
+describe('toEvent is shared, not duplicated', () => {
+    test('learning.service imports toEvent from request.service and keeps no local copy', () => {
+        const source = readFileSync(
+            new URL('../src/modules/learning/learning.service.ts', import.meta.url).pathname,
+            'utf8',
+        );
+        assert.match(source, /import \{[^}]*toEvent[^}]*\} from '\.\.\/requests\/request\.service\.js'/);
+        assert.equal(source.includes('function toRequestEvent'), false);
     });
 });

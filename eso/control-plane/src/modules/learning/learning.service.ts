@@ -15,7 +15,7 @@ import {
     discoverJevBandOpenModuleProposals,
     type JevBandOpenOutcome,
 } from './jev-band-open-module.js';
-import type { RequestEvent } from '../requests/request.service.js';
+import { toEvent, type RequestEvent } from '../requests/request.service.js';
 import { fail } from '../../platform/registry/errors.js';
 import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
 import type { Actor } from '../../platform/registry/types.js';
@@ -178,7 +178,7 @@ export class LearningService {
         const rows = await this.store.listObservations(consumer.id, options.limit ?? 2000);
         const byTrace = new Map<string, RequestEvent[]>();
         for (const row of rows) {
-            const event = toRequestEvent(row);
+            const event = toEvent(row);
             if (!event.traceId) continue;
             if (!byTrace.has(event.traceId)) byTrace.set(event.traceId, []);
             byTrace.get(event.traceId)!.push(event);
@@ -199,28 +199,4 @@ export class LearningService {
         if (consumer.status !== 'ready' && consumer.status !== 'error') fail('INVALID_STATE', `learning requires ready/error consumer, got ${consumer.status}`);
         return consumer;
     }
-}
-
-/**
- * The same row→event projection the request surface uses. Kept local because `toEvent` is private
- * to `request.service`; the accepted keys are identical (snake_case from SQL, camelCase from memory).
- */
-function toRequestEvent(row: any): RequestEvent {
-    const pick = (...keys: string[]): any => {
-        for (const key of keys) if (row?.[key] !== undefined && row?.[key] !== null) return row[key];
-        return undefined;
-    };
-    const evidence = pick('evidence');
-    const at = pick('at', 'received_at', 'receivedAt');
-    return {
-        observationId: String(pick('observation_id', 'observationId') ?? ''),
-        traceId: String(pick('trace_id', 'traceId') ?? ''),
-        hostId: String(pick('host_id', 'hostId') ?? ''),
-        runtimeKey: String(pick('runtime_key', 'runtimeKey') ?? ''),
-        workerId: pick('worker_id', 'workerId') ?? null,
-        event: String(pick('event') ?? ''),
-        outcome: pick('outcome') ?? null,
-        at: at instanceof Date ? at.toISOString() : String(at ?? ''),
-        evidence: evidence && typeof evidence === 'object' ? evidence : {},
-    };
 }
