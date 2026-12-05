@@ -139,4 +139,51 @@ describe('config-client', () => {
             temp.cleanup();
         }
     });
+
+    // ── Slice 1 (`38` v2.1.0 §3.2) — JEV config reaches the host through the snapshot ──────────
+
+    it('round-trips baseUrl, model and apiKeyRef through the snapshot (AC-S1-4)', async () => {
+        const jev = { mode: 'off', baseUrl: 'https://api.typesafe.ai', model: 'jev-1.14.0', apiKeyRef: 'env:TYPESAFE_API_KEY' };
+        const snapshot = await makeSnapshot();
+        snapshot.consumer = { ...snapshot.consumer, jev };
+        // Recompute the version exactly as ESO would after writing the new block.
+        snapshot.version = await computeSnapshotVersion(snapshotPayload({ consumer: snapshot.consumer }));
+        const validation = await validateSnapshotVersion(snapshot);
+        expect(validation.ok).toBe(true);
+        expect(snapshot.consumer.jev?.baseUrl).toBe('https://api.typesafe.ai');
+        expect(snapshot.consumer.jev?.model).toBe('jev-1.14.0');
+        expect(snapshot.consumer.jev?.apiKeyRef).toBe('env:TYPESAFE_API_KEY');
+        // The ref is a NAME: stringifying the snapshot must not contain a secret value.
+        expect(JSON.stringify(snapshot)).not.toContain('sk-');
+    });
+
+    // AC-S1-6 — a snapshot cached before Slice 1 is still valid; adding the keys is what changes.
+    it('validates a pre-Slice-1 snapshot that has none of the three keys (AC-S1-6a)', async () => {
+        const snapshot = await makeSnapshot();
+        expect(snapshot.consumer.jev).toBeUndefined();
+        const validation = await validateSnapshotVersion(snapshot);
+        expect(validation.ok).toBe(true);
+    });
+
+    it('changes the snapshot version when the three JEV keys are added (AC-S1-6b)', async () => {
+        const without = await makeSnapshot();
+        const withKeys = await makeSnapshot();
+        withKeys.consumer = {
+            ...withKeys.consumer,
+            jev: { mode: 'off', baseUrl: 'https://api.typesafe.ai', model: 'jev-1.14.0', apiKeyRef: 'env:TYPESAFE_API_KEY' },
+        };
+        const v1 = await computeSnapshotVersion(snapshotPayload(without));
+        const v2 = await computeSnapshotVersion(snapshotPayload(withKeys));
+        expect(v1).not.toBe(v2);
+        // The old document still validates against its OWN hash — a running host is not wedged by
+        // an ESO upgrade; it simply sees the new block on its next successful fetch.
+        expect((await validateSnapshotVersion(without)).ok).toBe(true);
+    });
+
+    it('does not drop unknown consumer.jev keys from the hashed payload', async () => {
+        const snapshot = await makeSnapshot();
+        const future = { mode: 'off', futureField: 'kept' };
+        snapshot.consumer = { ...snapshot.consumer, jev: future };
+        expect((snapshotPayload(snapshot).consumer as any).jev).toEqual(future);
+    });
 });

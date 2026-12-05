@@ -26,6 +26,11 @@ export const BRD_ERROR_CODES: ReadonlySet<string> = new Set([
     'SCHEMA_UNSUPPORTED',
     // P8 pipeline v2: JEV report without confidence ⇒ 422, added to BRD/06 with the contract.
     'JEV_CONFIDENCE_REQUIRED',
+    // W-JEV-9b: the three JEV profile rules now answer with their own codes on both client and
+    // server (previously the client said PROFILE_JEV_* and the server said PROFILE_INVALID).
+    'PROFILE_JEV_NEEDS_CONSENT',
+    'PROFILE_JEV_THRESHOLD',
+    'PROFILE_JEV_SECRET_REF',
     'EDGES_MOVED_TO_FLOW',
     'FLOW_INVALID',
     'FLOW_NO_DRAFT',

@@ -247,13 +247,26 @@ save(navigateAfter = false): void {
         if ((auto !== undefined && (!Number.isFinite(auto) || auto < 0 || auto > 1)) || (confirm !== undefined && (!Number.isFinite(confirm) || confirm < 0 || confirm > 1))) { this.saving.set(false); this.errorCode.set('PROFILE_JEV_THRESHOLD'); this.error.set('JEV thresholds must be between 0 and 1.'); return; }
         if (auto !== undefined && confirm !== undefined && auto < confirm) { this.saving.set(false); this.errorCode.set('PROFILE_JEV_THRESHOLD'); this.error.set('JEV auto threshold must be >= confirm threshold.'); return; }
         const previous = (profile.profile || {}) as Record<string, unknown>;
+        // W-JEV-9b — same rule, same code, same place: the server rejects anything but
+        // `env:<VAR_NAME>` with PROFILE_JEV_SECRET_REF, so the save button must say it first.
+        const previousJev = ((previous.integration as Record<string, unknown> | undefined)?.jev ?? {}) as Record<string, unknown>;
+        const apiKeyRef = typeof previousJev.apiKeyRef === 'string' ? previousJev.apiKeyRef.trim() : '';
+        if (apiKeyRef && !/^env:[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyRef)) {
+            this.saving.set(false);
+            this.errorCode.set('PROFILE_JEV_SECRET_REF');
+            this.error.set('JEV credential ref must be "env:<VAR_NAME>" (for example env:TYPESAFE_API_KEY). secret:/vault: refs are not accepted.');
+            return;
+        }
         const previousSettings = (previous.settings as Record<string, unknown> | undefined) || {};
         const nextProfile: Record<string, unknown> = {
             ...previous,
             observation: { consent: this.consent(), events: this.events() },
             integration: {
                 ...((previous.integration as Record<string, unknown> | undefined) || {}),
+                // Carries `apiKeyRef` (and anything a later slice adds) through untouched: this form
+                // does not edit it, and writing a fixed key list would erase it on every save.
                 jev: {
+                    ...previousJev,
                     mode: this.jevMode(),
                     consent: this.consent(),
                     ...(auto !== undefined ? { autoThreshold: auto } : {}),

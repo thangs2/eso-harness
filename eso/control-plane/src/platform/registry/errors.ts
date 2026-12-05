@@ -42,6 +42,12 @@ export const ERROR_STATUS: Readonly<Record<string, number>> = {
     SCHEMA_UNSUPPORTED: 422,
     // P8 pipeline v2 — a JEV report in shadow/active must carry the confidence it came from (B0-3).
     JEV_CONFIDENCE_REQUIRED: 422,
+    // W-JEV-9b — JEV profile rules had one code (PROFILE_INVALID) on the server and three on the
+    // client, so the same input showed a different code depending on where it was caught. These
+    // are the client's codes, registered here so both sides answer the same thing.
+    PROFILE_JEV_NEEDS_CONSENT: 422,
+    PROFILE_JEV_THRESHOLD: 422,
+    PROFILE_JEV_SECRET_REF: 422,
     // F-28 evidence ingest (AC-36)
     INVALID_EVENT: 400,
     UNKNOWN_SCHEMA: 400,
@@ -76,6 +82,9 @@ export const ERROR_MESSAGE: Readonly<Record<string, string>> = {
     INVALID_CONSUMER_ID: 'Invalid consumer id',
     ROOT_NOT_FOUND: 'Consumer root does not exist or is not a directory',
     PROFILE_INVALID: 'Profile artifact is not valid JSON',
+    PROFILE_JEV_NEEDS_CONSENT: 'JEV shadow/active requires observation consent',
+    PROFILE_JEV_THRESHOLD: 'JEV thresholds must be between 0 and 1, with auto >= confirm',
+    PROFILE_JEV_SECRET_REF: 'JEV credential refs must be "env:<VAR_NAME>"',
     CONSUMER_EXISTS: 'Consumer already exists',
     CONSUMER_NOT_FOUND: 'Consumer not found',
     MAILBOX_INVALID: 'Invalid mailbox message',

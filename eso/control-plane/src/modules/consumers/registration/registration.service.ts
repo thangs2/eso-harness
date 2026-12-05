@@ -49,9 +49,61 @@ export function stableStringify(value: unknown): string {
 
 const JEV_MODES = ['off', 'shadow', 'active'] as const;
 
+/**
+ * Slice 1 (`38` v2.1.0 §3.2 / `INV-JEV-7`) — the JEV credential ref is a NAME, never a value, and
+ * ESO must not be able to read what it names. `env:<VAR>` is the only form: `secret:<path>` would
+ * hand the control plane a host file path to open, and `vault:` has no resolver yet, so accepting
+ * either would be config that silently fails at the host. Rejected here rather than at the host so
+ * the operator sees the error when saving, not a dead turn later.
+ */
+const JEV_API_KEY_REF = /^env:[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Empty/absent is "not configured" and passes through; anything else must be a valid env ref. */
+function jevApiKeyRef(value: unknown): string | undefined {
+    if (value === undefined || value === null || value === '') return undefined;
+    const ref = String(value).trim();
+    if (!JEV_API_KEY_REF.test(ref)) {
+        fail('PROFILE_JEV_SECRET_REF', 'JEV apiKeyRef must be "env:<VAR_NAME>" (e.g. env:TYPESAFE_API_KEY); secret:/vault: refs are not accepted — the host resolves the key, ESO never reads it');
+    }
+    return ref;
+}
+
+/** Optional absolute http(s) URL; empty is "not configured" (the host applies its default). */
+function jevBaseUrl(value: unknown): string | undefined {
+    if (value === undefined || value === null || value === '') return undefined;
+    const raw = String(value).trim();
+    let parsed: URL;
+    try {
+        parsed = new URL(raw);
+    } catch {
+        fail('PROFILE_INVALID', 'JEV baseUrl must be an absolute http(s) URL');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') fail('PROFILE_INVALID', 'JEV baseUrl must be an absolute http(s) URL');
+    return raw;
+}
+
+/** Optional model id; empty is "not configured" (the host applies its default). */
+function jevModel(value: unknown): string | undefined {
+    if (value === undefined || value === null || value === '') return undefined;
+    const model = String(value).trim();
+    if (!model) return undefined;
+    return model;
+}
+
 /** Validate/normalize JEV integration config. JEV engine is host-side; ESO stores only config. */
 export function normalizeJevProfile(profile: Record<string, unknown>): Record<string, unknown> {
     const next = { ...(profile ?? {}) } as Record<string, any>;
+    // W-CFG-1 — `GET /consumers/:id` returns the whole `.harness/config.json` as `profile`, so a
+    // client that PUTs that response back would nest one level per save (`profile.profile…`) and
+    // push `observation`/`integration` below the depth `config-snapshot` reads — silently turning
+    // a `shadow` consumer into `mode: 'off'`. Refuse the generated envelope instead of storing it.
+    if (next.profile && typeof next.profile === 'object' && !Array.isArray(next.profile)) {
+        const inner = next.profile as Record<string, unknown>;
+        const envelope = 'id' in next && ('hash' in next || '_generated' in next || 'root' in next);
+        if (envelope || 'profile' in inner) {
+            fail('PROFILE_INVALID', 'profile must be the profile body, not a nested envelope (got profile.profile…)');
+        }
+    }
     const integration = next.integration && typeof next.integration === 'object' ? { ...(next.integration as Record<string, any>) } : {};
     const raw = integration.jev && typeof integration.jev === 'object'
         ? integration.jev
@@ -61,23 +113,33 @@ export function normalizeJevProfile(profile: Record<string, unknown>): Record<st
     if (!(JEV_MODES as readonly string[]).includes(mode)) fail('PROFILE_INVALID', `JEV mode must be one of ${JEV_MODES.join(', ')}`);
     const observationConsent = Boolean(next.observation && (next.observation as any).consent);
     const consent = raw.consent === undefined ? observationConsent : Boolean(raw.consent);
-    if (mode !== 'off' && !observationConsent) fail('PROFILE_INVALID', 'JEV shadow/active requires observation consent');
+    if (mode !== 'off' && !observationConsent) fail('PROFILE_JEV_NEEDS_CONSENT', 'JEV shadow/active requires observation consent');
     const numeric = (value: unknown, field: string): number | undefined => {
         if (value === undefined || value === null || value === '') return undefined;
         const parsed = Number(value);
-        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) fail('PROFILE_INVALID', `JEV ${field} must be between 0 and 1`);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) fail('PROFILE_JEV_THRESHOLD', `JEV ${field} must be between 0 and 1`);
         return parsed;
     };
     const autoThreshold = numeric(raw.autoThreshold, 'autoThreshold');
     const confirmThreshold = numeric(raw.confirmThreshold, 'confirmThreshold');
     if (autoThreshold !== undefined && confirmThreshold !== undefined && autoThreshold < confirmThreshold) {
-        fail('PROFILE_INVALID', 'JEV autoThreshold must be >= confirmThreshold');
+        fail('PROFILE_JEV_THRESHOLD', 'JEV autoThreshold must be >= confirmThreshold');
     }
+    const baseUrl = jevBaseUrl(raw.baseUrl);
+    const model = jevModel(raw.model);
+    const apiKeyRef = jevApiKeyRef(raw.apiKeyRef);
     integration.jev = {
+        // Slice 1 — every field this function does not own is carried through. Writing only the
+        // four known keys dropped whatever else the profile held, so a single re-save would erase
+        // operator config this version does not know about yet.
+        ...(raw as Record<string, unknown>),
         mode,
         consent,
         ...(autoThreshold !== undefined ? { autoThreshold } : {}),
         ...(confirmThreshold !== undefined ? { confirmThreshold } : {}),
+        ...(baseUrl !== undefined ? { baseUrl } : {}),
+        ...(model !== undefined ? { model } : {}),
+        ...(apiKeyRef !== undefined ? { apiKeyRef } : {}),
     };
     delete integration.jevMode;
     next.integration = integration;

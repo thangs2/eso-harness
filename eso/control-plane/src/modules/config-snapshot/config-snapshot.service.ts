@@ -62,6 +62,14 @@ function readObservation(config: any): any {
     return observation && typeof observation === 'object' ? observation : { consent: false, events: [] };
 }
 
+/**
+ * Slice 1 (`38` v2.1.0 §3.2) — the JEV block is shipped to the host WHOLE.
+ *
+ * `baseUrl` / `model` / `apiKeyRef` reach the host through this one pass-through, so filtering to
+ * known keys here would silently drop them. `apiKeyRef` is a NAME (`env:TYPESAFE_API_KEY`), never
+ * the value: `normalizeJevProfile` rejects any other form, and this function must not be able to
+ * introduce one. The secret is resolved host-side by `resolveHostCredential`.
+ */
 function readJev(config: any): any {
     const jev = config?.profile?.integration?.jev ?? config?.integration?.jev;
     return jev && typeof jev === 'object' ? jev : { mode: 'off' };

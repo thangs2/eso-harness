@@ -23,7 +23,22 @@ export interface SnapshotConsumer {
     status: string;
     version: number;
     observation?: { consent?: boolean; events?: string[] } | null;
-    jev?: { mode?: string; consent?: boolean; autoThreshold?: number; confirmThreshold?: number } | null;
+    /**
+     * Slice 1 (`38` v2.1.0 §3.2) — `apiKeyRef` is a NAME (`env:TYPESAFE_API_KEY`), never a value.
+     * The host resolves it with `resolveHostCredential`; ESO never reads the secret. All three
+     * optional: a snapshot written before Slice 1 is valid and simply resolves to "not configured",
+     * and any unknown key here is passed through untouched (the snapshot version hashes `consumer`
+     * verbatim, so dropping fields would make an older host reject a newer snapshot).
+     */
+    jev?: {
+        mode?: string;
+        consent?: boolean;
+        autoThreshold?: number;
+        confirmThreshold?: number;
+        baseUrl?: string;
+        model?: string;
+        apiKeyRef?: string;
+    } | null;
     boundaries?: { policies?: unknown[]; grants?: unknown[] } | null;
 }
 

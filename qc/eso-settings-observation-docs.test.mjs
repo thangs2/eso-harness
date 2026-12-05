@@ -48,3 +48,32 @@ test('code · tab observation chỉ còn consent/events; timeline và JEV không
 test('UI doc · không chép endpoint', () => {
     assert.doesNotMatch(UI, /GET \/api\//);
 });
+
+// W-JEV-9b — one rule, one code. The UI answered PROFILE_JEV_* while the server answered
+// PROFILE_INVALID for the same inputs, so a caller had to know WHERE its save was caught to know
+// what to catch. Both sides must now spell the same three codes.
+test('W-JEV-9b · UI và server dùng chung mã lỗi JEV', () => {
+    const REGISTRATION = src('eso/control-plane/src/modules/consumers/registration/registration.service.ts');
+    const CODES = ['PROFILE_JEV_NEEDS_CONSENT', 'PROFILE_JEV_THRESHOLD', 'PROFILE_JEV_SECRET_REF'];
+    for (const code of CODES) {
+        assert.match(TAIL, new RegExp(code), `UI thiếu ${code}`);
+        assert.match(REGISTRATION, new RegExp(code), `server thiếu ${code}`);
+    }
+    // `PROFILE_INVALID` chỉ còn cho lỗi shape (envelope/mode/baseUrl), không cho luật JEV.
+    assert.doesNotMatch(REGISTRATION, /fail\('PROFILE_INVALID', 'JEV (shadow\/active requires|autoThreshold must be|.*must be between 0 and 1)/);
+});
+
+test('W-JEV-9b · help text apiKeyRef nói rõ chỉ nhận env:', () => {
+    assert.match(STACK, /env:&lt;VAR_NAME&gt;|env:<VAR_NAME>/);
+    assert.match(STACK, /PROFILE_JEV_SECRET_REF/);
+    // Help text MUST name the rejected forms (so an operator does not type them), but must say
+    // they are rejected — not that they are an accepted alternative spelling.
+    assert.match(STACK, /rejected/i);
+    assert.match(STACK, /secret:/);
+    assert.match(STACK, /vault:/);
+});
+
+test('W-JEV-9b · form không xoá apiKeyRef khi Save', () => {
+    // Trước W-JEV-9b, `jev` được dựng lại từ danh sách field cố định ⇒ mỗi lần Save xoá apiKeyRef.
+    assert.match(TAIL, /\.\.\.previousJev/);
+});
