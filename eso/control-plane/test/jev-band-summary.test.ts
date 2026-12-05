@@ -260,3 +260,40 @@ describe('W-JEV-7 — pure aggregate', () => {
         assert.equal(summary.descriptiveOnly, true);
     });
 });
+
+/**
+ * The Request Detail surface must not drop the label.
+ *
+ * Measured on `x79`: `decision.recorded.evidence.jev` carried `label: "auto"`, but the API returned
+ * `label: null` because `jevOf` never mapped it — so a reader could see the granted band without
+ * seeing the answer it was derived from, which is the one input `adjudicateReported` used.
+ */
+describe('jevOf exposes label', () => {
+    const event = (jev: Record<string, unknown>) => ([{
+        observationId: 'd1', traceId: 't-label', hostId: 'agy', runtimeKey: 'agy:agy',
+        workerId: 'worker-build', event: 'decision.recorded', outcome: 'PASS',
+        at: '2026-12-05T10:00:00.000Z', evidence: { verdict: 'allow', winner: 'worker-build', jev },
+    }]);
+
+    test('reports the label the host sent', async () => {
+        const { jevOf } = await import('../src/modules/requests/request.service.js');
+        const jev = jevOf(event({ mode: 'active', consent: true, confidence: 0.92, label: 'auto', band: 'auto', decision: 'auto' }) as any, '/tmp/none');
+        assert.equal(jev?.label, 'auto');
+        assert.equal(jev?.band, 'auto');
+    });
+
+    test('a demoted grant keeps both values visible', async () => {
+        const { jevOf } = await import('../src/modules/requests/request.service.js');
+        // `"Fix the bug."` measured `open @ 1.00`: the label must survive even when the grant is open.
+        const jev = jevOf(event({ mode: 'active', consent: true, confidence: 1, label: 'open', band: 'open', decision: 'ask' }) as any, '/tmp/none');
+        assert.equal(jev?.label, 'open');
+        assert.equal(jev?.band, 'open');
+    });
+
+    test('reports null when the label was never sent (legacy rows)', async () => {
+        const { jevOf } = await import('../src/modules/requests/request.service.js');
+        const jev = jevOf(event({ mode: 'active', consent: true, confidence: 0.55, band: 'confirm', decision: 'confirm' }) as any, '/tmp/none');
+        assert.equal(jev?.label, null);
+        assert.equal(jev?.band, 'confirm');
+    });
+});

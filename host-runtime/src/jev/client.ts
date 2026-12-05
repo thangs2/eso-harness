@@ -210,7 +210,11 @@ export async function evaluateJev(input: EvaluateJevInput): Promise<JevEvaluatio
         label,
         band: bandKind,
         decision: decisionFor(bandKind, mode),
-        reason: `jev ${bandKind} @ ${reading.confidence} (label=${label}, confidence-implied=${impliedByConfidence}, p=${distribution}, thresholds=${config.autoThreshold}/${config.confirmThreshold})`,
+        // The reason is the ONLY free-text field `validateJev` accepts, so everything a later reader
+        // needs to explain this turn rides here: the label, the confidence-implied band, the
+        // distribution, the thresholds, and the two axes that otherwise leave no trace at all
+        // (which recon tool System 1 chose, and how risky it judged the action).
+        reason: `jev ${bandKind} @ ${reading.confidence} (label=${label}, confidence-implied=${impliedByConfidence}, p=${distribution}, thresholds=${config.autoThreshold}/${config.confirmThreshold}) · recon=${reconPlan.plan} · risk=${riskGuard.risk.toFixed(2)}`,
     };
 
     return {

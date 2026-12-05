@@ -319,6 +319,21 @@ describe('W-JEV-6a — (band, mode) -> decision matrix (event-contract.ts:44,70-
         });
     }
 
+    it('the reason carries recon and risk so a live trace explains itself', async () => {
+        // Neither axis is persisted anywhere else: `evidence.jev` has no field for them, and
+        // `reason` is the only free text `validateJev` accepts. Without this a trace showed the
+        // band but not which tool System 1 picked or how risky it judged the action.
+        const api = fakeApi('auto', 1.0, 0.42, 'codegraph_first');
+        const result = await evaluateJev({ config: CONFIG, pack: PACK, apiKey: 'k', fetchImpl: api.fetchImpl });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(result.evidence.reason).toContain('recon=codegraph_first');
+        expect(result.evidence.reason).toContain('risk=0.42');
+        // The existing explanation is not displaced by the addition.
+        expect(result.evidence.reason).toContain('label=auto');
+        expect(result.evidence.reason).toContain('thresholds=0.8/0.5');
+    });
+
     it('mode off makes no HTTP call and decides nothing', async () => {
         const api = fakeApi('auto', 1.0);
         const result = await evaluateJev({ config: { ...CONFIG, mode: 'off' }, pack: PACK, apiKey: 'k', fetchImpl: api.fetchImpl });

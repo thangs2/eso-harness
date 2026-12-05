@@ -252,6 +252,13 @@ export interface RequestJev {
     mode: JevMode;
     consent: boolean;
     confidence: number | null;
+    /**
+     * The band the QUESTION answered, before the confidence-based demotion. Dropping it made the
+     * detail show `band: auto` with no way to see that the label was `open` — i.e. the surface hid
+     * the very input ESO used to adjudicate. Optional: reports written before this field existed
+     * simply have no label.
+     */
+    label: JevBand | null;
     band: JevBand | null;
     decision: JevDecisionKind | null;
     reason: string | null;
@@ -507,6 +514,9 @@ export function jevOf(events: RequestEvent[], consumerRoot: string): RequestJev 
         mode: adjudication.mode,
         consent: adjudication.consent,
         confidence: typeof confidence === 'number' && Number.isFinite(confidence) ? confidence : null,
+        label: typeof reported['label'] === 'string' && (JEV_BANDS as readonly string[]).includes(String(reported['label']))
+            ? reported['label'] as JevBand
+            : null,
         band: typeof band === 'string' && (JEV_BANDS as readonly string[]).includes(band) ? band as JevBand : null,
         decision: typeof decision === 'string' && (JEV_DECISIONS as readonly string[]).includes(decision)
             ? decision as JevDecisionKind

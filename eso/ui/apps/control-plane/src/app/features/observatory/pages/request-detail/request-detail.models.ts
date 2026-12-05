@@ -186,6 +186,8 @@ export interface JevView {
     mode: string;
     consent: boolean;
     confidence: number;
+    /** The answer the question gave, before the confidence demotion. Absent on legacy rows. */
+    label?: string | null;
     band: string;
     decision: string;
     reason: string;

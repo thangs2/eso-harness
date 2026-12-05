@@ -668,7 +668,8 @@ describe('HTTP contract — CR-010/011 routes', () => {
         // A later decision without jev must not erase the earlier report (latest *carrier* wins).
         await seed('trace-p8-match', 'decision.recorded', { winner: 'plan', verdict: 'allow', basis: 'later, no jev' }, '2026-11-24T09:10:03.000Z');
         const matched = await detail('trace-p8-match');
-        assert.deepEqual(matched.jev, { ...jev, expectedBand: 'auto', match: true, at: '2026-11-24T09:10:02.000Z' });
+        // `label` is part of the echo now: a report without one exposes `null` rather than hiding it.
+        assert.deepEqual(matched.jev, { ...jev, label: null, expectedBand: 'auto', match: true, at: '2026-11-24T09:10:02.000Z' });
         assert.equal(matched.checks.some((check: any) => check.checkId === 'JEV_BAND_MISMATCH'), false);
         assert.equal(matched.verdict.gaps.some((gap: any) => gap.code === 'JEV_BAND_MISMATCH'), false);
 
@@ -680,6 +681,8 @@ describe('HTTP contract — CR-010/011 routes', () => {
         }, '2026-11-24T09:20:01.000Z');
         const mismatched = await detail('trace-p8-mismatch');
         assert.equal(mismatched.jev.mode, 'active');
+        // No label in the report ⇒ null, and adjudication falls back to confidence alone.
+        assert.equal(mismatched.jev.label, null);
         assert.equal(mismatched.jev.confidence, 0.9);
         assert.equal(mismatched.jev.band, 'confirm');
         assert.equal(mismatched.jev.expectedBand, 'auto');
@@ -695,6 +698,21 @@ describe('HTTP contract — CR-010/011 routes', () => {
             'ACTION_MISSING', 'ACTOR_MISSING', 'EVIDENCE_MISSING',
         ]);
         assert.equal(mismatched.effectiveness.receiptSealed, true);
+
+        // `label` is echoed and is what ESO adjudicates against. Measured on `x79`: `"Fix the bug."`
+        // answered `open` at confidence 1.00, so `band: open` must MATCH even though 1.00 alone
+        // would imply `auto`.
+        await seed('trace-p8-label', 'prompt.submitted', { userQuery: 'fix the bug' }, '2026-11-24T09:30:00.000Z');
+        await seed('trace-p8-label', 'decision.recorded', {
+            winner: 'plan', verdict: 'allow', basis: 'core.slp',
+            jev: { mode: 'active', consent: true, confidence: 1, label: 'open', band: 'open', decision: 'ask' },
+        }, '2026-11-24T09:30:02.000Z');
+        const labelled = await detail('trace-p8-label');
+        assert.equal(labelled.jev.label, 'open');
+        assert.equal(labelled.jev.band, 'open');
+        assert.equal(labelled.jev.expectedBand, 'open');
+        assert.equal(labelled.jev.match, true);
+        assert.equal(labelled.checks.some((check: any) => check.checkId === 'JEV_BAND_MISMATCH'), false);
     });
 
     test('V2 telemetry — summary requires auth', async () => {

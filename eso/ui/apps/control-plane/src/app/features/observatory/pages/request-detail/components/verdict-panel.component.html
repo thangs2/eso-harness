@@ -122,7 +122,7 @@
             <h3><span class="q-no">JEV</span> Decision &amp; JEV</h3>
             @if (jev(); as j) {
                 <p class="jev-line">
-                    <span class="jev-summary">JEV {{ j.mode }} · band {{ j.band }} · confidence {{ j.confidence }}</span>
+                    <span class="jev-summary">JEV {{ j.mode }} · label {{ j.label ?? '—' }} · band {{ j.band }} · confidence {{ j.confidence }}</span>
                     @if (j.match === false) {
                         <span class="jev-mismatch">Band mismatch — reported {{ j.band }}, expected {{ j.expectedBand }}</span>
                     }
