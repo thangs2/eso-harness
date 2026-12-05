@@ -37,6 +37,16 @@ export const DEFAULT_JEV_BASE_URL = 'https://api.typesafe.ai';
 export const DEFAULT_JEV_MODEL = 'jev-latest';
 export const DEFAULT_JEV_TIMEOUT_MS = 4_000;
 
+/**
+ * W-JEV-11 — advisory ceiling for `risk_guard`, NOT a gate.
+ *
+ * At or above this, the turn gets a `JEV_RISK_HIGH` warning and the reason is recorded. It never
+ * blocks: the action System 1 can be asked about at Step 2 is a description of intent, not the
+ * command the adapter will actually run, and a model probability must not veto host execution
+ * (`core.eso-sidecar.mdc`: the host owns execution). The deterministic stop is `writeGate` at Step 6.
+ */
+export const JEV_RISK_ADVISORY_THRESHOLD = 0.85;
+
 /** Host-side JEV config with every default applied. `mode`/`consent`/refs are left as given. */
 export function resolveJevConfig(config: Partial<JevClientConfig> = {}): Required<Pick<JevClientConfig, 'mode' | 'consent' | 'baseUrl' | 'model' | 'autoThreshold' | 'confirmThreshold'>> & Pick<JevClientConfig, 'apiKeyRef'> {
     const mode = config.mode === 'shadow' || config.mode === 'active' ? config.mode : 'off';

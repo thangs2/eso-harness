@@ -35,6 +35,14 @@ export interface PromptInput {
      * rebuilt from ESO.
      */
     deltaTurns?: string;
+    /**
+     * W-JEV-11 — the evidence-gathering direction System 1 chose for this turn
+     * (`recon_plan`). Injected ONLY for `mode: 'active'`: in `shadow` the plan is recorded and must
+     * not change behaviour, or "shadow" would silently be "active with a different label".
+     *
+     * Absent/empty ⇒ no section, and the prompt is byte-for-byte what it was before this field.
+     */
+    reconHint?: string;
 }
 
 function list(value: string[] | undefined): string {
@@ -66,6 +74,7 @@ export function buildPrompt(input: PromptInput): string {
         : 'unpublished flow';
 
     const knowledge = input.knowledgeContext?.trim() ?? '';
+    const reconHint = input.reconHint?.trim() ?? '';
     const task = (input.taskType || flow?.taskType || 'build').toLowerCase();
     const taskRules = task === 'audit'
         ? [
@@ -110,6 +119,8 @@ export function buildPrompt(input: PromptInput): string {
         // would insert TWO blank lines (one part terminator + one blank element) where the
         // baseline has one, so "with knowledge" could not be stripped back to the baseline.
         ...(knowledge ? [`${knowledge}\n`] : []),
+        // W-JEV-11 — a hint, not an instruction to skip verification: it says where to look first.
+        ...(reconHint ? ['## Recon hint', reconHint, ''] : []),
         '## User request',
         input.userPrompt,
         '',

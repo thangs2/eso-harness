@@ -27,8 +27,8 @@ import type { EvidenceRedaction, Outcome, WorkerEvidence } from './evidence';
 import { ObservationClient, ObservationClientError, buildObservationBody } from './observation-client';
 import { evaluateJudgment } from './judgment-client';
 import type { JudgmentGateOptions, JudgmentGateResult } from './judgment-client';
-import { evaluateJev } from './jev/client';
-import type { JevEvidence, JevModeKind } from './jev/types';
+import { JEV_RISK_ADVISORY_THRESHOLD, evaluateJev } from './jev/client';
+import type { JevEvidence, JevModeKind, ReconPlanReading, RiskGuardReading } from './jev/types';
 import { buildJevState } from './jev/state';
 import { RECON_TOOLS } from './jev/packs';
 import { resolveHostCredential } from './credentials';
@@ -536,6 +536,8 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             log(`[warn] --dry-run overrides --adapter ${options.adapter} with the deterministic dry adapter`);
         }
 
+        const stepCwd = options.cwd ?? snapshot.consumer.root ?? process.cwd();
+
         // G-59 — retrieved knowledge, only when an operator has set a budget. `0` (the default)
         // means no request is made and the prompt below is exactly the one from before this
         // feature existed. Any failure is advisory: `retrieveKnowledge` never throws.
@@ -554,6 +556,113 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             : null;
         if (retrieved?.kept) log(`[info] knowledge: ${retrieved.kept} snippet(s), ${retrieved.tokens} token(s) of ${retrieveBudget}`);
 
+        // ── Step 2 — System 1 (JEV). Runs BEFORE Step 4-PRE, and never reads its verdict. ──
+        //
+        // `INV-JEV-3`: the band is produced from this turn's OWN description (prompt + law refs +
+        // whatever context is already in hand); the sufficiency verdict below is never an input.
+        // `INV-JEV-5`: any failure leaves `jevEvidence` undefined, so nothing is reported — the
+        // host does not fall back to 0.
+        const jevConfig = { ...(snapshot.consumer?.jev ?? {}) };
+        const jevMode: JevModeKind = jevConfig.mode === 'shadow' || jevConfig.mode === 'active' ? jevConfig.mode : 'off';
+        let jevEvidence: JevEvidence | undefined;
+        // W-JEV-11 — kept for the step, not just for the record: the plan may steer the prompt and
+        // the risk may raise a warning.
+        let jevRecon: ReconPlanReading | undefined;
+        let jevRisk: RiskGuardReading | undefined;
+        if (jevMode !== 'off') {
+            const ref = typeof jevConfig.apiKeyRef === 'string' ? jevConfig.apiKeyRef.trim() : '';
+            // `env:<NAME>` only — ESO validated the form, and the host refuses anything else rather
+            // than turning a config value into a filesystem path.
+            const envKey = ref.startsWith('env:') ? ref.slice(4) : '';
+            const key = envKey
+                ? resolveHostCredential({ envKeys: [envKey], env: options.env ?? process.env }).secret
+                : null;
+            // `action` is what the host can honestly describe at Step 2: the intent it is about to
+            // hand System 2, who executes it, and where in the flow. It is NOT the command the
+            // adapter will run (that does not exist yet) — which is exactly why `risk_guard` is
+            // advisory here and the deterministic stop stays at the Step 6 write gate.
+            const actionText = [
+                `intent: ${options.prompt}`,
+                `worker: ${current.worker.id}${current.worker.role ? ` (${current.worker.role})` : ''}`,
+                `step: ${hostStep}/${maxSteps} of flow ${flow.id}`,
+            ].join(' · ');
+            // Boundaries the consumer config declares; stringified ids/labels only, nothing secret.
+            const boundaryList = (() => {
+                const policies = snapshot.consumer?.boundaries?.policies;
+                if (!Array.isArray(policies)) return [] as string[];
+                return policies
+                    .map((policy) => (typeof policy === 'string' ? policy : JSON.stringify(policy)))
+                    .filter((text): text is string => typeof text === 'string' && text.trim() !== '')
+                    .slice(0, 20);
+            })();
+            // `INV-JEV-4` — enrich only from what this turn ALREADY holds. `enriched` is chosen
+            // when there is extra context to fold in (retrieved knowledge, the worker's requirement
+            // subjects); with none it stays `fast`, so a bare turn pays nothing. Neither mode
+            // spawns a process or makes a request of its own: the retrieval already happened above,
+            // and the requirement subjects came from the snapshot.
+            const requirementSubjects = (() => {
+                const shipped = snapshot.judgment?.requirements?.[current.worker.id];
+                if (!Array.isArray(shipped)) return [] as string[];
+                return shipped
+                    .map((item) => (item && typeof item === 'object' ? String((item as any).subject ?? '') : ''))
+                    .filter((subject) => subject.trim() !== '')
+                    .slice(0, 20);
+            })();
+            const hasExtraContext = Boolean(retrieved?.block) || requirementSubjects.length > 0 || boundaryList.length > 0;
+            const state = buildJevState({
+                mode: options.jevStateMode ?? (hasExtraContext ? 'enriched' : 'fast'),
+                query: options.prompt,
+                lawRefs: existsSync(join(stepCwd, 'AGENTS.md')) ? ['AGENTS.md'] : [],
+                tools: RECON_TOOLS,
+                action: actionText,
+                ...(requirementSubjects.length > 0 ? { collectedSubjects: requirementSubjects } : {}),
+                ...(boundaryList.length > 0 ? { boundaries: boundaryList } : {}),
+                ...(retrieved?.block ? { retrievedBlock: retrieved.block } : {}),
+            });
+            const jevResult = await evaluateJev({
+                config: {
+                    mode: jevMode,
+                    consent: jevConfig.consent === true,
+                    ...(typeof jevConfig.baseUrl === 'string' ? { baseUrl: jevConfig.baseUrl } : {}),
+                    ...(typeof jevConfig.model === 'string' ? { model: jevConfig.model } : {}),
+                    ...(typeof jevConfig.apiKeyRef === 'string' ? { apiKeyRef: jevConfig.apiKeyRef } : {}),
+                    ...(typeof jevConfig.autoThreshold === 'number' ? { autoThreshold: jevConfig.autoThreshold } : {}),
+                    ...(typeof jevConfig.confirmThreshold === 'number' ? { confirmThreshold: jevConfig.confirmThreshold } : {}),
+                },
+                pack: state.pack,
+                apiKey: key,
+                ...(options.jevFetchImpl ? { fetchImpl: options.jevFetchImpl } : {}),
+                ...(options.jevTimeoutMs !== undefined ? { timeoutMs: options.jevTimeoutMs } : {}),
+            });
+            if (jevResult.ok) {
+                jevEvidence = jevResult.evidence;
+                jevRecon = jevResult.recon;
+                jevRisk = jevResult.risk;
+                log(`[info] jev ${jevEvidence.mode}: band=${jevEvidence.band} confidence=${jevEvidence.confidence} decision=${jevEvidence.decision} state=${state.mode}`);
+                // Advisory only: a high probability that the described action is dangerous is worth
+                // telling the operator about, but it does not stop the turn (INV-JEV-2).
+                if (jevRisk.risk >= JEV_RISK_ADVISORY_THRESHOLD) {
+                    warnings.push(`JEV_RISK_HIGH:${jevRisk.risk.toFixed(2)}`);
+                    // `reason` is the only free-text field `validateJev` accepts inside `evidence.jev`
+                    // (`event-contract.ts`), so the advisory rides there instead of a new field.
+                    jevEvidence = {
+                        ...jevEvidence,
+                        reason: `${jevEvidence.reason}; risk_guard p=${jevRisk.risk.toFixed(2)} >= ${JEV_RISK_ADVISORY_THRESHOLD} (advisory, not blocking)`,
+                    };
+                    log(`[warn] jev risk_guard p=${jevRisk.risk.toFixed(2)} >= ${JEV_RISK_ADVISORY_THRESHOLD} (advisory only)`);
+                }
+            } else {
+                warnings.push(`JEV_NOT_CAPTURED:${jevResult.reason}`);
+                log(`[warn] jev not captured: ${jevResult.reason} (${jevResult.detail})`);
+            }
+        }
+
+        // W-JEV-11 — `recon_plan` steers evidence gathering ONLY in `active`. In `shadow` the plan
+        // is observed and recorded; letting it change the prompt would make shadow a silent active.
+        const reconHint = jevMode === 'active' && jevRecon
+            ? `System 1 suggests starting with \`${jevRecon.plan}\` for this request (p=${jevRecon.confidence.toFixed(2)}). Gather evidence that way first; do not skip the verification the worker rules require.`
+            : undefined;
+
         const prompt = buildPrompt({
             consumerId: consumer,
             runtimeKey,
@@ -567,6 +676,7 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             maxSteps,
             taskType: options.taskType ?? flow.taskType,
             knowledgeContext: retrieved?.block,
+            ...(reconHint ? { reconHint } : {}),
         });
         log(`[step ${hostStep}/${maxSteps}] worker=${current.worker.id} model=${resolution.model} adapter=${adapterName}`);
 
@@ -620,61 +730,8 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             }
         }
 
-        const stepCwd = options.cwd ?? snapshot.consumer.root ?? process.cwd();
         const preStepPacketItems: EvidencePacketItem[] = [];
         let preTurnJudgment: JudgmentGateResult | null = null;
-
-        // ── Step 2 — System 1 (JEV). Runs BEFORE Step 4-PRE, and never reads its verdict. ──
-        //
-        // `INV-JEV-3`: the band is produced from this turn's OWN description (prompt + law refs +
-        // whatever context is already in hand); the sufficiency verdict below is never an input.
-        // `INV-JEV-5`: any failure leaves `jevEvidence` undefined, so nothing is reported — the
-        // host does not fall back to 0.
-        const jevConfig = { ...(snapshot.consumer?.jev ?? {}) };
-        const jevMode: JevModeKind = jevConfig.mode === 'shadow' || jevConfig.mode === 'active' ? jevConfig.mode : 'off';
-        let jevEvidence: JevEvidence | undefined;
-        if (jevMode !== 'off') {
-            const ref = typeof jevConfig.apiKeyRef === 'string' ? jevConfig.apiKeyRef.trim() : '';
-            // `env:<NAME>` only — ESO validated the form, and the host refuses anything else rather
-            // than turning a config value into a filesystem path.
-            const envKey = ref.startsWith('env:') ? ref.slice(4) : '';
-            const key = envKey
-                ? resolveHostCredential({ envKeys: [envKey], env: options.env ?? process.env }).secret
-                : null;
-            // The prompt goes to JEV AS WRITTEN. `redactText` is an EVIDENCE scrubber: it replaces a
-            // prompt of 16+ characters with `[prompt redacted]`, which as a System-1 input is the
-            // whole content gone — the model then reads a blank request. What must not leak is the
-            // API key, and that is never part of the prompt.
-            const state = buildJevState({
-                mode: options.jevStateMode,
-                query: options.prompt,
-                lawRefs: existsSync(join(stepCwd, 'AGENTS.md')) ? ['AGENTS.md'] : [],
-                tools: RECON_TOOLS,
-                ...(retrieved?.block ? { retrievedBlock: retrieved.block } : {}),
-            });
-            const jevResult = await evaluateJev({
-                config: {
-                    mode: jevMode,
-                    consent: jevConfig.consent === true,
-                    ...(typeof jevConfig.baseUrl === 'string' ? { baseUrl: jevConfig.baseUrl } : {}),
-                    ...(typeof jevConfig.model === 'string' ? { model: jevConfig.model } : {}),
-                    ...(typeof jevConfig.apiKeyRef === 'string' ? { apiKeyRef: jevConfig.apiKeyRef } : {}),
-                    ...(typeof jevConfig.autoThreshold === 'number' ? { autoThreshold: jevConfig.autoThreshold } : {}),
-                    ...(typeof jevConfig.confirmThreshold === 'number' ? { confirmThreshold: jevConfig.confirmThreshold } : {}),
-                },
-                pack: state.pack,
-                apiKey: key,
-                ...(options.jevFetchImpl ? { fetchImpl: options.jevFetchImpl } : {}),
-                ...(options.jevTimeoutMs !== undefined ? { timeoutMs: options.jevTimeoutMs } : {}),
-            });
-            if (jevResult.ok) {
-                jevEvidence = jevResult.evidence;
-                log(`[info] jev ${jevEvidence.mode}: band=${jevEvidence.band} confidence=${jevEvidence.confidence} decision=${jevEvidence.decision} state=${state.mode}`);
-            } else {
-                warnings.push(`JEV_NOT_CAPTURED:${jevResult.reason}`);
-                log(`[warn] jev not captured: ${jevResult.reason} (${jevResult.detail})`);
-            }
-        }
 
         // G-35 — the gate runs when the consumer's config says so, not only when a flag was passed.
         // `off`/absent keeps today's behaviour exactly: no call, no `sufficiency.evaluated`. A CLI
@@ -847,6 +904,7 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
                 taskType: options.taskType ?? flow.taskType,
                 knowledgeContext: retrieved?.block,
                 deltaTurns: deltaBlock,
+                ...(reconHint ? { reconHint } : {}),
             })
             : prompt);
 

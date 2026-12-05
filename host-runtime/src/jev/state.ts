@@ -32,6 +32,8 @@ export interface JevStateInput {
     tools?: readonly ReconTool[];
     /** Contents of the law files, for `risk_guard` boundary context (fast can carry this). */
     boundaries?: string[];
+    /** What the host is about to let System 2 do — the honest description available at Step 2. */
+    action?: string;
     /** Already-retrieved knowledge block text (from `retrieveKnowledge`). */
     retrievedBlock?: string;
     /** Subjects/paths collected for the judgment gate this turn. */
@@ -78,6 +80,7 @@ export function buildJevState(input: JevStateInput): JevState {
         lawRefs: input.lawRefs ?? [],
         ...(input.tools ? { tools: input.tools } : {}),
         ...(input.boundaries && input.boundaries.length > 0 ? { boundaries: input.boundaries } : {}),
+        ...(input.action && input.action.trim() ? { action: input.action.trim() } : {}),
     };
 
     if (mode === 'fast') {

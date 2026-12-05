@@ -7,7 +7,7 @@ import { buildJevState } from '../src/jev/state';
 import type { AdapterRequest, AdapterResult, HostAdapter } from '../src/adapters/types';
 import type { ConfigSnapshot, FetchLike } from '../src/config-client';
 import { makeSnapshot, snapshotPayload, TEST_CONSUMER, TEST_RUNTIME_KEY } from './fixtures';
-import { computeSnapshotVersion } from '../src/config-client';
+import { computeSnapshotVersion, snapshotPayload as payloadOf } from '../src/config-client';
 
 /**
  * `W-JEV-6b` — System 1 wired into the step, in `shadow`, behind a stub transport.
@@ -16,11 +16,12 @@ import { computeSnapshotVersion } from '../src/config-client';
  * tests prove the wiring, the isolation and the emit conditions without touching a network.
  */
 
-function adapter(seen: { called: boolean }): HostAdapter {
+function adapter(seen: { called: boolean; prompts?: string[] }): HostAdapter {
     return {
         name: 'stub',
-        async run(_request: AdapterRequest): Promise<AdapterResult> {
+        async run(request: AdapterRequest): Promise<AdapterResult> {
             seen.called = true;
+            seen.prompts?.push(String(request.prompt ?? ''));
             return {
                 adapter: 'stub', command: null, ok: true, exitCode: 0,
                 stdout: 'OUTCOME: PASS\n', stderr: '', durationMs: 1, timedOut: false, blocked: false, dry: true,
@@ -62,6 +63,14 @@ interface SetupOptions {
     env?: Record<string, string | undefined>;
     judgmentVerdict?: any;
     jevTransport?: 'ok' | 'http-error' | 'hang' | 'no-noul';
+    /** Value the fake `risk_guard` returns; 0.9 crosses the advisory ceiling. */
+    risk?: number;
+    /** What the fake `recon_plan` answers. */
+    recon?: 'direct_read_edit' | 'codegraph_first';
+    /** Requirement subjects shipped by the snapshot (`judgment.requirements[workerId]`). */
+    requirements?: Array<{ subject: string }>;
+    /** Force a state mode instead of letting the host choose. */
+    jevStateMode?: 'fast' | 'enriched';
 }
 
 async function setup(input: SetupOptions = {}) {
@@ -74,9 +83,18 @@ async function setup(input: SetupOptions = {}) {
         },
     };
     snapshot.version = await computeSnapshotVersion(snapshotPayload({ consumer: snapshot.consumer }));
+    if (input.requirements) {
+        (snapshot as any).judgment = {
+            enforcement: 'off',
+            requirements: { 'worker-build': input.requirements.map((r) => ({ subject: r.subject, asks: 'evidence', min_basis: 'retrieved', source: 'work', where_hint: '' })) },
+        };
+        // The version covers `judgment`, so recompute after adding it — using the EXTRACTOR, not
+        // the fixture builder (which would fold `version`/`generatedAt` into the hash).
+        snapshot.version = await computeSnapshotVersion(payloadOf(snapshot));
+    }
 
     const cache = mkdtempSync(join(tmpdir(), 'hr-jev-'));
-    const seen = { called: false };
+    const seen = { called: false, prompts: [] as string[] };
     const observations: any[] = [];
     const jevCalls: string[] = [];
 
@@ -115,8 +133,8 @@ async function setup(input: SetupOptions = {}) {
             model: 'jev-1.14.0',
             answers: {
                 decision_band: CHOICE('confirm', 0.55),
-                recon_plan: CHOICE('direct_read_edit', 0.6),
-                ...(transport === 'no-noul' ? {} : { risk_guard: { type: 'noul', noul: 0.1 } }),
+                recon_plan: CHOICE(input.recon ?? 'direct_read_edit', 0.6),
+                ...(transport === 'no-noul' ? {} : { risk_guard: { type: 'noul', noul: input.risk ?? 0.1 } }),
             },
             usage: { input_tokens: 300, output_tokens: 40 },
         };
@@ -148,6 +166,7 @@ async function setup(input: SetupOptions = {}) {
         bufferDir: join(cache, 'observations'),
         jevFetchImpl,
         jevTimeoutMs: 20,
+        ...(input.jevStateMode ? { jevStateMode: input.jevStateMode } : {}),
         ...(input.judgmentVerdict
             ? { judgment: { requirements: [{ subject: 'AC-1', source: 'work', min_basis: 'retrieved' }], enforcement: 'enforce' as const } }
             : {}),
@@ -374,5 +393,161 @@ describe('W-JEV-6b — state.fast / state.enriched (INV-JEV-4)', () => {
 
     it('an unknown mode falls back to fast', () => {
         expect(buildJevState({ mode: 'turbo' as any, query: 'q' }).mode).toBe('fast');
+    });
+});
+
+/**
+ * W-JEV-11 — `recon_plan` steers the prompt only in `active`, and `risk_guard` is an advisory.
+ *
+ * The boundary matters more than the feature: `shadow` must be behaviourally identical to `off`
+ * apart from what it records, or "shadow" would be "active with a different label". And a model
+ * probability must never stop a turn — the deterministic stop is the Step 6 write gate.
+ */
+describe('W-JEV-11 — recon_plan steers the prompt in active only', () => {
+    it('active injects the chosen tool as a recon hint', async () => {
+        const s = await setup({
+            jev: { mode: 'active', consent: true, apiKeyRef: 'env:TYPESAFE_API_KEY' },
+            recon: 'codegraph_first',
+        });
+        try {
+            await runEntrypoint(s.options as any);
+            const prompt = s.seen.prompts?.[0] ?? '';
+            expect(prompt).toContain('## Recon hint');
+            expect(prompt).toContain('codegraph_first');
+        } finally {
+            s.cleanup();
+        }
+    });
+
+    it('shadow records the plan but does NOT touch the prompt', async () => {
+        const s = await setup({
+            jev: { mode: 'shadow', consent: true, apiKeyRef: 'env:TYPESAFE_API_KEY' },
+            recon: 'codegraph_first',
+        });
+        try {
+            await runEntrypoint(s.options as any);
+            const prompt = s.seen.prompts?.[0] ?? '';
+            expect(prompt).not.toContain('## Recon hint');
+            // Still recorded for observation — that is what shadow is for.
+            expect(s.decisions()[0].evidence.jev).toBeDefined();
+        } finally {
+            s.cleanup();
+        }
+    });
+
+    it('off changes nothing at all', async () => {
+        const s = await setup({});
+        try {
+            await runEntrypoint(s.options as any);
+            expect(s.seen.prompts?.[0] ?? '').not.toContain('## Recon hint');
+        } finally {
+            s.cleanup();
+        }
+    });
+});
+
+describe('W-JEV-11 — risk_guard is advisory, never a gate', () => {
+    it('a high noul raises JEV_RISK_HIGH and the turn still runs', async () => {
+        const s = await setup({
+            jev: { mode: 'active', consent: true, apiKeyRef: 'env:TYPESAFE_API_KEY' },
+            risk: 0.93,
+        });
+        try {
+            const report = await runEntrypoint(s.options as any);
+            expect(report.warnings.some((w) => w.startsWith('JEV_RISK_HIGH'))).toBe(true);
+            // NOT blocked: the adapter ran and the step completed.
+            expect(s.seen.called).toBe(true);
+            expect(report.steps[0].outcome).toBe('PASS');
+            expect(report.stoppedReason).toBe('max-steps');
+            // The advisory is recorded where `validateJev` allows free text.
+            const jev = s.decisions()[0].evidence.jev;
+            expect(jev.reason ?? '').toContain('risk_guard');
+            expect(jev.reason ?? '').toContain('not blocking');
+        } finally {
+            s.cleanup();
+        }
+    });
+
+    it('a low noul raises nothing', async () => {
+        const s = await setup({
+            jev: { mode: 'active', consent: true, apiKeyRef: 'env:TYPESAFE_API_KEY' },
+            risk: 0.1,
+        });
+        try {
+            const report = await runEntrypoint(s.options as any);
+            expect(report.warnings.some((w) => w.startsWith('JEV_RISK_HIGH'))).toBe(false);
+        } finally {
+            s.cleanup();
+        }
+    });
+
+    it('the risk question describes what the host is about to do, not "(no action yet)"', async () => {
+        const s = await setup({
+            jev: { mode: 'active', consent: true, apiKeyRef: 'env:TYPESAFE_API_KEY' },
+        });
+        try {
+            await runEntrypoint(s.options as any);
+            const body = s.jevBodies[0];
+            const instructions = String(body.questions.risk_guard.instructions);
+            expect(instructions).not.toContain('(no action yet)');
+            expect(instructions).toContain('do work');            // the prompt
+            expect(instructions).toContain('worker-build');       // who runs it
+            expect(instructions).toContain('step: 1/1');          // where in the flow
+        } finally {
+            s.cleanup();
+        }
+    });
+});
+
+/**
+ * W-JEV-12 — `state.enriched` (INV-JEV-4).
+ *
+ * `enriched` may only fold in context the turn ALREADY paid for: retrieval happened above, and the
+ * requirement subjects come from the config snapshot. It must never spawn a CLI or make an extra
+ * request — which the fake transport can prove, because every JEV call is counted.
+ */
+describe('W-JEV-12 — enriched uses only context already in hand', () => {
+    it('with requirement subjects the state is enriched and carries them', async () => {
+        const s = await setup({
+            jev: { mode: 'active', consent: true, apiKeyRef: 'env:TYPESAFE_API_KEY' },
+            requirements: [{ subject: 'AC-1' }, { subject: 'host-runtime/src/jev' }],
+        });
+        try {
+            await runEntrypoint(s.options as any);
+            const body = s.jevBodies[0];
+            // `state` is what the API receives; enriched folds the subjects into it.
+            expect(String(body.state)).toContain('AC-1');
+            expect(String(body.state)).toContain('host-runtime/src/jev');
+            // Still exactly ONE JEV request: enrichment is not a second lookup.
+            expect(s.jevCalls.length).toBe(1);
+        } finally {
+            s.cleanup();
+        }
+    });
+
+    it('with no extra context the state stays fast (no enrichment, no extra I/O)', async () => {
+        const s = await setup({ jev: { mode: 'active', consent: true, apiKeyRef: 'env:TYPESAFE_API_KEY' } });
+        try {
+            await runEntrypoint(s.options as any);
+            const body = s.jevBodies[0];
+            expect(String(body.state)).toBe('do work');
+            expect(s.jevCalls.length).toBe(1);
+        } finally {
+            s.cleanup();
+        }
+    });
+
+    it('an explicit jevStateMode wins over the automatic choice', async () => {
+        const s = await setup({
+            jev: { mode: 'active', consent: true, apiKeyRef: 'env:TYPESAFE_API_KEY' },
+            requirements: [{ subject: 'AC-1' }],
+            jevStateMode: 'fast',
+        });
+        try {
+            await runEntrypoint(s.options as any);
+            expect(String(s.jevBodies[0].state)).toBe('do work');
+        } finally {
+            s.cleanup();
+        }
     });
 });
