@@ -1408,8 +1408,10 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
         return flowFiles.saveDraft((request.params as any).id, (request.params as any).flowId, request.body || {});
     });
 
+    // W-JEV (ticket 2) — an empty body means "validate what is stored at :flowId". The route used
+    // to drop `flowId`, so `{}` was graded as a nameless, nodeless flow and always failed.
     app.post('/api/v1/consumers/:id/flows/:flowId/validate', { preHandler: requireAuth }, async (request) => {
-        return flowFiles.validate((request.params as any).id, request.body || {});
+        return flowFiles.validate((request.params as any).id, request.body || {}, (request.params as any).flowId);
     });
 
     app.delete('/api/v1/consumers/:id/flows/:flowId/draft', { preHandler: requireAuth }, async (request) => {

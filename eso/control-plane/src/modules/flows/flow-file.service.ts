@@ -233,8 +233,27 @@ export class FlowFileService {
         return { ok: true, flow, validation };
     }
 
-    async validate(consumerId: string, input: any): Promise<any> {
-        const flow = safe(input);
+    /**
+     * Validate one flow.
+     *
+     * `input` may be a full inline flow (the editor posts what it has) OR an empty body, which
+     * means "validate the flow stored at `flowId`". The route passes both, because before this the
+     * route dropped `flowId` and an empty body was validated as a nameless flow with no nodes —
+     * answering `FLOW_ID_INVALID` + `FLOW_HAS_NO_NODES` for a flow that was perfectly fine.
+     */
+    async validate(consumerId: string, input: any, flowId?: string): Promise<any> {
+        let source = input;
+        // "Empty" means the caller did not send a flow: no id, or no node list at all. A caller that
+        // sends those still gets its body validated verbatim (backward-compatible).
+        const inline = Boolean(source) && typeof source === 'object'
+            && typeof source.id === 'string' && source.id.trim() !== ''
+            && Array.isArray(source.nodes);
+        if (!inline && flowId) {
+            const stored = await this.get(consumerId, flowId);
+            if (!stored) return { ok: false, errors: ['FLOW_NOT_FOUND'], warnings: [] };
+            source = stored;
+        }
+        const flow = safe(source);
         const errors: string[] = [];
         const warnings: string[] = [];
         if (!FLOW_ID.test(flow.id)) errors.push('FLOW_ID_INVALID');

@@ -143,3 +143,65 @@ describe('flows (AC-42-1…10)', () => {
         } finally { f.cleanup(); }
     });
 });
+
+/**
+ * Ticket 2 — `POST /consumers/:id/flows/:flowId/validate` with an empty body.
+ *
+ * The route dropped `:flowId`, so `{}` was graded as a nameless flow with no nodes and answered
+ * `FLOW_ID_INVALID` + `FLOW_HAS_NO_NODES` for a flow that was already stored and perfectly valid.
+ */
+describe('flows · validate stored flow (ticket 2)', () => {
+    test('an empty body validates the stored flow', async () => {
+        const f = await fixture();
+        try {
+            await f.flows.saveDraft('flow-test', 'flow-main', definition());
+            const result = await f.flows.validate('flow-test', {}, 'flow-main');
+            assert.equal(result.ok, true, JSON.stringify(result));
+            assert.deepEqual(result.errors, []);
+        } finally { f.cleanup(); }
+    });
+
+    test('an empty body on a published flow also validates', async () => {
+        const f = await fixture();
+        try {
+            await f.flows.saveDraft('flow-test', 'flow-main', definition());
+            assert.equal((await f.flows.publish('flow-test', 'flow-main')).ok, true);
+            const result = await f.flows.validate('flow-test', {}, 'flow-main');
+            assert.equal(result.ok, true, JSON.stringify(result));
+        } finally { f.cleanup(); }
+    });
+
+    test('an inline body is still validated as sent (backward-compatible)', async () => {
+        const f = await fixture();
+        try {
+            await f.flows.saveDraft('flow-test', 'flow-main', definition());
+            // Inline body with a bad node: the CALLER's body wins over the stored flow.
+            const result = await f.flows.validate('flow-test', {
+                id: 'flow-inline',
+                nodes: [{ workerId: 'worker-ghost', x: 0, y: 0 }],
+                edges: [],
+            }, 'flow-main');
+            assert.equal(result.ok, false);
+            assert.ok(result.errors.includes('UNKNOWN_WORKER:worker-ghost'), JSON.stringify(result.errors));
+        } finally { f.cleanup(); }
+    });
+
+    test('an empty body for an unknown flowId is a reported error, not a crash', async () => {
+        const f = await fixture();
+        try {
+            const result = await f.flows.validate('flow-test', {}, 'no-such-flow');
+            assert.equal(result.ok, false);
+            assert.deepEqual(result.errors, ['FLOW_NOT_FOUND']);
+        } finally { f.cleanup(); }
+    });
+
+    test('an inline body with no flowId keeps the old behaviour', async () => {
+        const f = await fixture();
+        try {
+            const result = await f.flows.validate('flow-test', {});
+            assert.equal(result.ok, false);
+            assert.ok(result.errors.includes('FLOW_ID_INVALID'));
+            assert.ok(result.errors.includes('FLOW_HAS_NO_NODES'));
+        } finally { f.cleanup(); }
+    });
+});
