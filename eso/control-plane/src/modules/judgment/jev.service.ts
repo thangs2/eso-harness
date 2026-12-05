@@ -11,6 +11,7 @@ import { fail } from '../../platform/registry/errors.js';
 import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
 import type { Actor } from '../../platform/registry/types.js';
 import {
+    JEV_BANDS,
     jevDecisionFor,
     jevDecisionForBand,
     type JevBand,
@@ -55,6 +56,14 @@ function threshold(config: any, key: 'autoThreshold' | 'confirmThreshold', fallb
  * band. A report that omits `band` cannot contradict itself, so `match` stays `true` — an absent
  * band is "not reported", not a mismatch. This function never throws and never invents a band.
  */
+/** The three bands ordered by autonomy granted: `auto` most, `open` none. Mirrors `host-runtime`. */
+const AUTONOMY_ORDER: Record<JevBand, number> = { auto: 0, confirm: 1, open: 2 };
+
+/** The more cautious of two bands. Only ever demotes; never promotes. */
+export function moreConservative(a: JevBand, b: JevBand): JevBand {
+    return AUTONOMY_ORDER[a] >= AUTONOMY_ORDER[b] ? a : b;
+}
+
 export function adjudicateReported(consumerRoot: string, reported: unknown): JevAdjudication {
     const config = jevConfig(consumerRoot || '');
     const record = reported && typeof reported === 'object' && !Array.isArray(reported)
@@ -70,7 +79,17 @@ export function adjudicateReported(consumerRoot: string, reported: unknown): Jev
     }
     const auto = threshold(config, 'autoThreshold', JEV_DEFAULT_AUTO_THRESHOLD);
     const confirm = threshold(config, 'confirmThreshold', JEV_DEFAULT_CONFIRM_THRESHOLD);
-    const expectedBand: JevBand = confidence >= auto ? 'auto' : confidence >= confirm ? 'confirm' : 'open';
+    const impliedByConfidence: JevBand = confidence >= auto ? 'auto' : confidence >= confirm ? 'confirm' : 'open';
+    // `label` is the answer the question gave; `confidence` is the model's certainty in THAT label,
+    // not a scalar clarity score: `"Fix the bug."` measured `open @ 1.00`. Using confidence alone
+    // promoted it to `auto`. When the host reports a label, the expectation is the more cautious of
+    // the two — so a host can only be caught inflating, never for being extra cautious. Reports
+    // without a label keep the original confidence-only rule (backward compatible).
+    const rawLabel = record['label'];
+    const label: JevBand | null = typeof rawLabel === 'string' && (JEV_BANDS as readonly string[]).includes(rawLabel)
+        ? rawLabel as JevBand
+        : null;
+    const expectedBand: JevBand = label ? moreConservative(label, impliedByConfidence) : impliedByConfidence;
     const reportedBand = record['band'];
     const match = typeof reportedBand !== 'string' || reportedBand === expectedBand;
     return { expectedBand, match, mode, consent };

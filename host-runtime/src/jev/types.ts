@@ -65,6 +65,14 @@ export interface JevEvidence {
     mode: JevModeKind;
     consent: boolean;
     confidence: number;
+    /**
+     * The band the QUESTION answered (`choice`), kept as reported.
+     *
+     * `band` below is the band the host GRANTS, which is never more permissive than this label.
+     * ESO re-derives the expected band from `label` + `confidence`, so a host that inflates `band`
+     * is caught by `adjudicateReported` instead of being believed.
+     */
+    label?: JevBandKind;
     band: JevBandKind;
     decision: JevDecisionKind;
     reason?: string;

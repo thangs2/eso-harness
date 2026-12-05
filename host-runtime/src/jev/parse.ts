@@ -131,6 +131,23 @@ export function bandForConfidence(confidence: number, autoThreshold: number, con
     return confidence >= autoThreshold ? 'auto' : confidence >= confirmThreshold ? 'confirm' : 'open';
 }
 
+/** The three bands ordered by how much autonomy they grant: `auto` most, `open` none. */
+const AUTONOMY_ORDER: Record<JevBandKind, number> = { auto: 0, confirm: 1, open: 2 };
+
+/**
+ * The more cautious of two bands — the ONE rule the host and ESO must agree on.
+ *
+ * Why two inputs and not just one: `confidence` is the model's confidence in the LABEL it chose, so
+ * it is not a scalar "clarity" score. Measured on `api.typesafe.ai`, `"Fix the bug."` answers
+ * `open` at confidence 1.00 — the model is CERTAIN the task is ambiguous. Mapping confidence alone
+ * turned that into `auto` (1.00 ≥ 0.8) and would have granted autonomy exactly where it must not be.
+ * Taking the more cautious of (label, confidence-implied) can only ever DEMOTE: it never turns a
+ * `confirm`/`open` answer into `auto`, and it still demotes a low-confidence `auto`.
+ */
+export function moreConservative(a: JevBandKind, b: JevBandKind): JevBandKind {
+    return AUTONOMY_ORDER[a] >= AUTONOMY_ORDER[b] ? a : b;
+}
+
 /**
  * Decision a band yields under a mode — a copy of `JEV_MODE_ALWAYS` (`event-contract.ts:70-82`).
  *

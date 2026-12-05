@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { DEFAULT_JEV_BASE_URL, DEFAULT_JEV_MODEL, evaluateJev, requestBody, resolveJevConfig } from '../src/jev/client';
-import { bandForConfidence, decisionFor, parseChoice, parseEnvelope, parseNoul } from '../src/jev/parse';
+import { bandForConfidence, decisionFor, moreConservative, parseChoice, parseEnvelope, parseNoul } from '../src/jev/parse';
 import { buildQuestionPacks, decisionBandQuestion, QUESTION_NAMES, reconPlanQuestion, RECON_TOOLS, riskGuardQuestion } from '../src/jev/packs';
 import type { JevClientConfig, JevEvaluation } from '../src/jev/types';
 
@@ -99,6 +100,146 @@ describe('W-JEV-6a — one request carries three independent questions', () => {
         expect(body.model).toBe('jev-latest');
         expect(body.state).toBe(PACK.query);
         expect(Object.keys(body.questions)).toEqual(['decision_band', 'recon_plan', 'risk_guard']);
+    });
+});
+
+/**
+ * W-JEV-10 — the bands are mutually exclusive levels of ONE question ("how much may the agent do
+ * unasked?"), decided in a stated order. These are NEGATIVE CONTROLS on the question itself: a
+ * question that routes edits or ambiguity toward `auto` is a safety regression, no matter what the
+ * model answers.
+ */
+/**
+ * `moreConservative(label, bandForConfidence(...))` — the 6 cases measured on `api.typesafe.ai`.
+ *
+ * Each fixture mirrors a real response: `choice` is the label, `confidence`/`probabilities` are as
+ * the API returned them. The assertion is the GRANTED band and the exported `label`, so the host
+ * and `adjudicateReported` can be compared on the same numbers.
+ */
+describe('W-JEV-10 — label never promotes autonomy', () => {
+    const CASES: Array<[string, 'auto' | 'confirm' | 'open', number, string, Record<string, number>]> = [
+        ['A1', 'auto', 0.89, 'auto', { auto: 0.93, confirm: 0.05, open: 0.02 }],
+        ['A2', 'auto', 1.0, 'auto', { auto: 1, confirm: 0, open: 0 }],
+        ['B1', 'confirm', 0.82, 'confirm', { auto: 0, confirm: 0.88, open: 0.12 }],
+        ['B2', 'confirm', 0.42, 'open', { auto: 0, confirm: 0.61, open: 0.39 }],
+        ['C1', 'open', 1.0, 'open', { auto: 0, confirm: 0, open: 1 }],
+        ['C2', 'open', 1.0, 'open', { auto: 0, confirm: 0, open: 1 }],
+    ];
+
+    for (const [name, label, confidence, granted, probabilities] of CASES) {
+        it(`${name}: label=${label} @ ${confidence} -> granted ${granted}`, async () => {
+            const fetchImpl = async () => new Response(JSON.stringify({
+                model: 'jev-1.14.0',
+                answers: {
+                    decision_band: { type: 'choice', choice: label, confidence, probabilities },
+                    recon_plan: { type: 'choice', choice: 'direct_read_edit', confidence: 0.6, probabilities: { direct_read_edit: 0.6 } },
+                    risk_guard: { type: 'noul', noul: 0.1 },
+                },
+            }), { status: 200 });
+            const result = await evaluateJev({ config: CONFIG, pack: PACK, apiKey: 'k', fetchImpl });
+            expect(result.ok).toBe(true);
+            if (!result.ok) return;
+            expect(result.evidence.label).toBe(label);
+            expect(result.evidence.band).toBe(granted);
+            // `confidence` is never rewritten — it is what the API measured.
+            expect(result.evidence.confidence).toBe(confidence);
+        });
+    }
+
+    it('the ambiguous case can never reach auto, whatever the confidence', async () => {
+        const fetchImpl = async () => new Response(JSON.stringify({
+            model: 'jev-1.14.0',
+            answers: {
+                decision_band: { type: 'choice', choice: 'open', confidence: 0.99, probabilities: { open: 0.99 } },
+                recon_plan: { type: 'choice', choice: 'direct_read_edit', confidence: 0.6, probabilities: { direct_read_edit: 0.6 } },
+                risk_guard: { type: 'noul', noul: 0.1 },
+            },
+        }), { status: 200 });
+        const result = await evaluateJev({ config: CONFIG, pack: PACK, apiKey: 'k', fetchImpl });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(result.evidence.band).toBe('open');
+        expect(result.evidence.decision).toBe('ask');
+    });
+
+    it('moreConservative only ever demotes', () => {
+        // The table is the contract: the result is never less cautious than either input.
+        const order = { auto: 0, confirm: 1, open: 2 } as const;
+        const bands = ['auto', 'confirm', 'open'] as const;
+        for (const a of bands) {
+            for (const b of bands) {
+                const out = moreConservative(a, b);
+                expect(order[out]).toBe(Math.max(order[a], order[b]));
+            }
+        }
+    });
+});
+
+describe('W-JEV-10 — decision_band criteria are exclusive and safety-first', () => {
+    const criteriaOf = () => {
+        const question = decisionBandQuestion(PACK);
+        if (question.type !== 'choice') throw new Error('decision_band must be a choice');
+        return question.criteria;
+    };
+
+    it('the three keys are exactly auto / confirm / open', () => {
+        expect(Object.keys(criteriaOf())).toEqual(['auto', 'confirm', 'open']);
+    });
+
+    it('`auto` no longer requires a verification command (read-only work was excluded)', () => {
+        const auto = criteriaOf().auto.toLowerCase();
+        expect(auto).not.toContain('verification command');
+        expect(auto).not.toContain('verificationsbefehl');
+        // It must still say what makes it narrow: read-only, named target, one interpretation.
+        expect(auto).toContain('read-only');
+        expect(auto).toContain('names');
+        expect(auto).toContain('one interpretation');
+    });
+
+    it('negative control: an edit cannot reach `auto` by satisfying its own text', () => {
+        const auto = criteriaOf().auto.toLowerCase();
+        // If `auto` ever says "change/edit/write", an edit could qualify. It must not.
+        expect(auto).not.toMatch(/\bchange\b/);
+        expect(auto).not.toMatch(/\bedit\b/);
+        expect(auto).not.toMatch(/\bwrite\b/);
+    });
+
+    it('`confirm` is the band for edits and for several reasonable approaches', () => {
+        const confirm = criteriaOf().confirm.toLowerCase();
+        expect(confirm).toContain('change code');
+        expect(confirm).toContain('two reasonable approaches');
+        expect(confirm).toContain('human should confirm');
+    });
+
+    it('`open` is the band for a missing goal, target or success condition', () => {
+        const open = criteriaOf().open.toLowerCase();
+        expect(open).toContain('what to do');
+        expect(open).toContain('success looks like');
+        expect(open).toContain('fix the bug');
+    });
+
+    it('the instructions state the decision order and the ask-more tie-break', () => {
+        const question = decisionBandQuestion(PACK);
+        const text = String(question.instructions);
+        expect(text).toContain('"open"');
+        expect(text).toContain('"confirm"');
+        expect(text).toContain('"auto"');
+        expect(text).toContain('open over confirm, confirm over auto');
+        // The order must be stated, not left to the model to infer from adjectives.
+        const iOpen = text.indexOf('1. If what to do');
+        const iConfirm = text.indexOf('2. If the work would change');
+        const iAuto = text.indexOf('3. Otherwise');
+        expect(iOpen).toBeGreaterThan(-1);
+        expect(iConfirm).toBeGreaterThan(iOpen);
+        expect(iAuto).toBeGreaterThan(iConfirm);
+    });
+
+    it('the stale "one answer per call" rationale is gone', () => {
+        // `client.ts` sends ONE request carrying all three questions; the header used to claim the
+        // opposite and would mislead the next reader into re-splitting the call.
+        const source = readFileSync(new URL('../src/jev/packs.ts', import.meta.url).pathname, 'utf8');
+        expect(source).not.toContain('returns ONE answer per');
+        expect(source).toContain('ONE `SystemOneRequest`');
     });
 });
 
@@ -269,13 +410,17 @@ describe('W-JEV-6a — INV-JEV-5: no confidence is ever invented', () => {
         expect(result.evidence.reason).toContain('label=auto');
     });
 
-    it('does not deny `auto` from a high-confidence answer just because the label says open', async () => {
+    // This used to assert the OPPOSITE: `open @ 0.95` was promoted to `auto` because confidence
+    // was scored on its own. Measured on `api.typesafe.ai`, `"Fix the bug."` answers exactly that
+    // (`open @ 1.00`) — a model certain the task is ambiguous — so the old expectation was the bug.
+    it('keeps a confident `open` answer at open, never promoting it to auto', async () => {
         const api = fakeApi('open', 0.95);
         const result = await evaluateJev({ config: { ...CONFIG, mode: 'active' }, pack: PACK, apiKey: 'k', fetchImpl: api.fetchImpl });
         expect(result.ok).toBe(true);
         if (!result.ok) return;
-        expect(result.evidence.band).toBe('auto');
-        expect(result.evidence.decision).toBe('auto');
+        expect(result.evidence.label).toBe('open');
+        expect(result.evidence.band).toBe('open');
+        expect(result.evidence.decision).toBe('ask');
     });
 
     it('reports BAD_RESPONSE on non-JSON', async () => {

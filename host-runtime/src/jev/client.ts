@@ -13,7 +13,7 @@
  */
 import type { FetchLike } from '../config-client';
 import { DEFAULT_HTTP_TIMEOUT_MS, HttpTimeoutError, fetchWithTimeout } from '../http-timeout';
-import { bandForConfidence, decisionFor, parseChoice, parseEnvelope, parseNoul, parseOpenChoice } from './parse';
+import { bandForConfidence, decisionFor, moreConservative, parseChoice, parseEnvelope, parseNoul, parseOpenChoice } from './parse';
 import {
     buildQuestionPacks,
     QUESTION_NAMES,
@@ -167,15 +167,16 @@ export async function evaluateJev(input: EvaluateJevInput): Promise<JevEvaluatio
 
     // `INV-JEV-2` / `INV-JEV-2a` — the band is a PERMISSION LEVEL, not a description of the answer.
     //
-    // The API's `choice` is the argmax of `probabilities`, and its `confidence` is that choice's
-    // share of a 3-way distribution, so a legitimate answer can be `choice: auto` at confidence
-    // 0.19. `auto` means "act without asking anyone" in `active` mode: granting that at 19%
-    // certainty would make `autoThreshold`/`confirmThreshold` decorative. So the label is NOT the
-    // band — the confidence is scored against the thresholds, exactly as ESO
-    // (`jev.service.ts:73`) and v1 (`jev-resolver.mjs:60-69`) do. The label and distribution are
-    // kept in `reason` for observation; they never grant anything.
+    // `label` is what the QUESTION answered; `confidence` is how sure the model is of THAT label.
+    // The two are not interchangeable: measured on `api.typesafe.ai`, `"Fix the bug."` answers
+    // `open` at confidence 1.00 (the model is certain the task is ambiguous), so scoring confidence
+    // against `autoThreshold` alone turned ambiguity into `auto`. The grant is therefore the MORE
+    // CAUTIOUS of the two, which can only demote — never promote a `confirm`/`open` into `auto`,
+    // and still demote a low-confidence `auto`.
     const reading = band.value.reading;
-    const bandKind = bandForConfidence(reading.confidence, config.autoThreshold, config.confirmThreshold);
+    const label = reading.band;
+    const impliedByConfidence = bandForConfidence(reading.confidence, config.autoThreshold, config.confirmThreshold);
+    const bandKind = moreConservative(label, impliedByConfidence);
     const decisionBand: DecisionBandReading = {
         band: bandKind,
         confidence: reading.confidence,
@@ -196,9 +197,10 @@ export async function evaluateJev(input: EvaluateJevInput): Promise<JevEvaluatio
         mode,
         consent,
         confidence: reading.confidence,
+        label,
         band: bandKind,
         decision: decisionFor(bandKind, mode),
-        reason: `jev ${bandKind} @ ${reading.confidence} (label=${band.value.label}, p=${distribution}, thresholds=${config.autoThreshold}/${config.confirmThreshold})`,
+        reason: `jev ${bandKind} @ ${reading.confidence} (label=${label}, confidence-implied=${impliedByConfidence}, p=${distribution}, thresholds=${config.autoThreshold}/${config.confirmThreshold})`,
     };
 
     return {

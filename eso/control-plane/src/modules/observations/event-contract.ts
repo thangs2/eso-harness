@@ -49,6 +49,14 @@ export interface DecisionJev {
     consent: boolean;
     /** Required by the contract whenever `mode !== 'off'` — the band is never guessed. */
     confidence?: number;
+    /**
+     * The band the QUESTION answered, before any confidence-based demotion.
+     *
+     * Optional for backward compatibility (older hosts and the manual `jev/decide` probe send no
+     * label). When present, ESO re-derives the expected grant as the MORE CAUTIOUS of
+     * (`label`, confidence-implied) instead of trusting `band` or using confidence alone.
+     */
+    label?: JevBand;
     band?: JevBand;
     decision?: JevDecisionKind;
     reason?: string;
@@ -373,6 +381,7 @@ function validateJev(value: unknown): void {
     if (jev.mode !== 'off' && !hasValue(jev.confidence)) {
         jevConfidenceRequired(`${field}.confidence is required when mode is ${jev.mode}`);
     }
+    optionalEnum(jev, 'label', field, JEV_BANDS);
     optionalEnum(jev, 'band', field, JEV_BANDS);
     optionalEnum(jev, 'decision', field, JEV_DECISIONS);
     optionalString(jev, 'reason', field);

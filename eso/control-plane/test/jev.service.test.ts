@@ -53,3 +53,53 @@ describe('JEV decision facade', () => {
         await assert.rejects(service.decide('jev-consumer', { confidence: 2 }), (error: any) => /confidence/.test(String(error.detail)));
     });
 });
+
+/**
+ * `moreConservative(label, bandForConfidence(confidence))` — the measured cases from `api.typesafe.ai`.
+ *
+ * `confidence` is the model's certainty in the LABEL it chose, not a clarity score. `"Fix the bug."`
+ * measured `open @ 1.00`: certainty that the task is ambiguous. Scoring confidence alone promoted
+ * that to `auto`. Every case below was observed on the live API (6/6), so a change to the rule that
+ * flips any of them is a regression, not a preference.
+ */
+describe('CJEV — label + confidence must not promote autonomy', () => {
+    const cases: Array<[string, { label: string; confidence: number; band: string }, string]> = [
+        ['A1 auto @ 0.89', { label: 'auto', confidence: 0.89, band: 'auto' }, 'auto'],
+        ['A2 auto @ 1.00', { label: 'auto', confidence: 1.0, band: 'auto' }, 'auto'],
+        ['B1 confirm @ 0.82', { label: 'confirm', confidence: 0.82, band: 'confirm' }, 'confirm'],
+        ['B2 confirm @ 0.42', { label: 'confirm', confidence: 0.42, band: 'open' }, 'open'],
+        ['C1 open @ 1.00', { label: 'open', confidence: 1.0, band: 'open' }, 'open'],
+        ['C2 open @ 1.00', { label: 'open', confidence: 1.0, band: 'open' }, 'open'],
+    ];
+
+    for (const [name, reported, expected] of cases) {
+        it(`${name} -> expectedBand ${expected}, match true`, async () => {
+            const { } = await fixture({ mode: 'active', consent: true, autoThreshold: 0.8, confirmThreshold: 0.5 });
+            const root = roots[roots.length - 1];
+            const { adjudicateReported } = await import('../src/modules/judgment/jev.service.js');
+            const result = adjudicateReported(root, { mode: 'active', consent: true, ...reported });
+            assert.equal(result.expectedBand, expected);
+            assert.equal(result.match, true);
+        });
+    }
+
+    it('an inflated band is still caught', async () => {
+        const { } = await fixture({ mode: 'active', consent: true, autoThreshold: 0.8, confirmThreshold: 0.5 });
+        const root = roots[roots.length - 1];
+        const { adjudicateReported } = await import('../src/modules/judgment/jev.service.js');
+        // `"Fix the bug."` reported as auto: the label says open, so this is the exact inflation the
+        // rule exists to catch.
+        const result = adjudicateReported(root, { mode: 'active', consent: true, label: 'open', confidence: 1, band: 'auto' });
+        assert.equal(result.expectedBand, 'open');
+        assert.equal(result.match, false);
+    });
+
+    it('backward compatible: no label keeps the confidence-only rule', async () => {
+        const { } = await fixture({ mode: 'active', consent: true, autoThreshold: 0.8, confirmThreshold: 0.5 });
+        const root = roots[roots.length - 1];
+        const { adjudicateReported } = await import('../src/modules/judgment/jev.service.js');
+        assert.equal(adjudicateReported(root, { mode: 'active', consent: true, confidence: 0.9, band: 'auto' }).expectedBand, 'auto');
+        assert.equal(adjudicateReported(root, { mode: 'active', consent: true, confidence: 0.6, band: 'confirm' }).expectedBand, 'confirm');
+        assert.equal(adjudicateReported(root, { mode: 'active', consent: true, confidence: 0.2, band: 'open' }).expectedBand, 'open');
+    });
+});
