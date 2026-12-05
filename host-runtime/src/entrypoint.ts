@@ -27,6 +27,11 @@ import type { EvidenceRedaction, Outcome, WorkerEvidence } from './evidence';
 import { ObservationClient, ObservationClientError, buildObservationBody } from './observation-client';
 import { evaluateJudgment } from './judgment-client';
 import type { JudgmentGateOptions, JudgmentGateResult } from './judgment-client';
+import { evaluateJev } from './jev/client';
+import type { JevEvidence, JevModeKind } from './jev/types';
+import { buildJevState } from './jev/state';
+import { RECON_TOOLS } from './jev/packs';
+import { resolveHostCredential } from './credentials';
 import { collectLocalAnswers, computePacketHash, extractCitedFilePaths } from './answer-collector';
 import type { EvidencePacketItem, RequirementTarget } from './answer-collector';
 import { DryAdapter } from './adapters/dry';
@@ -90,6 +95,15 @@ export interface EntrypointOptions {
     env?: Record<string, string | undefined>;
     homeDir?: string;
     log?: (line: string) => void;
+    /**
+     * W-JEV-6b — `state.fast` (default) or `state.enriched` for the System-1 call. Both are 0-I/O;
+     * enriched only folds in context this turn already holds (`INV-JEV-4`).
+     */
+    jevStateMode?: 'fast' | 'enriched';
+    /** Test seam: re-use one JEV transport instead of building one per step. */
+    jevFetchImpl?: FetchLike;
+    /** Test seam: override the JEV ceiling (ms); defaults to the module's own budget. */
+    jevTimeoutMs?: number;
 }
 
 export interface StepReport {
@@ -273,9 +287,15 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
     }
 
     const snapshot = await configClient.getSnapshot();
-    const jevMode = snapshot.consumer?.jev?.mode === 'shadow' || snapshot.consumer?.jev?.mode === 'active' ? snapshot.consumer.jev.mode : 'off';
     const validation = await validateSnapshotVersion(snapshot);
-    if (jevMode !== 'off') warnings.push(`JEV_ENGINE_NOT_IMPLEMENTED:${jevMode}`);
+    // The engine is implemented as of `W-JEV-6b`; whether it RAN is reported per step, because a
+    // missing key or a consent-off consumer is a different fact from "the host cannot do this".
+    // The warning at the top of the run is kept for the one case that is still a config error: a
+    // consumer asking for JEV without naming a key ref.
+    if ((snapshot.consumer?.jev?.mode === 'shadow' || snapshot.consumer?.jev?.mode === 'active')
+        && !String(snapshot.consumer?.jev?.apiKeyRef ?? '').trim()) {
+        warnings.push(`JEV_API_KEY_REF_MISSING:${snapshot.consumer.jev?.mode}`);
+    }
     if (!validation.ok) {
         throw new EntrypointError(
             'SNAPSHOT_VERSION_MISMATCH',
@@ -306,6 +326,12 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
     if (!flow.nodes?.length) {
         throw new EntrypointError('FLOW_NOT_FOUND', `Flow ${flow.id} has no worker nodes`);
     }
+
+    /**
+     * The pre-turn judgement as it will be reported — filled in per step, read by `blockStep`
+     * (which is defined below the step loop's setup but may be reached before that assignment).
+     */
+    let preTurnJudgmentSummary: Record<string, unknown> | undefined;
 
     const runtime: SnapshotHostRuntime | null = findHostRuntime(snapshot, runtimeKey);
     if (!runtime) {
@@ -387,6 +413,12 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
         model?: string | null;
         tier?: string | null;
         judgment?: Record<string, unknown>;
+        /**
+         * `INV-JEV-6` — a blocked turn has no `adapter.run` and therefore never reaches the normal
+         * `decision.recorded` at the end of the step. Without this the `ask` band would be the one
+         * case that never leaves evidence, which is exactly the case where a human is prompted.
+         */
+        jev?: JevEvidence;
     }): Promise<StepReport> => {
         const evidence = buildBlockedEvidence({
             adapter: adapterName,
@@ -400,7 +432,39 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             judgment: input.judgment,
             redaction,
         });
-        return appendStep({ workerId: input.workerId, hostStep: input.hostStep, evidence });
+        const step = await appendStep({ workerId: input.workerId, hostStep: input.hostStep, evidence });
+        if (input.jev) {
+            const decisionObsId = `obs-decision-${traceId}-${input.workerId ?? 'none'}-${input.hostStep}`.slice(0, 128);
+            try {
+                await observationClient.append({
+                    observationId: decisionObsId,
+                    traceId,
+                    hostId: runtimeKey.split(':')[0],
+                    runtimeKey,
+                    workerId: input.workerId ?? undefined,
+                    event: 'decision.recorded',
+                    outcome: 'BLOCKED',
+                    evidence: {
+                        ...(input.workerId ? { winner: input.workerId } : {}),
+                        verdict: 'partial',
+                        basis: `blocked ${input.code} before execution; host did not run`,
+                        ...(preTurnJudgmentSummary ? { judgment: preTurnJudgmentSummary } : {}),
+                        jev: input.jev,
+                        schemaVersion: 1,
+                    },
+                    at: new Date().toISOString(),
+                    idempotencyKey: `${traceId}:${input.workerId ?? 'none'}:decision:${input.hostStep}`,
+                });
+            } catch (error) {
+                if (error instanceof ObservationClientError && error.buffered) {
+                    warnings.push(`OBSERVATIONS_BUFFERED:${decisionObsId}`);
+                } else {
+                    warnings.push('DECISION_OBSERVATION_FAILED');
+                    log(`[warn] blocked decision.recorded failed: ${error instanceof Error ? error.message : String(error)}`);
+                }
+            }
+        }
+        return step;
     };
 
     let current: WorkerSelection;
@@ -560,6 +624,58 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
         const preStepPacketItems: EvidencePacketItem[] = [];
         let preTurnJudgment: JudgmentGateResult | null = null;
 
+        // ── Step 2 — System 1 (JEV). Runs BEFORE Step 4-PRE, and never reads its verdict. ──
+        //
+        // `INV-JEV-3`: the band is produced from this turn's OWN description (prompt + law refs +
+        // whatever context is already in hand); the sufficiency verdict below is never an input.
+        // `INV-JEV-5`: any failure leaves `jevEvidence` undefined, so nothing is reported — the
+        // host does not fall back to 0.
+        const jevConfig = { ...(snapshot.consumer?.jev ?? {}) };
+        const jevMode: JevModeKind = jevConfig.mode === 'shadow' || jevConfig.mode === 'active' ? jevConfig.mode : 'off';
+        let jevEvidence: JevEvidence | undefined;
+        if (jevMode !== 'off') {
+            const ref = typeof jevConfig.apiKeyRef === 'string' ? jevConfig.apiKeyRef.trim() : '';
+            // `env:<NAME>` only — ESO validated the form, and the host refuses anything else rather
+            // than turning a config value into a filesystem path.
+            const envKey = ref.startsWith('env:') ? ref.slice(4) : '';
+            const key = envKey
+                ? resolveHostCredential({ envKeys: [envKey], env: options.env ?? process.env }).secret
+                : null;
+            // The prompt goes to JEV AS WRITTEN. `redactText` is an EVIDENCE scrubber: it replaces a
+            // prompt of 16+ characters with `[prompt redacted]`, which as a System-1 input is the
+            // whole content gone — the model then reads a blank request. What must not leak is the
+            // API key, and that is never part of the prompt.
+            const state = buildJevState({
+                mode: options.jevStateMode,
+                query: options.prompt,
+                lawRefs: existsSync(join(stepCwd, 'AGENTS.md')) ? ['AGENTS.md'] : [],
+                tools: RECON_TOOLS,
+                ...(retrieved?.block ? { retrievedBlock: retrieved.block } : {}),
+            });
+            const jevResult = await evaluateJev({
+                config: {
+                    mode: jevMode,
+                    consent: jevConfig.consent === true,
+                    ...(typeof jevConfig.baseUrl === 'string' ? { baseUrl: jevConfig.baseUrl } : {}),
+                    ...(typeof jevConfig.model === 'string' ? { model: jevConfig.model } : {}),
+                    ...(typeof jevConfig.apiKeyRef === 'string' ? { apiKeyRef: jevConfig.apiKeyRef } : {}),
+                    ...(typeof jevConfig.autoThreshold === 'number' ? { autoThreshold: jevConfig.autoThreshold } : {}),
+                    ...(typeof jevConfig.confirmThreshold === 'number' ? { confirmThreshold: jevConfig.confirmThreshold } : {}),
+                },
+                pack: state.pack,
+                apiKey: key,
+                ...(options.jevFetchImpl ? { fetchImpl: options.jevFetchImpl } : {}),
+                ...(options.jevTimeoutMs !== undefined ? { timeoutMs: options.jevTimeoutMs } : {}),
+            });
+            if (jevResult.ok) {
+                jevEvidence = jevResult.evidence;
+                log(`[info] jev ${jevEvidence.mode}: band=${jevEvidence.band} confidence=${jevEvidence.confidence} decision=${jevEvidence.decision} state=${state.mode}`);
+            } else {
+                warnings.push(`JEV_NOT_CAPTURED:${jevResult.reason}`);
+                log(`[warn] jev not captured: ${jevResult.reason} (${jevResult.detail})`);
+            }
+        }
+
         // G-35 — the gate runs when the consumer's config says so, not only when a flag was passed.
         // `off`/absent keeps today's behaviour exactly: no call, no `sufficiency.evaluated`. A CLI
         // `--judgment-*` still wins for the single run it was given on.
@@ -620,6 +736,16 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
                     },
                 });
                 preTurnJudgment = gate;
+                // Assigned HERE, before any block path: `blockStep` reports the judgement and would
+                // otherwise read the previous step's summary (or nothing) on the one path that
+                // exists to explain why the turn stopped.
+                preTurnJudgmentSummary = {
+                    level: gate.level,
+                    wouldBlock: gate.wouldBlock,
+                    decision: gate.decision,
+                    enforcement: gate.enforcement,
+                    gaps: gate.gaps,
+                };
                 if (gate.wouldBlock) {
                     if (enforcement === 'enforce' && gate.decision === 'block') {
                         steps.push(
@@ -636,6 +762,7 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
                                     enforcement: gate.enforcement,
                                     gaps: gate.gaps,
                                 },
+                                ...(jevEvidence ? { jev: jevEvidence } : {}),
                             }),
                         );
                         return finalReport(false, 'JUDGMENT_BLOCKED');
@@ -659,15 +786,9 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             }
         }
 
-        const preTurnJudgmentSummary = preTurnJudgment
-            ? {
-                  level: preTurnJudgment.level,
-                  wouldBlock: preTurnJudgment.wouldBlock,
-                  decision: preTurnJudgment.decision,
-                  enforcement: preTurnJudgment.enforcement,
-                  gaps: preTurnJudgment.gaps,
-              }
-            : undefined;
+        // `preTurnJudgmentSummary` is assigned beside the gate itself (above); when no gate ran this
+        // step it must be cleared so a previous step's summary never leaks into this one's record.
+        if (!judgmentOptions) preTurnJudgmentSummary = undefined;
 
         // ── P4: resume the provider's own session, and rebuild context only when it has to ──
         //
@@ -768,7 +889,7 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             durationMs: result.durationMs,
             stdout: result.stdout,
             stderr: result.stderr,
-            jevMode,
+            jevMode: jevEvidence?.mode ?? (jevMode !== 'off' ? jevMode : undefined),
             blocked: result.blocked,
             reason: result.reason,
             detail: result.detail,
@@ -923,7 +1044,7 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             }
         }
 
-        const emitContractObservations = executionMode !== 'B' || Boolean(options.judgment) || packetItems.length > 0;
+        const emitContractObservations = executionMode !== 'B' || Boolean(options.judgment) || packetItems.length > 0 || Boolean(jevEvidence);
         if (emitContractObservations) {
             const actionObsId = `obs-action-${traceId}-${current.worker.id}-${hostStep}`.slice(0, 128);
             try {
@@ -985,6 +1106,8 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
                         actor: contractActor,
                         ...(preTurnJudgmentSummary ? { judgment: preTurnJudgmentSummary } : {}),
                         ...(normalizedGaps.length > 0 ? { gaps: normalizedGaps } : {}),
+                        // Step 2b — present only when System 1 actually answered (`INV-JEV-5`).
+                        ...(jevEvidence ? { jev: jevEvidence } : {}),
                         schemaVersion: 1,
                     },
                     at: new Date().toISOString(),
@@ -1099,7 +1222,9 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
             stoppedReason: reason,
             warnings,
             snapshotSource: configClient.lastSource === 'cache' ? 'cache' : 'network',
-            jevMode,
+            jevMode: snapshot.consumer?.jev?.mode === 'shadow' || snapshot.consumer?.jev?.mode === 'active'
+                ? snapshot.consumer.jev.mode
+                : 'off',
         };
     }
 }
