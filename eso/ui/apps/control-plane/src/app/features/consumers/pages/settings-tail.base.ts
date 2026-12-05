@@ -250,7 +250,8 @@ save(navigateAfter = false): void {
         // W-JEV-9b — same rule, same code, same place: the server rejects anything but
         // `env:<VAR_NAME>` with PROFILE_JEV_SECRET_REF, so the save button must say it first.
         const previousJev = ((previous.integration as Record<string, unknown> | undefined)?.jev ?? {}) as Record<string, unknown>;
-        const apiKeyRef = typeof previousJev.apiKeyRef === 'string' ? previousJev.apiKeyRef.trim() : '';
+        // The field, not the stored value: the operator may be typing a new ref right now.
+        const apiKeyRef = this.jevApiKeyRef().trim();
         if (apiKeyRef && !/^env:[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyRef)) {
             this.saving.set(false);
             this.errorCode.set('PROFILE_JEV_SECRET_REF');
@@ -271,6 +272,9 @@ save(navigateAfter = false): void {
                     consent: this.consent(),
                     ...(auto !== undefined ? { autoThreshold: auto } : {}),
                     ...(confirm !== undefined ? { confirmThreshold: confirm } : {}),
+                    // Empty means "not configured": omit rather than store an empty string the host
+                    // would have to treat as a broken ref.
+                    ...(apiKeyRef ? { apiKeyRef } : {}),
                 },
             },
             settings: {
@@ -394,6 +398,7 @@ protected hydrate(profile: ConsumerProfile): void {
         this.jevMode.set(jev?.mode === 'shadow' || jev?.mode === 'active' ? jev.mode : 'off');
         this.jevAutoThreshold.set(jev?.autoThreshold === undefined ? '' : String(jev.autoThreshold));
         this.jevConfirmThreshold.set(jev?.confirmThreshold === undefined ? '' : String(jev.confirmThreshold));
+        this.jevApiKeyRef.set(typeof jev?.apiKeyRef === 'string' ? jev.apiKeyRef : '');
         this.jiraEnabled.set(settings.jira?.enabled ?? false);
         const routing = settings.knowledge?.providers?.routing;
         if (routing && typeof routing === 'object') {

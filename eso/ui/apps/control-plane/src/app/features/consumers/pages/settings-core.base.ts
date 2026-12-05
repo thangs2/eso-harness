@@ -67,7 +67,7 @@ readonly saved = signal(false);
 
 readonly currentDraft = computed(() => JSON.stringify({
         name: this.name(), owner: this.owner(), locale: this.locale(), tags: this.tags(), description: this.description(),
-        consent: this.jevAutoConsented() ? true : this.consent(), events: this.events(), jevMode: this.jevMode(), jevAuto: this.jevAutoThreshold(), jevConfirm: this.jevConfirmThreshold(),
+        consent: this.jevAutoConsented() ? true : this.consent(), events: this.events(), jevMode: this.jevMode(), jevAuto: this.jevAutoThreshold(), jevConfirm: this.jevConfirmThreshold(), jevApiKeyRef: this.jevApiKeyRef(),
         stack: { version: this.activeStackVersion(), status: this.stackStatus(), layers: this.stackLayers(), versions: this.stackVersions() },
         hosts: { profiles: this.hostProfiles(), developers: this.developers(), detected: this.formationHostIds(), plugins: this.plugins() },
     }));
@@ -159,12 +159,22 @@ readonly jevAutoThreshold = signal('');
 
 readonly jevConfirmThreshold = signal('');
 
+/**
+ * The credential ref is a NAME (`env:TYPESAFE_API_KEY`), never a value — ESO stores it and the host
+ * resolves it. It is part of the draft so an edit is visible to Save/dirty like the other JEV fields.
+ */
+readonly jevApiKeyRef = signal('');
+
 setJevAutoThreshold(value: string): void {
         this.jevAutoThreshold.set(value);
     }
 
 setJevConfirmThreshold(value: string): void {
         this.jevConfirmThreshold.set(value);
+    }
+
+setJevApiKeyRef(value: string): void {
+        this.jevApiKeyRef.set(value);
     }
 
 setJevConfidence(value: string): void {

@@ -37,6 +37,14 @@ export interface JevConfig {
     consent: boolean;
     autoThreshold?: number;
     confirmThreshold?: number;
+    /** Optional endpoint/model overrides; the host applies its defaults when absent. */
+    baseUrl?: string;
+    model?: string;
+    /**
+     * Credential NAME (`env:TYPESAFE_API_KEY`), never a value. ESO stores it; the host resolves it,
+     * and the server rejects anything but `env:<VAR_NAME>` with `PROFILE_JEV_SECRET_REF`.
+     */
+    apiKeyRef?: string;
 }
 
 export interface ConsumerZone {

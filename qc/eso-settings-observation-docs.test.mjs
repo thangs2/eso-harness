@@ -63,6 +63,18 @@ test('W-JEV-9b · UI và server dùng chung mã lỗi JEV', () => {
     assert.doesNotMatch(REGISTRATION, /fail\('PROFILE_INVALID', 'JEV (shadow\/active requires|autoThreshold must be|.*must be between 0 and 1)/);
 });
 
+test('W-JEV-9b/ticket1 · Stack tab có ô nhập apiKeyRef, không chỉ help text', () => {
+    // Before the ticket the note explained the ref but there was no field to type it into, so the
+    // only way to set one was the API. The input is part of the JEV grid and is disabled when mode
+    // is off, same as the thresholds.
+    assert.match(STACK, /setJevApiKeyRef/);
+    assert.match(STACK, /vm\(\)\.jevApiKeyRef\(\)/);
+    assert.match(STACK, /API key ref/);
+    assert.match(STACK, /placeholder="env:TYPESAFE_API_KEY"/);
+    // The signal must live on the page draft, not the component, so Save/dirty sees the edit.
+    assert.match(TAIL, /jevApiKeyRef\(\)\.trim\(\)/);
+});
+
 test('W-JEV-9b · help text apiKeyRef nói rõ chỉ nhận env:', () => {
     assert.match(STACK, /env:&lt;VAR_NAME&gt;|env:<VAR_NAME>/);
     assert.match(STACK, /PROFILE_JEV_SECRET_REF/);

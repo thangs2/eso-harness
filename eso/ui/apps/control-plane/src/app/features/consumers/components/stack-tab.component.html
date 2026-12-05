@@ -120,6 +120,13 @@
                                     </mat-form-field>
                                     <mat-form-field appearance="outline" subscriptSizing="dynamic"><mat-label>Auto threshold</mat-label><input matInput type="number" min="0" max="1" step="0.01" [ngModel]="vm().jevAutoThreshold()" (ngModelChange)="vm().setJevAutoThreshold($event)" [disabled]="vm().jevMode() === 'off'" aria-label="JEV auto threshold"></mat-form-field>
                                     <mat-form-field appearance="outline" subscriptSizing="dynamic"><mat-label>Confirm threshold</mat-label><input matInput type="number" min="0" max="1" step="0.01" [ngModel]="vm().jevConfirmThreshold()" (ngModelChange)="vm().setJevConfirmThreshold($event)" [disabled]="vm().jevMode() === 'off'" aria-label="JEV confirm threshold"></mat-form-field>
+                                    <mat-form-field appearance="outline" subscriptSizing="dynamic" class="jev-keyref-field"><mat-label>API key ref</mat-label>
+                                        <input matInput type="text" placeholder="env:TYPESAFE_API_KEY" autocomplete="off" spellcheck="false"
+                                            [ngModel]="vm().jevApiKeyRef()" (ngModelChange)="vm().setJevApiKeyRef($event)"
+                                            [disabled]="vm().jevMode() === 'off'" aria-label="JEV credential ref"
+                                            aria-describedby="jev-keyref-hint">
+                                        <mat-hint id="jev-keyref-hint">A name, not a secret — the host resolves it.</mat-hint>
+                                    </mat-form-field>
                                 </div>
                                 @if (vm().jevMode() !== 'off' && !vm().consent()) {
                                     <div class="jev-warning" role="status">
