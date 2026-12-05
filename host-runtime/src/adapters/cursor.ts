@@ -79,7 +79,11 @@ export class CursorAdapter implements HostAdapter {
             '--trust', '--model', request.model,
             '--output-format', 'json',
             ...(resume ? ['--resume', resume] : []),
-            `-p=${request.prompt}`,
+            // `-p` is `--print`, a BOOLEAN flag — measured 2026-12-05 on `cursor-agent`
+            // 2026.12.02: `-p=<prompt>` is parsed as `-=<prompt>` and dies with
+            // "unknown option '-=<prompt>'" before the model is reached. The prompt is the
+            // positional argument, so it goes LAST — after every flag, so it can swallow nothing.
+            '--print', request.prompt,
         ];
         const result = await spawnProcess(executable, args, {
             cwd: request.cwd,
@@ -91,7 +95,7 @@ export class CursorAdapter implements HostAdapter {
         return {
             adapter: this.name,
             // Prompt arg is masked: adapter results are logged and must not carry the prompt body.
-            command: [executable, '--trust', '--model', request.model, '--output-format', 'json', ...(resume ? ['--resume', '<sessionId>'] : []), '-p=<prompt>'],
+            command: [executable, '--trust', '--model', request.model, '--output-format', 'json', ...(resume ? ['--resume', '<sessionId>'] : []), '--print', '<prompt>'],
             ok: result.ok,
             exitCode: result.exitCode,
             // Plain text, not the JSON envelope: deriveOutcome/evidence read the reply.

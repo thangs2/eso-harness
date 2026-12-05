@@ -32,8 +32,23 @@ describe('cursor adapter', () => {
         // --output-format json is where session_id comes from (P4).
         expect(result.stdout).toContain('--output-format json');
         // The command recorded for logs masks the prompt body.
-        expect(result.command).toEqual(['/bin/echo', '--trust', '--model', 'auto', '--output-format', 'json', '-p=<prompt>']);
+        expect(result.command).toEqual(['/bin/echo', '--trust', '--model', 'auto', '--output-format', 'json', '--print', '<prompt>']);
         expect(result.command?.includes(request.prompt)).toBe(false);
+    });
+
+    // W-ADP-1 — `-p` is `--print` (boolean); the prompt is positional. Measured on
+    // cursor-agent 2026.12.02: `-p=<prompt>` exits 1 with "unknown option '-=<prompt>'".
+    it('passes the prompt as the LAST positional argument, never glued to a flag', async () => {
+        const adapter = new CursorAdapter({ env: { [CURSOR_AGENT_ENV_VAR]: '/bin/echo', PATH: '' }, homeDir: '/nonexistent' });
+        const result = await adapter.run(request);
+        const argv: string[] = result.command ?? [];
+        expect(argv.some((arg) => arg.startsWith('-p='))).toBe(false);
+        expect(argv.at(-2)).toBe('--print');
+        expect(argv.at(-1)).toBe('<prompt>');
+        // A resumed run puts `--resume <id>` before the prompt, so the id is never swallowed.
+        const resumed = await adapter.run({ ...request, sessionId: 'chat-123' });
+        const resumedArgv: string[] = resumed.command ?? [];
+        expect(resumedArgv.slice(-4)).toEqual(['--resume', '<sessionId>', '--print', '<prompt>']);
     });
 
     it('blocks with ADAPTER_UNAVAILABLE when the CLI is missing', async () => {
