@@ -11,8 +11,8 @@ type: scenario-matrix
 
 | SCN | AC | type | Given | When | Then | automated |
 |---|---|---|---|---|---|---|
-| `SCN-49-1` | `AC-49-1` | happy | consent on | mở tab | chọn event/JEV được | yes |
-| `SCN-49-2` | `AC-49-1` | edge | consent off | mở tab | mọi control disabled | yes |
+| `SCN-49-1` | `AC-49-1` | happy | consent on | mở tab | chọn event được (JEV ở Stack tab) | yes |
+| `SCN-49-2` | `AC-49-1` | edge | consent off | mở tab | **chỉ event checkbox disabled**; JEV không disable | yes |
 | `SCN-49-3` | `AC-49-2` | happy | 4 kinds, chọn 2 | Save | lưu 2 event | yes |
 | `SCN-49-4` | `AC-49-3` | failure | consent off + JEV shadow | Save | `PROFILE_JEV_NEEDS_CONSENT` | yes |
 | `SCN-49-5` | `AC-49-3` | failure | threshold 1.5 | Save | `PROFILE_JEV_THRESHOLD` | yes |
