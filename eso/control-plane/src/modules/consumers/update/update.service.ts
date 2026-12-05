@@ -59,6 +59,26 @@ export class UpdateConsumerService {
         const now = new Date().toISOString();
         const nextVersion = current.version + 1;
 
+        const previous = readRawProfile(current.root);
+        const profile = input.profile ?? previous?.profile ?? {};
+        const zones = input.zones ?? previous?.zones ?? [];
+
+        // W-JEV-9a — validate the candidate profile BEFORE the version bump and the transaction.
+        // `buildGeneratedProfile` runs `normalizeJevProfile`, which rejects a `shadow`/`active` JEV
+        // without observation consent (`PROFILE_INVALID`). Doing that inside the try below used to
+        // commit `version + 1` and an `updated` event first, then drop the consumer to `error` — so a
+        // rejected save still mutated the record it was refusing. Validate here: no version, no event,
+        // no status change, and the rejected request leaves the consumer exactly as it was.
+        buildGeneratedProfile(current, {
+            id: consumerId,
+            name: input.name?.trim() || current.name,
+            root: current.root,
+            sdlcRoot: current.sdlcRoot,
+            profile,
+            zones,
+            actor: input.actor,
+        });
+
         await this.store.transaction(async (tx) => {
             await tx.updateConsumer(consumerId, {
                 name: input.name?.trim() || current.name,
@@ -76,9 +96,6 @@ export class UpdateConsumerService {
         });
 
         let updated = (await this.store.getConsumer(consumerId))!;
-        const previous = readRawProfile(current.root);
-        const profile = input.profile ?? previous?.profile ?? {};
-        const zones = input.zones ?? previous?.zones ?? [];
 
         try {
             const generated = buildGeneratedProfile(updated, {
@@ -94,7 +111,10 @@ export class UpdateConsumerService {
             await this.store.setMaterializedHash(consumerId, hash);
             if (current.status === 'error') await this.store.setStatus(consumerId, 'ready', now);
             updated = (await this.store.getConsumer(consumerId))!;
-            return { consumer: updated, profile };
+            // W-JEV-9a — echo what was WRITTEN (`generated.profile`, already through
+            // `normalizeJevProfile`), not `input.profile`. Echoing the raw body let a caller see a
+            // JEV `consent`/threshold it had not actually persisted.
+            return { consumer: updated, profile: generated.profile };
         } catch (error) {
             await this.store.setStatus(consumerId, 'error', new Date().toISOString());
             if ((error as any)?.code) throw error;

@@ -148,6 +148,56 @@ describe('L4.1 — update profile + version', () => {
         }
     });
 
+    // W-JEV-9a — a rejected save must not mutate the record it refuses.
+    // Before the fix the JEV check ran inside the post-transaction try: `version + 1` and an
+    // `updated` event were committed first, then the consumer dropped to `error`.
+    test('W-JEV-9a — rejected JEV profile leaves version, status and events untouched', async () => {
+        const { store, update, dir } = await fixture();
+        try {
+            const before = await store.getConsumer('update-acme');
+            const eventsBefore = (await store.listEvents('update-acme')).length;
+
+            await assert.rejects(
+                update.update('update-acme', {
+                    expected_version: 1,
+                    // `shadow` without `observation.consent` ⇒ `normalizeJevProfile` rejects it.
+                    profile: { recipe: 'lite', integration: { jev: { mode: 'shadow' } } },
+                    actor,
+                }),
+                // W-JEV-9b — the code is the JEV-specific one, shared with the client.
+                (error: any) => error.code === 'PROFILE_JEV_NEEDS_CONSENT' && /observation consent/.test(String(error.detail))
+            );
+
+            const after = await store.getConsumer('update-acme');
+            assert.equal(after?.version, before?.version, 'version must not be bumped by a rejected save');
+            assert.equal(after?.status, 'ready', 'a rejected save must not drop the consumer to error');
+            assert.equal(after?.materializedHash, before?.materializedHash);
+            assert.equal((await store.listEvents('update-acme')).length, eventsBefore, 'no updated event');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('W-JEV-9a — response echoes the normalized profile, not the request body', async () => {
+        const { store, update, dir } = await fixture();
+        try {
+            const result = await update.update('update-acme', {
+                expected_version: 1,
+                // `consent` is omitted in the body; `normalizeJevProfile` fills it from observation.
+                profile: { recipe: 'lite', observation: { consent: true }, integration: { jev: { mode: 'shadow' } } },
+                actor,
+            });
+
+            const jev = (result.profile.integration as any)?.jev;
+            assert.equal(jev?.mode, 'shadow');
+            assert.equal(jev?.consent, true, 'echo must be the normalized profile (consent derived), not the body');
+            const file = JSON.parse(readFileSync(join(dir, '.harness', 'config.json'), 'utf8'));
+            assert.deepEqual(file.profile.integration.jev, jev, 'echo must match what was written');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     qcTest('SCN-06-1 · AC-06-1 — Update profile + version · tdd-qc', async () => {
         const sql = new (globalThis as any).Bun.SQL(dbUrl());
         const store = new BunSqlPlatformStore(sql);
@@ -179,6 +229,54 @@ describe('L4.1 — update profile + version', () => {
         } finally {
             await cleanup(sql, id);
             await sql.close();
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+// W-CFG-1 — GET returns the whole config.json as `profile`; a client that PUTs it back wrapped
+// it one deeper every save (`profile.profile…`), silently burying `observation`/`integration`
+// below the depth `config-snapshot` reads.
+describe('W-CFG-1 — a PUT must never nest `profile.profile`', () => {
+    test('rejects a payload whose profile is a generated envelope', async () => {
+        const { store, update, dir } = await fixture();
+        try {
+            const before = await store.getConsumer('update-acme');
+            // Exactly what GET hands back: envelope with id/root/hash/profile.
+            await assert.rejects(
+                update.update('update-acme', {
+                    expected_version: 1,
+                    profile: {
+                        id: 'update-acme', name: 'Update Acme', root: dir, sdlcRoot: 'sdlc',
+                        profile: { recipe: 'lite' }, zones: [], _generated: true, hash: 'x',
+                    },
+                    actor,
+                }),
+                (error: any) => error.code === 'PROFILE_INVALID' && /envelope|nested/i.test(String(error.detail)),
+            );
+            const after = await store.getConsumer('update-acme');
+            assert.equal(after?.version, before?.version, 'rejected payload must not bump the version');
+            const file = JSON.parse(readFileSync(join(dir, '.harness', 'config.json'), 'utf8'));
+            assert.equal(file.profile.profile, undefined, 'config stays one level deep');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('repeated saves keep exactly one `profile` level', async () => {
+        const { update, dir } = await fixture();
+        try {
+            for (const version of [1, 2, 3]) {
+                await update.update('update-acme', {
+                    expected_version: version,
+                    profile: { recipe: 'lite', observation: { consent: true } },
+                    actor,
+                });
+            }
+            const file = JSON.parse(readFileSync(join(dir, '.harness', 'config.json'), 'utf8'));
+            assert.equal(file.profile.observation.consent, true);
+            assert.equal(file.profile.profile, undefined);
+        } finally {
             rmSync(dir, { recursive: true, force: true });
         }
     });
