@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, signal } from '@an
 import { SectionHintComponent } from '../../../../../shared/section-hint.component.js';
 import { hintCost, hintEffectiveness, hintGate, hintVerdict } from '../request-detail.hints.js';
 import { VerdictGuideComponent } from './verdict-guide.component.js';
-import { parseJevReason } from '../request-detail.selectors.js';
+import { parseJevReason, splitProofGaps } from '../request-detail.selectors.js';
 import {
     relativeTime,
     writeGateActorOf,
@@ -50,6 +50,8 @@ export class ExecutiveDiagnosticsComponent {
     readonly hintEffectiveness = hintEffectiveness;
     readonly hintCost = hintCost;
     readonly jevReason = computed(() => parseJevReason(this.jev()?.reason));
+    /** Proof checks vs extra judgment findings — the split the ledger must show (`20.request-detail.md:159`). */
+    readonly proofSplit = computed(() => splitProofGaps(this.verdict()?.gaps ?? []));
     readonly llmCallCount = input<number>(0);
     readonly toolCount = input<number>(0);
     readonly fileCount = input<number>(0);
@@ -142,12 +144,6 @@ export class ExecutiveDiagnosticsComponent {
         return !t || t === '—' || t === 'not captured' || t === 'not reported' || t === 'model not captured';
     }
 
-    /** Fingerprint is evidence of what the host actually read; absence must say so, not be blank. */
-    preflightFingerprint(preflight: HostPreflightSignal | null | undefined): string {
-        const fingerprint = typeof preflight?.fingerprint === 'string' ? preflight.fingerprint.trim() : '';
-        return fingerprint || 'fingerprint not captured';
-    }
-
     yesNo(value: boolean | null | undefined): string {
         if (value === true) return 'yes';
         if (value === false) return 'no';
@@ -157,6 +153,12 @@ export class ExecutiveDiagnosticsComponent {
     preflightLabel(p: HostPreflightSignal | null | undefined): string {
         if (!p) return 'not reported';
         return p.state || 'not captured';
+    }
+
+    /** Fingerprint is evidence of what the host actually read; absence must say so, not be blank. */
+    preflightFingerprint(preflight: HostPreflightSignal | null | undefined): string {
+        const fingerprint = typeof preflight?.fingerprint === 'string' ? preflight.fingerprint.trim() : '';
+        return fingerprint || 'fingerprint not captured';
     }
 
     reconLabel(r: HostReconCall[] | null | undefined): string {

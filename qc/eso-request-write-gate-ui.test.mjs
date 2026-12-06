@@ -16,7 +16,7 @@ const ORDER = [
     'request-detail.models.ts',
     'request-detail.selectors.ts',
     'components/request-hero.component.ts',
-    'components/glance-cards.component.ts',
+    'components/executive-diagnostics.component.ts',
     'components/pipeline-stepper.component.ts',
     'components/pipeline-flow.component.ts',
     'components/waterfall-panel.component.ts',

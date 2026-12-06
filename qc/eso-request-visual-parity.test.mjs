@@ -29,7 +29,7 @@ const ORDER = [
     'request-detail.models.ts',
     'request-detail.selectors.ts',
     'components/request-hero.component.ts',
-    'components/glance-cards.component.ts',
+    'components/executive-diagnostics.component.ts',
     'components/pipeline-stepper.component.ts',
     'components/pipeline-flow.component.ts',
     'components/waterfall-panel.component.ts',
@@ -40,17 +40,27 @@ const ORDER = [
     'request-detail.page.ts',
 ];
 const readPageFolder = () => {
-    const root = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.ts'));
-    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.ts')).map((file) => `components/${file}`);
-    return [...root, ...components, '../request-detail.page.ts']
-        .sort((a, b) => (ORDER.indexOf(a) + 1 || ORDER.length + 1) - (ORDER.indexOf(b) + 1 || ORDER.length + 1) || a.localeCompare(b))
-        .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
-        .join('\n');
+    // Read each component as ONE unit (ts + html + scss) and keep the page template with it:
+    // several assertions slice PAGE between `selector:` markers, which only works if a
+    // component's markup follows its class.
+    const bases = new Set();
+    for (const entry of readdirSync(PAGE_DIR)) bases.add(entry.replace(/\.(ts|html|scss)$/, ''));
+    for (const entry of readdirSync(new URL('components/', PAGE_DIR))) bases.add(`components/${entry.replace(/\.(ts|html|scss)$/, '')}`);
+    const files = [...bases]
+        .sort((a, b) => (ORDER.indexOf(`${a}.ts`) + 1 || ORDER.length + 1) - (ORDER.indexOf(`${b}.ts`) + 1 || ORDER.length + 1) || a.localeCompare(b))
+        .flatMap((base) => ['ts', 'html', 'scss'].map((ext) => {
+            try { return readFileSync(new URL(`${base}.${ext}`, PAGE_DIR), 'utf8'); } catch { return ''; }
+        }));
+    files.push(readFileSync(new URL('../request-detail.page.ts', PAGE_DIR), 'utf8'));
+    files.push(readFileSync(new URL('../request-detail.page.html', PAGE_DIR), 'utf8'));
+    return files.join('\n');
 };
-const stylesOf = (source) => [...source.matchAll(/styles:\s*\[`([\s\S]*?)`\]/g)].map((match) => match[1]).join('\n');
-
 const PAGE = readPageFolder();
-const STYLES = stylesOf(PAGE);
+const STYLES = [readFileSync(new URL('../request-detail.page.scss', PAGE_DIR), 'utf8')]
+    .concat(readdirSync(PAGE_DIR).filter((f) => f.endsWith('.scss')).map((f) => readFileSync(new URL(f, PAGE_DIR), 'utf8')))
+    .concat(readdirSync(new URL('components/', PAGE_DIR)).filter((f) => f.endsWith('.scss')).map((f) => readFileSync(new URL(`components/${f}`, PAGE_DIR), 'utf8')))
+    .join('\n');
+const PAGE_HTML = readFileSync(new URL('../request-detail.page.html', PAGE_DIR), 'utf8');
 
 /** Mandatory strings the existing qc suites (and the operator) assert verbatim. */
 const MANDATORY_STRINGS = [
@@ -87,10 +97,11 @@ test('layout markers render in the professional order: header → effectiveness 
     assert.ok(tabs > 0, 'drill tabs marker');
     assert.ok(pageHero > 0 && pageEffectiveness > pageHero, '5-Axis Evidence Effectiveness panel sits below hero');
     assert.ok(pageTabPanel > tabs, 'role="tabpanel" wraps the active drill tab content');
-    assert.ok(header < glance, 'header renders before the at-a-glance row');
-    assert.ok(glance < stepper, 'at-a-glance row renders before the stepper');
-    assert.ok(stepper < endflow, 'stepper renders before the E2E flow');
-    assert.ok(endflow < tabs, 'drill tabs follow the E2E flow');
+    // Render order lives in the page template, not in how the folder happens to sort.
+    const order = ['<eso-request-hero', '<eso-evidence-effectiveness', '<eso-pipeline-stepper', '<eso-pipeline-flow', '<eso-executive-diagnostics', 'class="tabs drill-tabs"']
+        .map((marker) => PAGE_HTML.indexOf(marker));
+    assert.ok(order.every((at) => at >= 0), 'every panel is mounted in the page template');
+    assert.deepEqual([...order].sort((a, b) => a - b), order, 'panels render hero → effectiveness → stepper → flow → executive cards → tabs');
     assert.equal(PAGE.indexOf('<main class="detail-page">'), -1, 'shell owns main; page root stays a div');
     // The old standalone metadata card is gone: identity folds into the header.
     assert.equal(PAGE.includes('Request metadata'), false, 'no separate Request metadata card');
@@ -243,10 +254,11 @@ test('drill tabs are full width, icon + label + count, and keep the five tabs', 
 });
 
 test('waterfall keeps the legacy rail only when data exists, plus dense event pills', () => {
-    const pane = PAGE.slice(
-        PAGE.indexOf("selector: 'eso-waterfall-panel'"),
-        PAGE.indexOf("selector: 'eso-graph-panel'"),
-    );
+    // The waterfall pane is its own component; slice the folder was a shortcut that only worked
+    // while every file was .ts and sorted that way.
+    const pane = ['ts', 'html', 'scss']
+        .map((ext) => readFileSync(new URL(`components/waterfall-panel.component.${ext}`, PAGE_DIR), 'utf8'))
+        .join('\n');
     assert.match(pane, /class="panel waterfall"/);
     assert.match(pane, /class="wf-summary"/);
     for (const chip of ['Files', 'Tool calls', 'LLM calls']) {

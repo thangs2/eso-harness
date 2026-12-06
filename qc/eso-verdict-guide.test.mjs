@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const GUIDE = readFileSync(new URL('../eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/verdict-guide.component.ts', import.meta.url), 'utf8');
-const GLANCE = readFileSync(new URL('../eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/glance-cards.component.ts', import.meta.url), 'utf8');
+const bundle = (base) => ['ts', 'html', 'scss'].map((ext) => {
+    try { return readFileSync(new URL(`../eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/${base}.${ext}`, import.meta.url), 'utf8'); } catch { return ''; }
+}).join('\n');
+const GUIDE = bundle('verdict-guide.component');
+const GLANCE = bundle('executive-diagnostics.component');
 
 test('verdict guide is a modal dialog with all ten explainer sections', () => {
   assert.match(GUIDE, /<dialog #dialog class="[^"]*\bguide\b/);
@@ -34,5 +37,5 @@ test('guide explains all four levels and the JEV/scope/receipt relationships', (
 test('card exposes the guide and passes the current verdict', () => {
   assert.match(GLANCE, /<eso-verdict-guide #guide \[verdict\]="verdict\(\)" \/>/);
   assert.match(GLANCE, /guide\.open\(\)/);
-  assert.match(GLANCE, />Full explanation<\/button>/);
+  assert.match(GLANCE, />Verdict Guide<\/button>/);
 });

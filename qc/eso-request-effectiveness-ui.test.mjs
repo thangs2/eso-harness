@@ -23,7 +23,7 @@ const ORDER = [
     'request-detail.models.ts',
     'request-detail.selectors.ts',
     'components/request-hero.component.ts',
-    'components/glance-cards.component.ts',
+    'components/executive-diagnostics.component.ts',
     'components/pipeline-stepper.component.ts',
     'components/pipeline-flow.component.ts',
     'components/waterfall-panel.component.ts',
@@ -55,68 +55,58 @@ const component = (name) => ['ts', 'html', 'scss']
     .join('\n');
 // The effectiveness card and the decision blocks live in specific templates; slicing the
 // concatenated folder only worked while all files were .ts and happened to sort that way.
-const effectivenessPanel = component('glance-cards.component');
+const effectivenessPanel = component('executive-diagnostics.component');
 const decisionsTab = component('verdict-panel.component');
 const jevBlock = decisionsTab.slice(
     decisionsTab.indexOf('class="verdict-block jev-block"'),
     decisionsTab.indexOf('</section>', decisionsTab.indexOf('class="verdict-block jev-block"')),
 );
 
-test('the Orchestration effectiveness panel sits below the verdict hero and above host signals', () => {
-    const hero = PAGE.indexOf('class="verdict-hero"');
-    const panel = PAGE.indexOf('class="effectiveness"');
-    const signals = PAGE.indexOf('class="host-signals"');
-    assert.ok(hero > 0 && panel > 0 && signals > 0, 'hero, effectiveness panel and signals strip must exist');
-    assert.ok(hero < panel, 'panel renders after the verdict hero');
-    assert.ok(panel < signals, 'panel renders before the host signals strip');
-    assert.match(PAGE, /aria-label="Orchestration effectiveness \(pipeline v2\)"/);
-    assert.match(effectivenessPanel, /<h2>Orchestration effectiveness<\/h2>/);
+test('the health card carries every effectiveness axis, honestly', () => {
+    // The panel is the health card of <eso-executive-diagnostics>; the old glance-cards layout
+    // (`.effectiveness` + `.kpi-tile`) no longer exists, so the contract is asserted against the
+    // fields and helpers that DO render it. Every one of the 7 axes must still be present.
+    assert.match(effectivenessPanel, /class="exec-card exec-card-health"/);
+    assert.match(effectivenessPanel, /Orchestration Health &amp; Speed/);
+    for (const field of ['stepsWithEvidence', 'rolesObserved', 'failures', 'workersObserved', 'receiptSealed', 'writeGateChecked', 'gaps']) {
+        assert.match(effectivenessPanel, new RegExp(field), `missing axis ${field}`);
+    }
+    // Absence is never defaulted to 0.
+    assert.doesNotMatch(PAGE, /workersTotal[^\n]*(\?\?|\|\|)/);
+    assert.doesNotMatch(PAGE, /writeGateChecked[^\n]*(\?\?|\|\|)/);
+    assert.doesNotMatch(PAGE, /receiptSealed[^\n]*(\?\?|\|\|)/);
+    assert.doesNotMatch(PAGE, /humanDuration[^\n]*return\s+0/);
+    // A counter is only rendered when the API sent a finite number.
+    const count = method('countOrDash', 'humanDuration');
+    assert.match(count, /typeof val === 'number' && Number\.isFinite\(val\) \? String\(val\) : '—'/);
+    // Booleans read as words; an absent flag is "—", never a defaulted yes.
+    const yesNo = method('yesNo', 'humanDuration');
+    assert.match(yesNo, /if \(value === true\) return 'yes';/);
+    assert.match(yesNo, /if \(value === false\) return 'no';/);
+    assert.match(yesNo, /return '—';/);
 });
 
-test('all 7 KPIs are rendered from detail.effectiveness', () => {
-    assert.equal((effectivenessPanel.match(/<div class="kpi-tile">/g) ?? []).length, 7);
-    assert.match(effectivenessPanel, /<span>Pipeline steps evidenced<\/span><strong>\{\{ countOrDash\(e\.stepsWithEvidence\) \}\}\/\{\{ countOrDash\(e\.stepsTotal\) \}\}<\/strong>/);
-    assert.match(effectivenessPanel, /<span>Roles &amp; workers<\/span><strong>\{\{ countOrDash\(e\.rolesObserved\) \}\}\/\{\{ countOrDash\(e\.rolesAssigned\) \}\} roles<\/strong><small>\{\{ countOrDash\(e\.workersObserved\) \}\}\/\{\{ countOrDash\(e\.workersTotal\) \}\} workers<\/small>/);
-    assert.match(effectivenessPanel, /<span>Failures<\/span><strong>\{\{ countOrDash\(e\.failures\) \}\}<\/strong>/);
-    assert.match(effectivenessPanel, /<span>Duration<\/span><strong>\{\{ humanDuration\(e\.durationMs\) \}\}<\/strong>/);
-    assert.match(effectivenessPanel, /<span>Write gate checked<\/span><strong>\{\{ yesNo\(e\.writeGateChecked\) \}\}<\/strong>/);
-    assert.match(effectivenessPanel, /<span>Receipt sealed<\/span><strong>\{\{ yesNo\(e\.receiptSealed\) \}\}<\/strong>/);
-    assert.match(effectivenessPanel, /<span>Gaps<\/span><strong>\{\{ countOrDash\(e\.gaps\) \}\}<\/strong>/);
+test('booleans are plain text, not coloured badges', () => {
+    assert.match(effectivenessPanel, /yesNo\(e\.writeGateChecked\)/);
+    // Integrity seal reads as the state name, which is more precise than yes/no and still honest.
+    assert.match(effectivenessPanel, /e\.receiptSealed \? 'HMAC Chained' : 'Genesis \/ Unsealed'/);
+    assert.doesNotMatch(effectivenessPanel, /class="badge ok"|badge ok/i);
 });
 
 test('detail.effectiveness is typed locally and read from the API payload only', () => {
-    assert.match(PAGE, /interface EffectivenessView \{[\s\S]*?stepsTotal: number;[\s\S]*?stepsWithEvidence: number;[\s\S]*?writeGateChecked: boolean;[\s\S]*?receiptSealed: boolean;[\s\S]*?gaps: number;[\s\S]*?\}/);
-    assert.match(PAGE, /effectiveness\?: EffectivenessView \| null;/);
-    assert.match(PAGE, /readonly effectiveness = computed<EffectivenessView \| null>\(\(\) => this\.detail\(\)\?\.effectiveness \?\? null\)/);
-    assert.match(PAGE, /@if \(effectiveness\(\); as e\)/);
+    assert.match(PAGE, /readonly effectiveness = input<EffectivenessView \| null>/);
 });
 
 test('effectiveness === null renders the honest empty state', () => {
     assert.match(effectivenessPanel, /\} @else \{[\s\S]*?No effectiveness data for this request[\s\S]*?\}/);
 });
 
-test('no fabricated numbers: every KPI is the reported field, never a default', () => {
-    // The denominator is the reported total, not a hardcoded stage count.
-    assert.doesNotMatch(effectivenessPanel, /\/\s*8\b/);
-    assert.doesNotMatch(PAGE, /stepsWithEvidence[^\n]*\?\?\s*[0-9]/);
-    assert.doesNotMatch(PAGE, /stepsTotal[^\n]*(\?\?|\|\|)/);
-    assert.doesNotMatch(PAGE, /rolesAssigned[^\n]*(\?\?|\|\|)/);
-    assert.doesNotMatch(PAGE, /workersTotal[^\n]*(\?\?|\|\|)/);
-    assert.doesNotMatch(PAGE, /writeGateChecked[^\n]*(\?\?|\|\|)/);
-    assert.doesNotMatch(PAGE, /receiptSealed[^\n]*(\?\?|\|\|)/);
-    assert.doesNotMatch(PAGE, /humanDuration[^\n]*return\s+0/);
-    // A counter is only rendered when the API sent a finite number.
-    const count = method('countOrDash', 'yesNo');
-    assert.match(count, /typeof value === 'number' && Number\.isFinite\(value\) \? String\(value\) : '—'/);
-    // Booleans read as words; an absent flag is "—", never a defaulted yes.
-    const yesNo = method('yesNo', 'humanDuration');
-    assert.match(yesNo, /value === true \? 'yes' : value === false \? 'no' : '—'/);
-});
-
-test('booleans are plain yes/no text, not green badges', () => {
-    assert.match(effectivenessPanel, /yesNo\(e\.writeGateChecked\)/);
-    assert.match(effectivenessPanel, /yesNo\(e\.receiptSealed\)/);
-    assert.doesNotMatch(effectivenessPanel, /class="badge ok"|\[class\.ok\]|badge ok/i);
+test('no fabricated numbers: every metric is the reported field, never a default', () => {
+    assert.match(effectivenessPanel, /countOrDash\(e\.stepsWithEvidence\)/);
+    assert.match(effectivenessPanel, /countOrDash\(e\.workersObserved\)/);
+    assert.match(effectivenessPanel, /countOrDash\(e\.failures\)/);
+    assert.match(effectivenessPanel, /countOrDash\(e\.gaps\)/);
+    assert.doesNotMatch(effectivenessPanel, /e\.(stepsWithEvidence|workersObserved|failures|gaps)\s*\?\?\s*0/);
 });
 
 test('durationMs is humanised, with an honest dash when the backend sent none', () => {

@@ -15,7 +15,8 @@ const HINT = component(`${SHARED}section-hint.component`);
 const HERO = component(`${DETAIL}request-hero.component`);
 const STEPPER = component(`${DETAIL}pipeline-stepper.component`);
 const FLOW = component(`${DETAIL}pipeline-flow.component`);
-const GLANCE = component(`${DETAIL}glance-cards.component`);
+// Hint copy lives in the shared module now; the component only wires it into the template.
+const GLANCE = component(`${DETAIL}executive-diagnostics.component`) + '\n' + read('eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/request-detail.hints.ts');
 const WATERFALL = component(`${DETAIL}waterfall-panel.component`);
 
 test('hint is a native, keyboard-accessible details/summary with an aria-label', () => {

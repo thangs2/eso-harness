@@ -84,6 +84,11 @@
                             <span class="ledger-desc">Additional judgment findings recorded</span>
                         </div>
                     }
+                    <div class="ledger-item split">
+                        <span class="ledger-tag">Proofs</span>
+                        <span class="ledger-val">{{ proofSplit().proofsPresent }} / 4</span>
+                        <span class="ledger-desc">trace proofs present · {{ proofSplit().extraCount }} judgment gap(s)</span>
+                    </div>
                     <div class="ledger-item final">
                         <span class="ledger-tag">Net</span>
                         <span class="ledger-val">{{ v.score }}</span>

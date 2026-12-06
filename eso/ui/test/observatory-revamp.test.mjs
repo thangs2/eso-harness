@@ -10,7 +10,7 @@ import {
     dedupeGaps,
     extractReceiptSources,
 } from '../apps/control-plane/src/app/features/observatory/pages/request-detail/evidence-effectiveness.selectors.ts';
-import { toPostTurnGaps, parseJevReason } from '../apps/control-plane/src/app/features/observatory/pages/request-detail/request-detail.selectors.ts';
+import { toPostTurnGaps, parseJevReason, splitProofGaps } from '../apps/control-plane/src/app/features/observatory/pages/request-detail/request-detail.selectors.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OBS_DIR = path.resolve(HERE, '../apps/control-plane/src/app/features/observatory');
@@ -26,7 +26,8 @@ const DETAIL_PAGE_SRC = readBundle(path.join(OBS_DIR, 'pages/request-detail.page
 const MASTER_PAGE_SRC = readBundle(path.join(OBS_DIR, 'pages/observatory.page.ts'));
 const VERDICT_PANEL_SRC = readBundle(path.join(OBS_DIR, 'pages/request-detail/components/verdict-panel.component.ts'));
 const EE_PANEL_SRC = readBundle(path.join(OBS_DIR, 'pages/request-detail/components/evidence-effectiveness-panel.component.ts'));
-const GLANCE_CARDS_SRC = readBundle(path.join(OBS_DIR, 'pages/request-detail/components/glance-cards.component.ts'));
+const EXEC_CARDS_SRC = readBundle(path.join(OBS_DIR, 'pages/request-detail/components/executive-diagnostics.component.ts'));
+const SELECTORS_SRC = fs.readFileSync(path.join(OBS_DIR, 'pages/request-detail/request-detail.selectors.ts'), 'utf8');
 const GLOBAL_STYLES_SRC = fs.readFileSync(path.resolve(HERE, '../src/styles.css'), 'utf8');
 const ROUTES_SRC = fs.readFileSync(
     path.resolve(HERE, '../apps/control-plane/src/app/routes.ts'),
@@ -146,7 +147,7 @@ test('Canonical Observatory Detail integrates 5-Axis Evidence Effectiveness, Rec
         'pages/request-detail/components/request-hero.component.ts',
         'pages/request-detail/components/pipeline-stepper.component.ts',
         'pages/request-detail/components/pipeline-flow.component.ts',
-        'pages/request-detail/components/glance-cards.component.ts',
+        'pages/request-detail/components/executive-diagnostics.component.ts',
         'pages/request-detail/components/waterfall-panel.component.ts',
         'pages/request-detail/components/graph-panel.component.ts',
         'pages/request-detail/components/verdict-panel.component.ts',
@@ -456,9 +457,11 @@ test('Layout overflow guards: VerdictPanel Q5/Q6, EvidenceEffectivenessPanel gri
     assert.match(GLOBAL_STYLES_SRC, /\.eso-sheet\[open\]\s*\{\s*animation/, 'open transition is gated on reduced-motion');
     assert.doesNotMatch(EE_PANEL_SRC, /MatBottomSheet|@angular\/material\/bottom-sheet/, 'no new bottom-sheet dependency');
 
-    assert.match(GLANCE_CARDS_SRC, /CORE_PROOF_CODES/);
-    assert.match(GLANCE_CARDS_SRC, /v\.gaps\.slice\(0,\s*5\)/);
-    assert.match(GLANCE_CARDS_SRC, /trace proofs missing/);
+    // The proof split moved to a pure selector so it is unit-tested; the card renders its result.
+    assert.match(SELECTORS_SRC, /CORE_PROOF_CODES/);
+    assert.match(EXEC_CARDS_SRC, /proofSplit\(\)/);
+    assert.match(EXEC_CARDS_SRC, /v\.gaps\.slice\(0,\s*4\)/);
+    assert.match(SELECTORS_SRC, /proofsPresent/);
 
     assert.match(DETAIL_PAGE_SRC, /combineLatest/);
     assert.match(DETAIL_PAGE_SRC, /role="tabpanel"/);
@@ -544,4 +547,18 @@ test('parseJevReason — reads recon, risk and the advisory flag, tolerates lega
     assert.deepEqual(parseJevReason(null), { recon: '', risk: null, advisory: false });
     // Integer risk and a tool name with digits/underscores must both parse.
     assert.deepEqual(parseJevReason('recon=browser_e2e2 · risk=1'), { recon: 'browser_e2e2', risk: 1, advisory: false });
+});
+
+// The ledger separates the four trace proofs from extra judgment findings; conflating them makes
+// a policy finding look like a missing proof (doc: 20.request-detail.md §Deduction).
+test('splitProofGaps — four trace proofs vs extra judgment findings', () => {
+    const all = splitProofGaps([]);
+    assert.deepEqual(all, { coreMissing: 0, extraCount: 0, proofsPresent: 4 });
+    const one = splitProofGaps([{ code: 'ACTOR_MISSING' }]);
+    assert.deepEqual(one, { coreMissing: 1, extraCount: 0, proofsPresent: 3 });
+    // Duplicate codes count once: the same proof missing twice is still one missing proof.
+    const dup = splitProofGaps([{ code: 'actor_missing' }, { code: 'ACTOR_MISSING' }]);
+    assert.deepEqual(dup, { coreMissing: 1, extraCount: 0, proofsPresent: 3 });
+    const mixed = splitProofGaps([{ code: 'ACTION_MISSING' }, { code: 'BR-15' }, { code: 'BR-18' }]);
+    assert.deepEqual(mixed, { coreMissing: 1, extraCount: 2, proofsPresent: 3 });
 });

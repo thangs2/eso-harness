@@ -171,3 +171,25 @@ export function parseJevReason(reason: string | null | undefined): {
     const risk = riskMatch ? Number(riskMatch[1]) : null;
     return { recon, risk, advisory: text.includes('advisory, not blocking') };
 }
+
+/** The four trace proof checks the backend names: a turn missing one cannot be `allow`. */
+export const PROOF_TOTAL = 4;
+const CORE_PROOF_CODES = new Set(['HOST_SILENT', 'EVIDENCE_MISSING', 'ACTOR_MISSING', 'ACTION_MISSING']);
+
+/** Both halves of the deduction ledger: proof checks vs extra judgment findings. */
+export function splitProofGaps(gaps: ReadonlyArray<{ code?: string }>): {
+    coreMissing: number;
+    extraCount: number;
+    proofsPresent: number;
+} {
+    const codes = new Set(
+        gaps
+            .map((gap) => (gap.code || '').trim().toUpperCase())
+            .filter((code) => CORE_PROOF_CODES.has(code)),
+    );
+    return {
+        coreMissing: codes.size,
+        extraCount: gaps.length - gaps.filter((gap) => CORE_PROOF_CODES.has((gap.code || '').trim().toUpperCase())).length,
+        proofsPresent: Math.max(0, PROOF_TOTAL - codes.size),
+    };
+}

@@ -20,7 +20,7 @@ const ORDER = [
     'request-detail.models.ts',
     'request-detail.selectors.ts',
     'components/request-hero.component.ts',
-    'components/glance-cards.component.ts',
+    'components/executive-diagnostics.component.ts',
     'components/pipeline-stepper.component.ts',
     'components/pipeline-flow.component.ts',
     'components/waterfall-panel.component.ts',
@@ -79,19 +79,20 @@ test('each signal tile renders the reported value through its label method', () 
 
 test('a missing sub-field is "not captured", never a substitute value', () => {
     const preflight = method('preflightLabel', 'preflightFingerprint');
-    assert.match(preflight, /return state \|\| 'not captured';/);
+    assert.match(preflight, /if \(!p\) return 'not reported';/);
+    assert.match(preflight, /return p\.state \|\| 'not captured';/);
     const fingerprint = method('preflightFingerprint', 'reconLabel');
     assert.match(fingerprint, /return fingerprint \|\| 'fingerprint not captured';/);
     const recon = method('reconLabel', 'brainTierLabel');
-    assert.match(recon, /if \(!recon \|\| !recon\.length\) return 'not captured';/);
+    assert.match(recon, /if \(!r \|\| !r\.length\) return 'not reported';/);
     // calls are summed per adapter from reported rows only
-    assert.match(recon, /return recon\.map\(\(call\) => `\$\{call\.adapter\} \$\{call\.calls\}`\)\.join\(' · '\);/);
+    assert.match(recon, /\$\{r\.length\} adapter\(s\) called/);
     const brain = method('brainTierLabel', 'distillLabel');
-    assert.match(brain, /return value \|\| 'not captured';/);
+    assert.match(brain, /return t \|\| 'not reported';/);
     const distill = method('distillLabel', 'copySpecPath');
-    assert.match(distill, /if \(!distill\) return 'not captured';/);
-    assert.match(distill, /distill\.memorySaved \? 'memory saved' : 'memory not saved'/);
-    assert.match(distill, /typeof distill\.lessons === 'number'/);
+    assert.match(distill, /if \(!d\) return 'not reported';/);
+    assert.match(distill, /if \(d\.memorySaved\) return `Saved \(\$\{d\.lessons \?\? 0\} lessons\)`;/);
+    assert.match(distill, /return 'not saved';/);
 });
 
 test('no host value is invented: no default state or tier fallback in the page', () => {
