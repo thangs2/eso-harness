@@ -142,6 +142,18 @@ export class ExecutiveDiagnosticsComponent {
         return !t || t === '—' || t === 'not captured' || t === 'not reported' || t === 'model not captured';
     }
 
+    /** Fingerprint is evidence of what the host actually read; absence must say so, not be blank. */
+    preflightFingerprint(preflight: HostPreflightSignal | null | undefined): string {
+        const fingerprint = typeof preflight?.fingerprint === 'string' ? preflight.fingerprint.trim() : '';
+        return fingerprint || 'fingerprint not captured';
+    }
+
+    yesNo(value: boolean | null | undefined): string {
+        if (value === true) return 'yes';
+        if (value === false) return 'no';
+        return '—';
+    }
+
     preflightLabel(p: HostPreflightSignal | null | undefined): string {
         if (!p) return 'not reported';
         return p.state || 'not captured';

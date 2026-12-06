@@ -162,6 +162,16 @@
                         <strong class="tile-val" [class.ok]="e.receiptSealed">{{ e.receiptSealed ? 'HMAC Chained' : 'Genesis / Unsealed' }}</strong>
                         <span class="tile-sub">Cryptographic chain</span>
                     </div>
+                    <div class="exec-tile">
+                        <span class="tile-label">Write Gate Checked</span>
+                        <strong class="tile-val">{{ yesNo(e.writeGateChecked) }}</strong>
+                        <span class="tile-sub">Scope decision recorded</span>
+                    </div>
+                    <div class="exec-tile">
+                        <span class="tile-label">Gaps</span>
+                        <strong class="tile-val">{{ countOrDash(e.gaps) }}</strong>
+                        <span class="tile-sub">Unproven checks</span>
+                    </div>
                 </div>
 
                 <!-- Authentic Host Signals Strip -->
@@ -172,6 +182,7 @@
                             <div class="signal-compact-item">
                                 <span class="sig-key">Preflight</span>
                                 <span class="sig-val">{{ preflightLabel(s.preflight) }}</span>
+                                <span class="sig-sub">{{ preflightFingerprint(s.preflight) }}</span>
                             </div>
                             <div class="signal-compact-item">
                                 <span class="sig-key">Recon</span>
@@ -187,9 +198,11 @@
                             </div>
                         </div>
                     </div>
+                } @else {
+                    <p class="host-signals-missing" title="No host signal was reported for this turn">Host signals: not reported</p>
                 }
             } @else {
-                <p class="empty-hint">No effectiveness telemetry recorded for this request.</p>
+                <p class="empty-hint">No effectiveness data for this request</p>
             }
         </section>
 
