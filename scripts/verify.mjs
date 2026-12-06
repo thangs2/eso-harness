@@ -11,9 +11,15 @@
  *   node scripts/verify.mjs --load
  *   node scripts/verify.mjs --stress
  *   node scripts/verify.mjs --e2e-consumers
+ *   node scripts/verify.mjs --qc
+ *
+ * `--qc` runs the `qc/` suite. Ten files need Bun + Postgres (they import `Bun.SQL`); running them
+ * under `node --test` reports 40 phantom failures ("Bun is not defined"). The runner detects the
+ * Bun-only files from their source and either runs them with `bun test` (when ESO_TEST_DB_URL is
+ * set) or says why they were skipped — it never runs them under node.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,8 +30,9 @@ const coverage = args.has('--coverage');
 const load = args.has('--load');
 const e2e = args.has('--e2e-consumers');
 const stress = args.has('--stress');
+const qc = args.has('--qc');
 const skipTests = args.has('--fast');
-const runTests = !skipTests && (full || (!load && !e2e && !stress));
+const runTests = !skipTests && !qc && (full || (!load && !e2e && !stress));
 
 function run(label, command, commandArgs, cwd = root, env = process.env) {
     process.stdout.write(`\n== ${label}\n$ ${command} ${commandArgs.join(' ')}\n`);
@@ -64,6 +71,29 @@ if (runTests) {
     run('ui typecheck', 'bun', ['run', 'typecheck'], ui);
     run('ui tests', 'bun', ['run', 'test'], ui);
     run('ui build', 'bun', ['run', 'build:ng'], ui);
+}
+
+if (qc) {
+    const qcDir = join(root, 'qc');
+    const files = readdirSync(qcDir).filter((file) => file.endsWith('.test.mjs')).sort();
+    const needsBun = (file) =>
+        /\bBun\.SQL\b|test-pg-db|from 'bun:test'/.test(readFileSync(join(qcDir, file), 'utf8'));
+    const bunFiles = files.filter(needsBun).map((file) => join('qc', file));
+    const nodeFiles = files.filter((file) => !needsBun(file)).map((file) => join('qc', file));
+
+    run('qc (node)', 'node', ['--test', ...nodeFiles]);
+
+    if (bunFiles.length) {
+        if (process.env.ESO_TEST_DB_URL) {
+            run('qc (bun + Postgres)', 'bun', ['test', ...bunFiles]);
+        } else {
+            process.stdout.write(
+                `\nSKIP qc (bun + Postgres): ${bunFiles.length} files need ESO_TEST_DB_URL\n` +
+                `     ${bunFiles.map((file) => file.replace('qc/', '')).join(', ')}\n` +
+                '     These are Bun.SQL tests; running them under node would report phantom failures.\n',
+            );
+        }
+    }
 }
 
 process.stdout.write('\nverify PASS\n');
