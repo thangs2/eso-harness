@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import type { ReceiptEvidenceSourceDto } from '../../../../../../../../../libs/api-client/types.js';
 import type { ExplicitUnknownItem } from '../evidence-effectiveness.selectors.js';
+import { parseJevReason } from '../request-detail.selectors.js';
 import {
     NEXT_STEP,
     relativeTime,
@@ -42,6 +43,14 @@ export class VerdictPanelComponent {
     readonly checks = input<RequestCheckView[]>([]);
     readonly stages = input<RequestDetailDto['pipeline']>([]);
     readonly actionEvents = input<ActionEventView[]>([]);
+
+    /**
+     * `evidence.jev.reason` is the only free-text field the host may report, so the recon hint and
+     * the advisory risk score ride inside it (`· recon=<tool> · risk=<p>`). The UI used to show
+     * none of it, which meant the operator could not see which tool System 1 picked nor how risky
+     * it judged the action. Parsed here rather than in the template so the logic is testable.
+     */
+    readonly jevReason = computed(() => parseJevReason(this.jev()?.reason));
 
     readonly postGaps = computed<UnifiedGapItem[]>(() => toPostTurnGaps(this.verdict()?.gaps ?? []));
     readonly groupedGapCodes = computed<Array<{ code: string; count: number; title: string }>>(() => {

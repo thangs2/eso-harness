@@ -148,6 +148,12 @@ test('a band mismatch is named with reported and expected band', () => {
 test('the JEV block does not duplicate the decision-jev stage details', () => {
     // Stage details are rendered by the shared stepper; the decisions tab reads `detail.jev` only.
     assert.doesNotMatch(jevBlock, /details|systemStages|stage\.details/);
-    assert.doesNotMatch(jevBlock, /j\.reason|j\.decision\b|j\.consent|j\.at\b/);
+    // Still no duplication of fields the stepper/other panels own (`consent`, `at`), but the JEV
+    // block DOES have to surface `decision` and the parsed `reason` — the doc requires both
+    // (`20.request-detail.md` §JEV: `mode · label · band · confidence · decision`) and without
+    // them the operator cannot see recon/risk that the host recorded.
+    assert.doesNotMatch(jevBlock, /j\.consent|j\.at\b/);
+    assert.match(jevBlock, /j\.decision/);
+    assert.match(jevBlock, /jevReason\(\)/);
     assert.equal((decisionsTab.match(/class="jev-line"/g) ?? []).length, 1);
 });

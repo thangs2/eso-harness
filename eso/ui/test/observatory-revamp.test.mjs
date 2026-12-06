@@ -10,7 +10,7 @@ import {
     dedupeGaps,
     extractReceiptSources,
 } from '../apps/control-plane/src/app/features/observatory/pages/request-detail/evidence-effectiveness.selectors.ts';
-import { toPostTurnGaps } from '../apps/control-plane/src/app/features/observatory/pages/request-detail/request-detail.selectors.ts';
+import { toPostTurnGaps, parseJevReason } from '../apps/control-plane/src/app/features/observatory/pages/request-detail/request-detail.selectors.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OBS_DIR = path.resolve(HERE, '../apps/control-plane/src/app/features/observatory');
@@ -528,4 +528,20 @@ test('Modals share one sheet primitive: no component re-declares its own mobile 
     }
     // The old duplicated full-screen rule is gone; the primitive owns it now.
     assert.doesNotMatch(GLOBAL_STYLES_SRC, /\.eso-sheet\s*\{[^}]*border-radius:\s*0\b/, 'no full-screen square sheet');
+});
+
+// The host packs recon/risk into `evidence.jev.reason` (the only free-text field the contract
+// allows). If the parser drops a character class, the UI silently stops showing them.
+test('parseJevReason — reads recon, risk and the advisory flag, tolerates legacy strings', () => {
+    assert.deepEqual(parseJevReason('jev auto @ 0.92 (label=auto) · recon=codegraph_first · risk=0.93'), {
+        recon: 'codegraph_first', risk: 0.93, advisory: false,
+    });
+    assert.deepEqual(parseJevReason('x · recon=docgraph-cli2 · risk=0.85; risk_guard p=0.85 >= 0.85 (advisory, not blocking)'), {
+        recon: 'docgraph-cli2', risk: 0.85, advisory: true,
+    });
+    // Legacy rows carried no recon/risk at all.
+    assert.deepEqual(parseJevReason('jev confirm @ 0.6 (label=confirm)'), { recon: '', risk: null, advisory: false });
+    assert.deepEqual(parseJevReason(null), { recon: '', risk: null, advisory: false });
+    // Integer risk and a tool name with digits/underscores must both parse.
+    assert.deepEqual(parseJevReason('recon=browser_e2e2 · risk=1'), { recon: 'browser_e2e2', risk: 1, advisory: false });
 });

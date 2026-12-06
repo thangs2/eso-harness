@@ -127,6 +127,18 @@
                         <span class="jev-mismatch">Band mismatch — reported {{ j.band }}, expected {{ j.expectedBand }}</span>
                     }
                 </p>
+                <p class="jev-detail">
+                    <span class="jev-decision">decision {{ j.decision ?? '—' }}</span>
+                    @if (jevReason().recon) {
+                        <span class="jev-recon">recon {{ jevReason().recon }}</span>
+                    }
+                    @if (jevReason().risk !== null) {
+                        <span class="jev-risk" [class.jev-risk-high]="jevReason().advisory">
+                            risk {{ jevReason().risk?.toFixed(2) }}
+                            @if (jevReason().advisory) { <strong>advisory</strong> }
+                        </span>
+                    }
+                </p>
             } @else {
                 <p class="jev-line hint">No JEV decision was recorded</p>
             }

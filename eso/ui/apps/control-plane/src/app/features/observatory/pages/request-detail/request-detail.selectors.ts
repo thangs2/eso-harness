@@ -152,3 +152,22 @@ export function toPreTurnGate(events: RequestDetailDto['events']): PreTurnGateVi
     }
     return null;
 }
+
+/**
+ * Read the two axes the host packs into `evidence.jev.reason` (the only free-text field the
+ * contract allows): which recon tool System 1 chose, and how risky it judged the action.
+ *
+ * Kept next to the other detail selectors so the parser is unit-tested instead of living as a
+ * regex inside a template.
+ */
+export function parseJevReason(reason: string | null | undefined): {
+    recon: string;
+    risk: number | null;
+    advisory: boolean;
+} {
+    const text = reason ?? '';
+    const recon = /recon=([a-z0-9_-]+)/.exec(text)?.[1] ?? '';
+    const riskMatch = /risk=(\d+(?:\.\d+)?)/.exec(text);
+    const risk = riskMatch ? Number(riskMatch[1]) : null;
+    return { recon, risk, advisory: text.includes('advisory, not blocking') };
+}

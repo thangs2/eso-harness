@@ -80,6 +80,11 @@ h3 { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(-
 .jev-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); color: #cbd5e1; font-size: var(--fs-body); overflow-wrap: anywhere; }
 .jev-summary { color: var(--ink); }
 .jev-mismatch { padding: 0 var(--space-2); border: 1px solid rgba(224,179,65,.45); border-radius: var(--radius-sm); background: rgba(224,179,65,.12); color: var(--warn-ink); font-size: var(--fs-secondary); }
+.jev-detail { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); margin-top: var(--space-1); color: var(--muted); font-size: var(--fs-secondary); }
+.jev-decision { color: var(--ink); }
+.jev-recon { font-family: ui-monospace, monospace; }
+.jev-risk { padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.jev-risk-high { border-color: rgba(224,179,65,.45); background: rgba(224,179,65,.12); color: var(--warn-ink); }
 .checks { display: grid; gap: var(--space-1); }
 .checks-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
 @media (max-width: 48rem) { .checks-grid { grid-template-columns: minmax(0, 1fr); } }
