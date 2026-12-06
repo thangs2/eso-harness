@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@ang
 import { MatButtonModule } from '@angular/material/button';
 import { ActivatedRoute } from '@angular/router';
 import { ConsumerProfileService } from '../../../core/consumers/consumer-profile.service.js';
-import type { LearningProposalDto } from '../../../../../../../libs/api-client/types.js';
+import type { JevBandDiscoverResultDto, LearningProposalDto } from '../../../../../../../libs/api-client/types.js';
 
 @Component({
     selector: 'eso-learning-page',
@@ -18,6 +18,8 @@ export class LearningPage implements OnInit {
     readonly consumerId = this.route.snapshot.paramMap.get('id') || '';
     readonly proposals = signal<LearningProposalDto[]>([]);
     readonly error = signal('');
+    readonly discovering = signal(false);
+    readonly discovered = signal<JevBandDiscoverResultDto | null>(null);
 
     ngOnInit(): void { this.load(); }
 
@@ -25,6 +27,26 @@ export class LearningPage implements OnInit {
         this.service.learningProposals(this.consumerId)
             .then((result) => this.proposals.set(result.proposals))
             .catch((err) => this.error.set(err?.detail || err?.message || 'Could not load proposals'));
+    }
+
+    /**
+     * Scan the consumer's turns for `jev_band_open_module` candidates. It only creates proposals —
+     * approve/apply stays a separate, human action (INV-KB-02).
+     */
+    discover(): void {
+        this.discovering.set(true);
+        this.error.set('');
+        this.service.discoverJevBandProposals(this.consumerId)
+            .then((result) => {
+                this.discovered.set(result);
+                this.load();
+            })
+            .catch((err) => this.error.set(err?.detail || err?.message || 'Could not scan JEV open-module turns'))
+            .finally(() => this.discovering.set(false));
+    }
+
+    createdCount(): number {
+        return this.discovered()?.outcomes.filter((outcome) => !!outcome.proposal).length ?? 0;
     }
 
     act(proposal: LearningProposalDto, action: 'approve' | 'reject' | 'apply' | 'revert'): void {

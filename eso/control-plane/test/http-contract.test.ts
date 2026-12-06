@@ -724,3 +724,24 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.equal(res.status, 401);
     });
 });
+
+// W-JEV-9b — the discovery route exists, is authenticated, and refuses an unknown consumer. The
+// classification itself is covered by jev-band-open-module.test.ts; this asserts the HTTP seam so
+// the UI button cannot call a route that was never registered.
+describe('HTTP contract — learning jev-band discovery', () => {
+    test('requires auth, and rejects an unknown consumer instead of returning an empty list', async () => {
+        const { call } = await fixture();
+        const anonymous = await call('/api/v1/consumers/nobody/learning/jev-band/discover', {
+            method: 'POST',
+            headers: { authorization: '' },
+            body: JSON.stringify({}),
+        });
+        assert.equal(anonymous.status, 401);
+        const response = await call('/api/v1/consumers/nobody/learning/jev-band/discover', {
+            method: 'POST',
+            body: JSON.stringify({}),
+        });
+        assert.equal(response.status, 404);
+        assert.equal((await response.json()).code, 'CONSUMER_NOT_FOUND');
+    });
+});

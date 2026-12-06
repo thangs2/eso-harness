@@ -58,6 +58,7 @@ import type {
     JudgmentResponseDto,
     GraphImpactResponseDto,
     LearningProposalDto,
+    JevBandDiscoverResultDto,
     JevDecisionDto,
     BoundaryViewDto,
     FolderPolicyDto,
@@ -936,6 +937,17 @@ export class ControlPlaneApiClient {
         const res = await this.fetchImpl(`${this.baseUrl}/api/v1/consumers/${encodeURIComponent(id)}/learning/proposals`, { headers: this.getHeaders() });
         if (!res.ok) throw await this.problem(res);
         return (await res.json()) as { consumerId: string; proposals: LearningProposalDto[] };
+    }
+
+    /** Scan turns for `jev_band_open_module` candidates; creates proposals only, never applies. */
+    async discoverJevBandProposals(id: string, body: Record<string, unknown> = {}): Promise<JevBandDiscoverResultDto> {
+        const res = await this.fetchImpl(`${this.baseUrl}/api/v1/consumers/${encodeURIComponent(id)}/learning/jev-band/discover`, {
+            method: 'POST',
+            headers: { ...this.getHeaders(), 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        if (!res.ok) throw await this.problem(res);
+        return (await res.json()) as JevBandDiscoverResultDto;
     }
 
     async learningAction(id: string, proposalId: string, action: 'approve' | 'reject' | 'apply' | 'revert', body: Record<string, unknown> = {}): Promise<LearningProposalDto> {

@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { CONTROL_PLANE_API_CLIENT } from '../tokens.js';
-import type { ConsumerListResponse, ConsumerPlan, ConsumerProfile, FsBrowseResponse, FsResolveDirectoryResponse, HostDiscoveryDto, McpDiscoveryDto, SetupConsumerPayload, StackVersionsDto, WorkerConfigDto, WorkerPolicyResultDto, WorkerImportPreviewDto, WorkerImportRecordDto, RuleFileDto, RuleImportPreviewDto, MaterialSummaryDto, FlowDefinitionDto, FlowSummaryDto, FlowValidationDto, FlowProposalDto, WorkerSourceStatusDto, PluginManifestDto, ConsumerPluginDto, ProviderRecordDto, JiraProjectDto, KnowledgeSummaryDto, KnowledgeDocDto, KnowledgeFindingDto, KnowledgeSufficiencyDto, KnowledgeDocDetailDto, KnowledgeCheckDto, KnowledgeRetrievalDto, KnowledgeEmbeddingStatusDto, KnowledgeEmbeddingResultDto, HostRuntimeDto, HostDto, WorkerPlacementDto, ObservationDto, LegacyHarnessReportDto, LegacyHarnessArchiveDto, HarnessMigrationPreviewDto, HarnessMigrationResultDto, ConflictResolutionResultDto, JudgmentResponseDto, JevDecisionDto, GraphImpactResponseDto, LearningProposalDto, ProvisionConsumerResponse, BoundaryViewDto, FolderPolicyDto, BoundaryGrantDto, ConsumerArtifactDto, ReconciliationScanScope, SdlcPipelineStageCoverageDto, PostgresKnowledgeStatsDto, ReconciliationGapDto, ReconciliationScanResultDto, ReconciliationGapsResponseDto } from '../../../../../../libs/api-client/types.js';
+import type { ConsumerListResponse, ConsumerPlan, ConsumerProfile, FsBrowseResponse, FsResolveDirectoryResponse, HostDiscoveryDto, McpDiscoveryDto, SetupConsumerPayload, StackVersionsDto, WorkerConfigDto, WorkerPolicyResultDto, WorkerImportPreviewDto, WorkerImportRecordDto, RuleFileDto, RuleImportPreviewDto, MaterialSummaryDto, FlowDefinitionDto, FlowSummaryDto, FlowValidationDto, FlowProposalDto, WorkerSourceStatusDto, PluginManifestDto, ConsumerPluginDto, ProviderRecordDto, JiraProjectDto, KnowledgeSummaryDto, KnowledgeDocDto, KnowledgeFindingDto, KnowledgeSufficiencyDto, KnowledgeDocDetailDto, KnowledgeCheckDto, KnowledgeRetrievalDto, KnowledgeEmbeddingStatusDto, KnowledgeEmbeddingResultDto, HostRuntimeDto, HostDto, WorkerPlacementDto, ObservationDto, LegacyHarnessReportDto, LegacyHarnessArchiveDto, HarnessMigrationPreviewDto, HarnessMigrationResultDto, ConflictResolutionResultDto, JudgmentResponseDto, JevDecisionDto, GraphImpactResponseDto, LearningProposalDto, JevBandDiscoverResultDto, ProvisionConsumerResponse, BoundaryViewDto, FolderPolicyDto, BoundaryGrantDto, ConsumerArtifactDto, ReconciliationScanScope, SdlcPipelineStageCoverageDto, PostgresKnowledgeStatsDto, ReconciliationGapDto, ReconciliationScanResultDto, ReconciliationGapsResponseDto } from '../../../../../../libs/api-client/types.js';
 
 @Injectable({ providedIn: 'root' })
 export class ConsumerProfileService {
@@ -57,6 +57,11 @@ export class ConsumerProfileService {
     learningProposals(id: string): Promise<{ consumerId: string; proposals: LearningProposalDto[] }> {
         if (!this.client) throw new Error('API client is not configured');
         return this.client.learningProposals(id);
+    }
+
+    discoverJevBandProposals(id: string, body: Record<string, unknown> = {}): Promise<JevBandDiscoverResultDto> {
+        if (!this.client) throw new Error('API client is not configured');
+        return this.client.discoverJevBandProposals(id, body);
     }
 
     learningAction(id: string, proposalId: string, action: 'approve' | 'reject' | 'apply' | 'revert', body: Record<string, unknown> = {}): Promise<LearningProposalDto> {

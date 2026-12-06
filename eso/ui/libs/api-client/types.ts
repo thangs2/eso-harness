@@ -879,6 +879,19 @@ export interface JevDecisionDto {
     reason: string;
 }
 
+export interface JevBandDiscoverOutcomeDto {
+    module: string;
+    risks: number;
+    proposal?: Record<string, unknown>;
+    /** `NO_CLUSTER` is an expected skip (fewer than two distinct turns), not an error. */
+    skipped?: 'NO_CLUSTER';
+}
+
+export interface JevBandDiscoverResultDto {
+    consumerId: string;
+    outcomes: JevBandDiscoverOutcomeDto[];
+}
+
 export interface LearningProposalDto {
     proposal_id: string;
     version: number;

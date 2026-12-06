@@ -96,3 +96,10 @@ test('W-JEV-7 · panel can hand a real mismatch count to the request grid', () =
     assert.match(HTML, /@if \(mismatchedTotal\(\) > 0\)/);
     assert.match(HTML, /\(click\)="filterMismatch\.emit\(\)"/);
 });
+
+// The panel can report mismatches; the learning page is where a mismatch turns into a proposal.
+// The link must exist and must not point at a consumer-less path.
+test('W-JEV-7 · panel links to the learning page that owns proposals', () => {
+    assert.match(HTML, /\[routerLink\]="\['\/consumers', consumerId\(\), 'learning'\]"/);
+    assert.match(HTML, /Learning proposals/);
+});

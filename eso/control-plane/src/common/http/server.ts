@@ -817,6 +817,15 @@ export async function createPlatformServer(options: PlatformServerOptions): Prom
     app.post('/api/v1/consumers/:id/learning/proposals', { preHandler: requireAuth }, async (request) => {
         return learning.propose((request.params as any).id, request.body, (request as any).actor);
     });
+    // W-JEV-9b — scan the consumer's turns for `jev_band_open_module` candidates. Creates proposals
+    // in `proposed` state only; approving/applying stays a separate operator action (INV-KB-02).
+    app.post('/api/v1/consumers/:id/learning/jev-band/discover', { preHandler: requireAuth }, async (request) => {
+        const body = (request.body ?? {}) as { limit?: number; window?: string };
+        return learning.discoverJevBandOpenModule((request.params as any).id, (request as any).actor, {
+            ...(Number.isFinite(Number(body.limit)) ? { limit: Number(body.limit) } : {}),
+            ...(typeof body.window === 'string' && body.window.trim() ? { window: body.window } : {}),
+        });
+    });
     app.post('/api/v1/consumers/:id/learning/proposals/:proposalId/approve', { preHandler: requireAuth }, async (request) => {
         return learning.approve((request.params as any).id, (request.params as any).proposalId, (request as any).actor);
     });

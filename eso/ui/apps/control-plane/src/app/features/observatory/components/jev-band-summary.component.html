@@ -7,6 +7,7 @@
         <div class="jev-band-actions">
             @if (consumerId()) {
                 <a mat-stroked-button [routerLink]="['/consumers', consumerId(), 'settings']" [queryParams]="{ tab: 'stack' }">Configure JEV policy</a>
+            <a mat-stroked-button [routerLink]="['/consumers', consumerId(), 'learning']" class="jev-band-learning">Learning proposals</a>
             }
             <button mat-stroked-button type="button" (click)="load()" [disabled]="loading() || !consumerId()">Refresh</button>
         </div>
