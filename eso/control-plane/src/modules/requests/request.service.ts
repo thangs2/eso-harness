@@ -116,6 +116,11 @@ export interface RequestSummary {
     toolCount: number;
     stopStatus: string;
     tokensEstimated: boolean;
+    /**
+     * JEV summary for the grid filter. Only the three fields a list needs — the full adjudication
+     * stays on Request Detail. Null when the turn carried no `evidence.jev` (never invented).
+     */
+    jev: { mode: JevMode; band: JevBand | null; match: boolean } | null;
 }
 
 export interface RequestCheck {
@@ -1357,6 +1362,8 @@ export class RequestService {
     }
 
     async list(consumerId: string, limit = 200): Promise<{ items: RequestSummary[] }> {
+        const consumer = await this.store.getConsumer(assertConsumerId(consumerId));
+        const consumerRoot = consumer?.root || '';
         const events = await this.rows(consumerId);
         const byTrace = new Map<string, RequestEvent[]>();
         for (const event of events) {
@@ -1394,6 +1401,12 @@ export class RequestService {
                 toolCount: detail.requestMetrics.toolCount,
                 stopStatus: '',
                 tokensEstimated: detail.requestMetrics.tokensEstimated,
+                jev: (() => {
+                    const adjudicated = jevOf(traceEvents, consumerRoot);
+                    return adjudicated
+                        ? { mode: adjudicated.mode, band: adjudicated.band, match: adjudicated.match }
+                        : null;
+                })(),
             });
         }
         // Newest first: the latest ticket is the one an operator needs at the top.

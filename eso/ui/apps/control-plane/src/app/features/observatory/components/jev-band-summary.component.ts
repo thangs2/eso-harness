@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { RouterLink } from '@angular/router';
 import { CONTROL_PLANE_API_CLIENT } from '../../../core/tokens.js';
@@ -41,6 +41,8 @@ export class JevBandSummaryComponent {
     private readonly api = inject(CONTROL_PLANE_API_CLIENT, { optional: true });
 
     readonly consumerId = input<string>('');
+    /** The grid owns the filter; this panel only asks for it when a mismatch exists. */
+    readonly filterMismatch = output<void>();
 
     readonly summary = signal<JevBandSummaryDto | null>(null);
     readonly loading = signal(false);
@@ -52,6 +54,9 @@ export class JevBandSummaryComponent {
             if (id) void this.load(id);
         });
     }
+
+    readonly mismatchedTotal = computed(() =>
+        this.rows().reduce((sum, row) => sum + (row.empty ? 0 : (row.stats.mismatched ?? 0)), 0));
 
     readonly rows = computed<BandRow[]>(() => {
         const summary = this.summary();

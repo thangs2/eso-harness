@@ -49,6 +49,10 @@ export class RequestGridComponent {
     readonly expanded = signal<Set<string>>(new Set());
     readonly groupByConversation = signal(true);
     readonly failuresOnly = signal(false);
+    /** Set from the band summary's "View mismatches" CTA, or by the local checkbox. */
+    readonly mismatchOnlyRequested = input(false);
+    readonly mismatchOnlyLocal = signal(false);
+    readonly mismatchOnly = computed(() => this.mismatchOnlyRequested() || this.mismatchOnlyLocal());
     readonly offset = signal(0);
 
     readonly filtered = computed(() => {
@@ -57,6 +61,8 @@ export class RequestGridComponent {
         return this.requests().filter((row) => {
             if (host !== 'all' && row.hostId !== host) return false;
             if (this.failuresOnly() && !row.hasFailures) return false;
+            // Only a reported mismatch counts; a turn without JEV evidence is not a mismatch.
+            if (this.mismatchOnly() && row.jev?.match !== false) return false;
             if (!query) return true;
             return [row.id, row.traceId, row.workerId, row.userQuery, row.model, row.conversationId].some((value) =>
                 String(value || '').toLowerCase().includes(query),
@@ -175,6 +181,11 @@ export class RequestGridComponent {
 
     setFailures(value: boolean): void {
         this.failuresOnly.set(value);
+        this.offset.set(0);
+    }
+
+    onMismatchToggle(event: Event): void {
+        this.mismatchOnlyLocal.set((event.target as HTMLInputElement).checked);
         this.offset.set(0);
     }
 

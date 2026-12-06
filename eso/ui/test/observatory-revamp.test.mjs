@@ -562,3 +562,12 @@ test('splitProofGaps — four trace proofs vs extra judgment findings', () => {
     const mixed = splitProofGaps([{ code: 'ACTION_MISSING' }, { code: 'BR-15' }, { code: 'BR-18' }]);
     assert.deepEqual(mixed, { coreMissing: 1, extraCount: 2, proofsPresent: 3 });
 });
+
+// The list filter is only honest if it excludes turns that never reported JEV: `match !== false`
+// keeps null out, so a missing report cannot masquerade as a mismatch.
+test('request grid — JEV mismatch filter never counts a missing report', () => {
+    const grid = readBundle(path.join(OBS_DIR, 'components/request-grid.component.ts'));
+    assert.match(grid, /readonly mismatchOnlyRequested = input\(false\)/);
+    assert.match(grid, /if \(this\.mismatchOnly\(\) && row\.jev\?\.match !== false\) return false/);
+    assert.match(grid, /JEV mismatch only/);
+});

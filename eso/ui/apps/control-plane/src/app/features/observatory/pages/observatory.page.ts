@@ -53,6 +53,8 @@ export class ObservatoryPage implements OnInit, OnDestroy {
 
     readonly consumers = signal<ConsumerSummary[]>([]);
     readonly consumerId = signal('');
+    /** Mirrors the band summary CTA into the request grid's filter. */
+    readonly jevMismatchOnly = signal(false);
     readonly observations = signal<ObservationDto[]>([]);
     readonly flow = signal<FlowDefinitionDto | null>(null);
     readonly loading = signal(false);

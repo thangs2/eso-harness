@@ -87,3 +87,12 @@ test('W-JEV-7 · panel offers a shortcut to the JEV policy tab', () => {
     assert.match(HTML, /@if \(consumerId\(\)\)/);
     assert.match(TS, /RouterLink/);
 });
+
+// The summary knows how many mismatches exist; the grid knows how to filter them. The panel only
+// asks, and only when the count is real (a CTA on zero mismatches would be a dead control).
+test('W-JEV-7 · panel can hand a real mismatch count to the request grid', () => {
+    assert.match(TS, /readonly filterMismatch = output<void>\(\)/);
+    assert.match(TS, /mismatchedTotal = computed/);
+    assert.match(HTML, /@if \(mismatchedTotal\(\) > 0\)/);
+    assert.match(HTML, /\(click\)="filterMismatch\.emit\(\)"/);
+});

@@ -600,6 +600,8 @@ export interface RequestSummaryDto {
     toolCount: number;
     stopStatus: string;
     tokensEstimated: boolean;
+    /** JEV band summary for the grid filter; null when the turn carried no JEV evidence. */
+    jev?: { mode: 'off' | 'shadow' | 'active'; band: string | null; match: boolean } | null;
 }
 
 export interface RequestEventDto {

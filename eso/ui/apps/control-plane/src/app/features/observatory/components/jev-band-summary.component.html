@@ -54,5 +54,9 @@
         }
     </div>
 
+    @if (mismatchedTotal() > 0) {
+        <button type="button" mat-stroked-button class="jev-band-filter" (click)="filterMismatch.emit()">View {{ mismatchedTotal() }} mismatch(es)</button>
+    }
+
     <p class="jev-band-note">A mismatch is a check on the request, not a denial: the verdict is unchanged. Bands with no turns are shown as <strong>not captured</strong> rather than 0.</p>
 </section>

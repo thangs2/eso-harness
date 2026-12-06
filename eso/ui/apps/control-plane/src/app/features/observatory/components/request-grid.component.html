@@ -23,6 +23,7 @@
         <div class="checks">
             <label><input type="checkbox" [checked]="groupByConversation()" (change)="onGroupToggle($event)"> Group by conversation</label>
             <label><input type="checkbox" [checked]="failuresOnly()" (change)="onFailuresToggle($event)"> Failures only</label>
+            <label><input type="checkbox" [checked]="mismatchOnly()" (change)="onMismatchToggle($event)"> JEV mismatch only</label>
         </div>
     </section>
 
