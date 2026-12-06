@@ -29,6 +29,23 @@
                 </div>
             </header>
 
+            @if (jev(); as j) {
+                <div class="exec-jev" aria-label="System 1 JEV summary">
+                    <span class="exec-jev-line">JEV {{ j.mode }} · label {{ j.label ?? '—' }} → band {{ j.band }} · decision {{ j.decision ?? '—' }} · conf {{ j.confidence }}</span>
+                    @if (jevReason().recon) {
+                        <span class="exec-jev-chip">recon {{ jevReason().recon }}</span>
+                    }
+                    @if (jevReason().risk !== null) {
+                        <span class="exec-jev-chip" [class.warn]="jevReason().advisory">risk {{ jevReason().risk?.toFixed(2) }}</span>
+                    }
+                    @if (j.match === false) {
+                        <span class="exec-jev-chip warn">mismatch {{ j.band }} vs {{ j.expectedBand }}</span>
+                    }
+                </div>
+            } @else {
+                <p class="exec-jev hint">JEV not captured for this turn</p>
+            }
+
             @if (verdict(); as v) {
                 <div class="verdict-primary-row">
                     <div class="score-display">

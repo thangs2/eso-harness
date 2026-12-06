@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { VerdictGuideComponent } from './verdict-guide.component.js';
+import { parseJevReason } from '../request-detail.selectors.js';
 import {
     relativeTime,
     writeGateActorOf,
@@ -7,6 +8,7 @@ import {
     type HostDistillSignal,
     type HostPreflightSignal,
     type HostReconCall,
+    type JevView,
     type HostSignalsView,
     type TokenSummaryView,
     type TurnVerdictView,
@@ -39,6 +41,9 @@ export class ExecutiveDiagnosticsComponent {
         estimated: false,
     });
     readonly workers = input<WorkerTokenUsageView[]>([]);
+    /** System 1 report for this turn; `null` when the host did not capture JEV. */
+    readonly jev = input<JevView | null>(null);
+    readonly jevReason = computed(() => parseJevReason(this.jev()?.reason));
     readonly llmCallCount = input<number>(0);
     readonly toolCount = input<number>(0);
     readonly fileCount = input<number>(0);

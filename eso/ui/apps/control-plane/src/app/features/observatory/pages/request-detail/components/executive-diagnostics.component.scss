@@ -178,3 +178,9 @@ h2, h3, p { margin: 0; }
 @media (max-width: 63.9375rem) {
     .exec-grid { grid-template-columns: 1fr; }
 }
+
+.exec-jev { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: rgba(129,140,248,.06); font-size: var(--fs-secondary); }
+.exec-jev.hint { color: var(--muted); }
+.exec-jev-line { color: var(--ink); }
+.exec-jev-chip { padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--muted); font-family: ui-monospace, monospace; }
+.exec-jev-chip.warn { border-color: rgba(224,179,65,.45); background: rgba(224,179,65,.12); color: var(--warn-ink); }
