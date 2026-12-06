@@ -21,6 +21,7 @@
         <eso-pipeline-stepper [stages]="detail.systemStages" [selectedStepId]="selectedStepId()" [evidencedSteps]="effectiveness()?.stepsWithEvidence ?? null" (stepSelected)="selectStep($event)" />
 
         <eso-pipeline-flow
+            [spec]="spec()"
             [steps]="flowSteps()"
             [selectedStepId]="selectedStepId()"
             [expandedIds]="expandedStepIds()"

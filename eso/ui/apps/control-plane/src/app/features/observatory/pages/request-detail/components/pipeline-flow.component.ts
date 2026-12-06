@@ -1,7 +1,7 @@
-import { ChangeDetectionStrategy, Component, ViewChild, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ViewChild, computed, input, output, signal } from '@angular/core';
 import { StepGuideComponent } from './step-guide.component.js';
 import { SectionHintComponent, type SectionHintItem } from '../../../../../shared/section-hint.component.js';
-import type { PipelineStepView, TabKey } from '../request-detail.models.js';
+import type { PipelineStepView, SpecRefView, TabKey } from '../request-detail.models.js';
 
 type FlowTone = 'ok' | 'decision' | 'recon' | 'warn' | 'muted';
 
@@ -88,6 +88,15 @@ export class PipelineFlowComponent {
             { label: 'row', text: 'Click the row to toggle its evidence details; the sub-cards show what the host actually reported.' },
         ],
     };
+    /** Normative page spec the backend reports for this turn; `null` when it did not. */
+    readonly spec = input<SpecRefView | null>(null);
+    /** Chip text from the reported spec; never a hardcoded doc/version. */
+    readonly specChip = computed(() => {
+        const ref = this.spec();
+        if (!ref) return 'Normative spec not reported';
+        const base = ref.doc.split('/').pop() ?? ref.doc;
+        return `${base} · v${ref.version}`;
+    });
     readonly steps = input<PipelineStepView[]>([]);
     readonly selectedStepId = input<string | null>(null);
     readonly expandedIds = input<ReadonlySet<string>>(new Set<string>());
