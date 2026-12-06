@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, model, output, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { RouterLink } from '@angular/router';
 import { CONTROL_PLANE_API_CLIENT } from '../../../core/tokens.js';
@@ -49,10 +49,11 @@ export class RequestGridComponent {
     readonly expanded = signal<Set<string>>(new Set());
     readonly groupByConversation = signal(true);
     readonly failuresOnly = signal(false);
-    /** Set from the band summary's "View mismatches" CTA, or by the local checkbox. */
-    readonly mismatchOnlyRequested = input(false);
-    readonly mismatchOnlyLocal = signal(false);
-    readonly mismatchOnly = computed(() => this.mismatchOnlyRequested() || this.mismatchOnlyLocal());
+    /**
+     * Two-way: the band summary's CTA opens it, the checkbox closes it. A one-way input made the
+     * checkbox unable to clear a filter the CTA had set (true || false stayed true).
+     */
+    readonly mismatchOnly = model(false);
     readonly offset = signal(0);
 
     readonly filtered = computed(() => {
@@ -185,7 +186,7 @@ export class RequestGridComponent {
     }
 
     onMismatchToggle(event: Event): void {
-        this.mismatchOnlyLocal.set((event.target as HTMLInputElement).checked);
+        this.mismatchOnly.set((event.target as HTMLInputElement).checked);
         this.offset.set(0);
     }
 

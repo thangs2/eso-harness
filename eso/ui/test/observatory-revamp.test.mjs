@@ -567,7 +567,16 @@ test('splitProofGaps — four trace proofs vs extra judgment findings', () => {
 // keeps null out, so a missing report cannot masquerade as a mismatch.
 test('request grid — JEV mismatch filter never counts a missing report', () => {
     const grid = readBundle(path.join(OBS_DIR, 'components/request-grid.component.ts'));
-    assert.match(grid, /readonly mismatchOnlyRequested = input\(false\)/);
+    assert.match(grid, /readonly mismatchOnly = model\(false\)/);
+    assert.match(grid, /this\.mismatchOnly\.set\(\(event\.target as HTMLInputElement\)\.checked\)/);
     assert.match(grid, /if \(this\.mismatchOnly\(\) && row\.jev\?\.match !== false\) return false/);
     assert.match(grid, /JEV mismatch only/);
+});
+
+// The CTA and the checkbox drive the same two-way value; a one-way input left the checkbox unable
+// to clear what the CTA had set, and a consumer switch inherited another consumer's filter.
+test('observatory — mismatch filter is two-way and resets on consumer switch', () => {
+    const page = readBundle(path.join(OBS_DIR, 'pages/observatory.page.ts'));
+    assert.match(page, /\[\(mismatchOnly\)\]="jevMismatchOnly"/);
+    assert.match(page, /selectConsumer\(id: string\): void \{[\s\S]{0,160}jevMismatchOnly\.set\(false\)/);
 });

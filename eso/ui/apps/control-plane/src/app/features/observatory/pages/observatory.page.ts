@@ -218,6 +218,8 @@ export class ObservatoryPage implements OnInit, OnDestroy {
     selectConsumer(id: string): void {
         this.stopPulse();
         this.consumerId.set(id);
+        // A mismatch filter belongs to the consumer it was opened for.
+        this.jevMismatchOnly.set(false);
         this.selectedWorker.set('');
         this.pulseQuery.set('');
         this.pulseTrace.set('');

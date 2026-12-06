@@ -137,7 +137,7 @@
 
     <eso-jev-band-summary [consumerId]="consumerId()" (filterMismatch)="jevMismatchOnly.set(true)" />
 
-    <eso-request-grid [consumerId]="consumerId()" [mismatchOnlyRequested]="jevMismatchOnly()" (streamTrace)="startStream($event)" />
+    <eso-request-grid [consumerId]="consumerId()" [(mismatchOnly)]="jevMismatchOnly" (streamTrace)="startStream($event)" />
 
 
 </main>

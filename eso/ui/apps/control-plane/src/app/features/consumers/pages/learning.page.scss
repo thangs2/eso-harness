@@ -5,3 +5,36 @@
 .proposal-copy span { color: var(--muted); font-size: var(--text-xs); }
 .proposal-actions { display: flex; gap: var(--space-2); }
 @media (max-width: 700px) { .proposal-row { flex-direction: column; align-items: stretch; } }
+
+/* Two header buttons need a gap of their own; the page header is a flex row, so without this the
+   Scan and Refresh buttons touch. */
+.header-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+
+/* Scan outcome: one line per module, wrapped, so an operator sees "created / NO_CLUSTER" without
+   opening anything. */
+.discover-note {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    align-items: baseline;
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    font-size: var(--text-xs);
+    color: var(--muted);
+}
+.discover-outcome {
+    padding: 2px var(--space-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+/* Evidence must be readable before approval, but must not push the action buttons out of view. */
+.proposal-evidence { font-size: var(--text-xs); }
+.proposal-evidence summary { cursor: pointer; color: var(--muted); }
+.proposal-evidence ul { margin: var(--space-2) 0 0; padding-left: var(--space-4); display: grid; gap: 2px; }
+.proposal-evidence code { overflow-wrap: anywhere; }
