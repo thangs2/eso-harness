@@ -27,21 +27,23 @@ const ORDER = [
     'request-detail.page.ts',
 ];
 const readPageFolder = () => {
-    const root = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.ts'));
-    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.ts')).map((file) => `components/${file}`);
+    const root = readdirSync(PAGE_DIR).filter((file) => /\.(ts|html|scss)$/.test(file));
+    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => /\.(ts|html|scss)$/.test(file)).map((file) => `components/${file}`);
     return [...root, ...components, '../request-detail.page.ts']
         .sort((a, b) => (ORDER.indexOf(a) + 1 || ORDER.length + 1) - (ORDER.indexOf(b) + 1 || ORDER.length + 1) || a.localeCompare(b))
         .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
         .join('\n');
 };
-const stylesOf = (source) => [...source.matchAll(/styles:\s*\[`([\s\S]*?)`\]/g)].map((match) => match[1]).join('\n');
-
 const PAGE = readPageFolder();
-const STYLES = stylesOf(PAGE);
+const STYLES = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.scss'))
+    .concat(readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.scss')).map((file) => `components/${file}`))
+    .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
+    .join('\n');
 
 /** The rendered write-gate line only — not the whole verdict panel. */
-const GATE_START = PAGE.indexOf('class="write-gate"');
-const GATE_BLOCK = GATE_START >= 0 ? PAGE.slice(GATE_START, PAGE.indexOf('</p>', GATE_START)) : '';
+const PANEL = readFileSync(new URL('components/verdict-panel.component.html', PAGE_DIR), 'utf8');
+const GATE_START = PANEL.indexOf('class="write-gate"');
+const GATE_BLOCK = GATE_START >= 0 ? PANEL.slice(GATE_START, PANEL.indexOf('</p>', GATE_START)) : '';
 
 test('writeGate is read from detail, not derived from the verdict', () => {
     assert.match(PAGE, /interface WriteGateView \{[\s\S]*?decisionId: string;[\s\S]*?allowed: boolean;[\s\S]*?code: string \| null;[\s\S]*?target: string;[\s\S]*?at: string;[\s\S]*?actor: Record<string, unknown> \| null;/);
@@ -65,9 +67,9 @@ test('an unrecorded gate has the exact honest empty state', () => {
 });
 
 test('write gate sits in the Q1/Q2 verdict panel above Q3 Turn Proof', () => {
-    const q2 = PAGE.indexOf('Q2</span> Why this verdict');
-    const gate = PAGE.indexOf('class="write-gate"');
-    const q3 = PAGE.indexOf('Q3</span> Turn Proof');
+    const q2 = PANEL.indexOf('Q2</span> Why this verdict');
+    const gate = PANEL.indexOf('class="write-gate"');
+    const q3 = PANEL.indexOf('Q3</span> Turn Proof');
     assert.ok(q2 > 0 && gate > 0 && q3 > 0, 'Q2, the write gate and Q3 must all exist');
     assert.ok(q2 < gate, 'the write gate belongs in the Q2 area');
     assert.ok(gate < q3, 'the write gate must render before the Turn Proof block');

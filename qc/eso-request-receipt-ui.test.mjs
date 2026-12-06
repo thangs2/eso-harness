@@ -25,8 +25,8 @@ const ORDER = [
     'request-detail.page.ts',
 ];
 const readPageFolder = () => {
-    const root = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.ts'));
-    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.ts')).map((file) => `components/${file}`);
+    const root = readdirSync(PAGE_DIR).filter((file) => /\.(ts|html|scss)$/.test(file));
+    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => /\.(ts|html|scss)$/.test(file)).map((file) => `components/${file}`);
     return [...root, ...components, '../request-detail.page.ts']
         .sort((a, b) => (ORDER.indexOf(a) + 1 || ORDER.length + 1) - (ORDER.indexOf(b) + 1 || ORDER.length + 1) || a.localeCompare(b))
         .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))

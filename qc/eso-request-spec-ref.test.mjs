@@ -30,8 +30,8 @@ const ORDER = [
     'request-detail.page.ts',
 ];
 const readPageFolder = () => {
-    const root = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.ts'));
-    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.ts')).map((file) => `components/${file}`);
+    const root = readdirSync(PAGE_DIR).filter((file) => /\.(ts|html|scss)$/.test(file));
+    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => /\.(ts|html|scss)$/.test(file)).map((file) => `components/${file}`);
     return [...root, ...components, '../request-detail.page.ts']
         .sort((a, b) => (ORDER.indexOf(a) + 1 || ORDER.length + 1) - (ORDER.indexOf(b) + 1 || ORDER.length + 1) || a.localeCompare(b))
         .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
@@ -116,10 +116,13 @@ test('(d) Q2 renders one normative line from detail.spec, with a copy-path affor
     assert.match(PAGE, /\{\{ ref\.section \}\}/);
     assert.match(PAGE, /\(click\)="copySpecPath\(ref\.doc\)"/);
     assert.match(PAGE, /copySpecPath\(ref\.doc\)[\s\S]{0,40}\{\{ specPathCopied\(\) \? 'copied' : 'copy path' \}\}/);
-    // The line belongs to Q2 "Why this verdict", before Q3.
-    const q2 = PAGE.indexOf('Why this verdict');
-    const normative = PAGE.indexOf('Normative:');
-    const q3 = PAGE.indexOf('Sufficiency');
+    // The line belongs to Q2 "Why this verdict", before Q3 "Turn Proof" — both inside the SAME
+    // panel template, so the order is measured there rather than across the concatenated folder
+    // (which mixed .ts and .html and made the assertion depend on file sort order).
+    const PANEL = read('eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/verdict-panel.component.html');
+    const q2 = PANEL.indexOf('Why this verdict');
+    const normative = PANEL.indexOf('Normative:');
+    const q3 = PANEL.indexOf('Turn Proof');
     assert.ok(q2 > 0 && normative > q2, 'Normative line must sit inside Q2');
     assert.ok(q3 > normative, 'Normative line must render before Q3');
 });
