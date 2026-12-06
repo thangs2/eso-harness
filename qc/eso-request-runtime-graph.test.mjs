@@ -25,22 +25,23 @@ const ORDER = [
     'request-detail.page.ts',
 ];
 const readPageFolder = () => {
-    const root = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.ts'));
-    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.ts')).map((file) => `components/${file}`);
+    const root = readdirSync(PAGE_DIR).filter((file) => /\.(ts|html|scss)$/.test(file));
+    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => /\.(ts|html|scss)$/.test(file)).map((file) => `components/${file}`);
     return [...root, ...components, '../request-detail.page.ts']
         .sort((a, b) => (ORDER.indexOf(a) + 1 || ORDER.length + 1) - (ORDER.indexOf(b) + 1 || ORDER.length + 1) || a.localeCompare(b))
         .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
         .join('\n');
 };
-const stylesOf = (source) => [...source.matchAll(/styles:\s*\[`([\s\S]*?)`\]/g)].map((match) => match[1]).join('\n');
-
 const PAGE = readPageFolder();
-const STYLES = stylesOf(PAGE);
+const STYLES = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.scss'))
+    .concat(readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.scss')).map((file) => `components/${file}`))
+    .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
+    .join('\n');
 
-const TOPOLOGY = PAGE.slice(
-    PAGE.indexOf("selector: 'eso-graph-panel'"),
-    PAGE.indexOf("selector: 'eso-verdict-panel'"),
-);
+/** The graph panel on its own: its class, template and styles, in that order. */
+const TOPOLOGY = ['ts', 'html', 'scss']
+    .map((ext) => readFileSync(new URL(`components/graph-panel.component.${ext}`, PAGE_DIR), 'utf8'))
+    .join('\n');
 
 /** One computed block, cut at the next `readonly` declaration or comment boundary. */
 const block = (start, end) => PAGE.slice(PAGE.indexOf(start), PAGE.indexOf(end));

@@ -18,17 +18,18 @@ const ORDER = [
     'request-detail.page.ts',
 ];
 const readPageFolder = () => {
-    const root = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.ts'));
-    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.ts')).map((file) => `components/${file}`);
-    return [...root, ...components, '../request-detail.page.ts']
+    const root = readdirSync(PAGE_DIR).filter((file) => /\.(ts|html|scss)$/.test(file));
+    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => /\.(ts|html|scss)$/.test(file)).map((file) => `components/${file}`);
+    return [...root, ...components, '../request-detail.page.ts', '../request-detail.page.html', '../request-detail.page.scss']
         .sort((a, b) => (ORDER.indexOf(a) + 1 || ORDER.length + 1) - (ORDER.indexOf(b) + 1 || ORDER.length + 1) || a.localeCompare(b))
         .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
         .join('\n');
 };
-const stylesOf = (source) => [...source.matchAll(/styles:\s*\[`([\s\S]*?)`\]/g)].map((match) => match[1]).join('\n');
-
 const PAGE = readPageFolder();
-const STYLES = stylesOf(PAGE);
+const STYLES = [readFileSync(new URL('../request-detail.page.scss', PAGE_DIR), 'utf8')]
+    .concat(readdirSync(PAGE_DIR).filter((file) => file.endsWith('.scss')).map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8')))
+    .concat(readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.scss')).map((file) => readFileSync(new URL(`components/${file}`, PAGE_DIR), 'utf8')))
+    .join('\n');
 
 test('detail page frame follows golden standard (symmetrical page-pad, no section max-width)', () => {
     assert.match(STYLES, /\.detail-page\s*\{[\s\S]*?padding:\s*var\(--page-pad\)/);

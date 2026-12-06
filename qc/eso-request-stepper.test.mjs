@@ -31,23 +31,22 @@ const ORDER = [
     'request-detail.page.ts',
 ];
 const readPageFolder = () => {
-    const root = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.ts'));
-    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.ts')).map((file) => `components/${file}`);
-    return [...root, ...components, '../request-detail.page.ts']
+    const root = readdirSync(PAGE_DIR).filter((file) => /\.(ts|html|scss)$/.test(file));
+    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => /\.(ts|html|scss)$/.test(file)).map((file) => `components/${file}`);
+    return [...root, ...components, '../request-detail.page.ts', '../request-detail.page.html', '../request-detail.page.scss']
         .sort((a, b) => (ORDER.indexOf(a) + 1 || ORDER.length + 1) - (ORDER.indexOf(b) + 1 || ORDER.length + 1) || a.localeCompare(b))
         .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
         .join('\n');
 };
 
 const PAGE = readPageFolder();
-const STEPPER = PAGE.slice(
-    PAGE.indexOf("selector: 'eso-pipeline-stepper'"),
-    PAGE.indexOf("selector: 'eso-pipeline-flow'"),
-);
-const FLOW = PAGE.slice(
-    PAGE.indexOf("selector: 'eso-pipeline-flow'"),
-    PAGE.indexOf("selector: 'eso-waterfall-panel'"),
-);
+// Each panel is read as one unit (.ts + .html + .scss). Slicing the concatenated folder assumed
+// a component's markup followed its class, which is only true if the reader groups them.
+const component = (name) => ['ts', 'html', 'scss']
+    .map((ext) => readFileSync(new URL(`components/${name}.${ext}`, PAGE_DIR), 'utf8'))
+    .join('\n');
+const STEPPER = component('pipeline-stepper.component');
+const FLOW = component('pipeline-flow.component');
 const SELECT_STEP = PAGE.slice(
     PAGE.indexOf('selectStep(id: string): void {'),
     PAGE.indexOf('selectStep(id: string): void {') + 500,
