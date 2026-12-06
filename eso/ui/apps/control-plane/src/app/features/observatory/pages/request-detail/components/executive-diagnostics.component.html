@@ -19,6 +19,7 @@
                     <div>
                         <p class="card-eyebrow">Executive Adjudication</p>
                         <h3 class="card-title">Turn Verdict &amp; Deduction</h3>
+                        <eso-section-hint [summary]="hintVerdict.summary" [items]="hintVerdict.items" />
                     </div>
                 </div>
                 <div class="head-right">
@@ -117,6 +118,7 @@
                     <div>
                         <p class="card-eyebrow">Runtime Diagnostics</p>
                         <h3 class="card-title">Orchestration Health &amp; Speed</h3>
+                        <eso-section-hint [summary]="hintEffectiveness.summary" [items]="hintEffectiveness.items" />
                     </div>
                 </div>
                 <div class="head-right">
@@ -199,6 +201,7 @@
                     <div>
                         <p class="card-eyebrow">Security &amp; Isolation</p>
                         <h3 class="card-title">Workspace Scope &amp; Write Guard</h3>
+                        <eso-section-hint [summary]="hintGate.summary" [items]="hintGate.items" />
                     </div>
                 </div>
                 <div class="head-right">
@@ -277,6 +280,7 @@
                     <div>
                         <p class="card-eyebrow">Resource Economics</p>
                         <h3 class="card-title">Token Burn &amp; Model Allocation</h3>
+                        <eso-section-hint [summary]="hintCost.summary" [items]="hintCost.items" />
                     </div>
                 </div>
                 <div class="head-right">

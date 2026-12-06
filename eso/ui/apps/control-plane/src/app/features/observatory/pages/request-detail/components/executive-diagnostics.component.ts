@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
+import { SectionHintComponent } from '../../../../../shared/section-hint.component.js';
+import { hintCost, hintEffectiveness, hintGate, hintVerdict } from '../request-detail.hints.js';
 import { VerdictGuideComponent } from './verdict-guide.component.js';
 import { parseJevReason } from '../request-detail.selectors.js';
 import {
@@ -24,7 +26,7 @@ import {
 @Component({
     selector: 'eso-executive-diagnostics',
     standalone: true,
-    imports: [VerdictGuideComponent],
+    imports: [VerdictGuideComponent, SectionHintComponent ],
     changeDetection: ChangeDetectionStrategy.OnPush,
     templateUrl: './executive-diagnostics.component.html',
     styleUrl: './executive-diagnostics.component.scss',
@@ -43,6 +45,10 @@ export class ExecutiveDiagnosticsComponent {
     readonly workers = input<WorkerTokenUsageView[]>([]);
     /** System 1 report for this turn; `null` when the host did not capture JEV. */
     readonly jev = input<JevView | null>(null);
+    readonly hintVerdict = hintVerdict;
+    readonly hintGate = hintGate;
+    readonly hintEffectiveness = hintEffectiveness;
+    readonly hintCost = hintCost;
     readonly jevReason = computed(() => parseJevReason(this.jev()?.reason));
     readonly llmCallCount = input<number>(0);
     readonly toolCount = input<number>(0);
