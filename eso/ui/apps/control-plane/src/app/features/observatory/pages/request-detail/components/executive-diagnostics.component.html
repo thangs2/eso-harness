@@ -12,7 +12,7 @@
 
     <div class="exec-grid">
         <!-- CARD 1: Executive Adjudication & Verdict Deduction -->
-        <section class="exec-card exec-card-verdict" [attr.data-level]="verdict()?.level || 'unknown'">
+        <section class="exec-card exec-card-verdict" aria-label="Turn verdict (Q1)" [attr.data-level]="verdict()?.level || 'unknown'">
             <header class="card-head">
                 <div class="head-left">
                     <span class="exec-icon-chip verdict-accent" aria-hidden="true">◈</span>
@@ -116,7 +116,7 @@
         </section>
 
         <!-- CARD 2: Orchestration Health & Reliability Diagnostics -->
-        <section class="exec-card exec-card-health">
+        <section class="exec-card exec-card-health" aria-label="Orchestration effectiveness (pipeline v2)">
             <header class="card-head">
                 <div class="head-left">
                     <span class="exec-icon-chip health-accent" aria-hidden="true">◱</span>
@@ -181,7 +181,7 @@
 
                 <!-- Authentic Host Signals Strip -->
                 @if (signals(); as s) {
-                    <div class="host-signals-block">
+                    <div class="host-signals-block" aria-label="Host signals (P6c)">
                         <span class="signals-block-title">Authentic Host Signals</span>
                         <div class="signals-compact-grid">
                             <div class="signal-compact-item">

@@ -7,8 +7,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { mountedBases } from './mounted-components.mjs';
 
 const PAGE_DIR = new URL('../eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/', import.meta.url);
+const MOUNTED = mountedBases(PAGE_DIR);
 const ORDER = [
     'request-detail.models.ts',
     'request-detail.selectors.ts',
@@ -25,15 +27,15 @@ const ORDER = [
 ];
 const readPageFolder = () => {
     const root = readdirSync(PAGE_DIR).filter((file) => /\.(ts|html|scss)$/.test(file));
-    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => /\.(ts|html|scss)$/.test(file)).map((file) => `components/${file}`);
+    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => /\.(ts|html|scss)$/.test(file) && MOUNTED.has(file.replace(/\.(ts|html|scss)$/, ''))).map((file) => `components/${file}`);
     return [...root, ...components, '../request-detail.page.ts']
         .sort((a, b) => (ORDER.indexOf(a) + 1 || ORDER.length + 1) - (ORDER.indexOf(b) + 1 || ORDER.length + 1) || a.localeCompare(b))
         .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
         .join('\n');
 };
 const PAGE = readPageFolder();
-const STYLES = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.scss'))
-    .concat(readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.scss')).map((file) => `components/${file}`))
+const STYLES = readdirSync(PAGE_DIR).filter((file) => file.endsWith('.scss') && MOUNTED.has(file.replace(/\.scss$/, '')))
+    .concat(readdirSync(new URL('components/', PAGE_DIR)).filter((file) => file.endsWith('.scss') && MOUNTED.has(file.replace(/\.scss$/, ''))).map((file) => `components/${file}`))
     .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
     .join('\n');
 
@@ -56,7 +58,7 @@ test('Q1 — verdict header renders level, score, actor and relative computedAt'
 });
 
 test('Q1 header sits above the End-to-End flow section', () => {
-    const verdict = PAGE.indexOf('class="verdict-hero"');
+    const verdict = PAGE.indexOf('class="exec-card exec-card-verdict"');
     const endflow = PAGE.indexOf('class="endflow"');
     assert.ok(verdict > 0 && endflow > 0, 'verdict hero and endflow must both exist');
     assert.ok(verdict < endflow, 'verdict hero must render above the E2E flow');
@@ -127,7 +129,7 @@ test('no TODO/MOCK placeholders and no spec ↔ trace toggle (deferred)', () => 
 });
 
 test('verdict blocks use layout tokens (no new global css, no hardcoded spacing/radius px)', () => {
-    const verdictStyles = STYLES.slice(STYLES.indexOf('.verdict-hero')).replace(/\/\*[\s\S]*?\*\//g, '');
+    const verdictStyles = STYLES.slice(STYLES.indexOf('.exec-card {')).replace(/\/\*[\s\S]*?\*\//g, '');
     assert.match(verdictStyles, /padding: var\(--space-4\)/);
     assert.match(verdictStyles, /border-radius: var\(--radius-md\)/);
     assert.match(verdictStyles, /font-size: var\(--text-sm\)/);

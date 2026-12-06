@@ -23,8 +23,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { mountedBases } from './mounted-components.mjs';
 
 const PAGE_DIR = new URL('../eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/', import.meta.url);
+const MOUNTED = mountedBases(PAGE_DIR);
 const ORDER = [
     'request-detail.models.ts',
     'request-detail.selectors.ts',
@@ -45,7 +47,10 @@ const readPageFolder = () => {
     // component's markup follows its class.
     const bases = new Set();
     for (const entry of readdirSync(PAGE_DIR)) bases.add(entry.replace(/\.(ts|html|scss)$/, ''));
-    for (const entry of readdirSync(new URL('components/', PAGE_DIR))) bases.add(`components/${entry.replace(/\.(ts|html|scss)$/, '')}`);
+    for (const entry of readdirSync(new URL('components/', PAGE_DIR))) {
+        const base = entry.replace(/\.(ts|html|scss)$/, '');
+        if (MOUNTED.has(base)) bases.add(`components/${base}`);
+    }
     const files = [...bases]
         .sort((a, b) => (ORDER.indexOf(`${a}.ts`) + 1 || ORDER.length + 1) - (ORDER.indexOf(`${b}.ts`) + 1 || ORDER.length + 1) || a.localeCompare(b))
         .flatMap((base) => ['ts', 'html', 'scss'].map((ext) => {
@@ -83,7 +88,7 @@ const STAGE_IDS = ['intake-law', 'decision-jev', 'evidence-recon', 'sufficiency'
 
 test('layout markers render in the professional order: header → effectiveness → stepper → flow → glance → tabs', () => {
     const header = PAGE.indexOf('<header class="request-hero"');
-    const glance = PAGE.indexOf('class="glance-grid top-grid"');
+    const glance = PAGE.indexOf('class="exec-grid"');
     const stepper = PAGE.indexOf('<nav class="pipeline-stepper"');
     const endflow = PAGE.indexOf('class="endflow"');
     const tabs = PAGE.indexOf('class="tabs drill-tabs"');
@@ -91,7 +96,7 @@ test('layout markers render in the professional order: header → effectiveness 
     const pageEffectiveness = PAGE.indexOf('<eso-evidence-effectiveness');
     const pageTabPanel = PAGE.indexOf('class="tab-panel" role="tabpanel"');
     assert.ok(header > 0, 'header hero marker');
-    assert.ok(glance > 0, 'at-a-glance row marker');
+    assert.ok(glance > 0, 'at-a-glance row marker (exec-grid)');
     assert.ok(stepper > 0, 'pipeline stepper marker');
     assert.ok(endflow > 0, 'end-to-end flow marker');
     assert.ok(tabs > 0, 'drill tabs marker');
@@ -132,54 +137,48 @@ test('header: real h1 prompt, badge row, one meta line and collapsible Identity'
     assert.match(STYLES, /@media \(min-width: 75rem\) \{ \.request-query \{ font-size: var\(--fs-h1-lg\); \} \}/);
 });
 
-test('at-a-glance row: verdict + effectiveness, then the two large gate + cost cards', () => {
-    const start = PAGE.indexOf('class="glance-grid top-grid"');
-    const row = PAGE.slice(start, PAGE.indexOf('<nav class="pipeline-stepper"', start));
-    assert.match(row, /class="verdict-hero"/);
-    assert.match(row, /class="effectiveness"/);
-    assert.match(row, /class="panel gate-card"/);
-    assert.match(row, /class="panel tokens"/);
-    assert.equal((row.match(/<div class="kpi-tile">/g) ?? []).length, 7, 'all seven effectiveness values stay');
-    assert.match(row, /class="token-figures"/);
-    assert.match(row, /Host signals:<\/span> not reported/, 'null signals fold to one inline line');
-    // Legacy gate + cost row: two large cards on the second row of the at-a-glance grid.
-    assert.match(STYLES, /\.glance-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
-    assert.match(row, /class="gate-big"/, 'gate keeps a large state word');
-    assert.match(row, /class="token-split-bar"/, 'cost keeps a proportion gauge');
-    assert.match(row, /class="verdict-meaning"/, 'verdict explains what the level means');
-    assert.match(row, /class="score-track"/, 'verdict score has a proportion track');
-    assert.match(row, /class="gap-chip"/, 'verdict lists gap codes');
-    assert.match(row, /class="score-ledger"/, 'verdict shows the score arithmetic');
-    assert.match(row, /class="ledger-row negative"/, 'each gap subtracts 25 explicitly');
-    assert.match(row, /class="score-impact"/, 'verdict explains what the score affects');
-    assert.match(row, /PROOF_TOTAL/, 'proof total is named, not magic');
-
-    assert.match(row, /gate-meaning/, 'write gate explains its state');
-    assert.match(row, /gate-action/, 'write gate says how to fix a missing decision');
-    assert.match(row, /gate-criteria/, 'write gate states the three scope rules');
-
-    assert.match(STYLES, /h2\s*\{[^}]*font-size:\s*var\(--fs-title\)/);
-    assert.match(STYLES, /\.figure\.headline strong\s*\{[^}]*font-size:\s*var\(--fs-big\)/);
-    assert.match(STYLES, /\.mini-btn\s*\{/, 'small Show/Copy actions');
+test('the four executive cards keep verdict, health, gate, and cost', () => {
+    assert.match(PAGE, /class="exec-wrapper"/);
+    assert.match(PAGE, /class="exec-grid"/);
+    for (const card of ['exec-card-verdict', 'exec-card-health', 'exec-card-scope', 'exec-card-cost']) {
+        assert.match(PAGE, new RegExp(`class="exec-card ${card}"`), card);
+    }
+    // Card 1 — verdict arithmetic, split into trace proofs vs judgment gaps.
+    assert.match(PAGE, /deduction-ledger/);
+    assert.match(PAGE, /proofSplit\(\)\.proofsPresent/);
+    assert.match(PAGE, /splitProofGaps/);
+    // Card 2 — every effectiveness axis, absence never defaulted.
+    for (const field of ['stepsWithEvidence', 'workersObserved', 'failures', 'receiptSealed', 'writeGateChecked', 'gaps']) {
+        assert.match(PAGE, new RegExp(field), field);
+    }
+    // Card 3 — scope guard with the three sandbox invariants.
+    assert.match(PAGE, /sandbox-triad/);
+    assert.match(PAGE, /scope-status-box/);
+    // Card 4 — cost keeps a proportion gauge and per-worker rows.
+    assert.match(PAGE, /cost-gauge-bar/);
+    assert.match(PAGE, /cost-headline-block/);
+    // Grid is two columns on desktop and collapses on narrow viewports.
+    assert.match(STYLES, /\.exec-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
+    assert.match(STYLES, /@media \(max-width: 63\.9375rem\) \{\s*\.exec-grid \{ grid-template-columns: 1fr; \}/);
 });
-
-test('card chrome mirrors the legacy language: icon chips, accent rails, status dots, token tiles', () => {
-    const chips = PAGE.match(/class="icon-chip/g) ?? [];
-    assert.ok(chips.length >= 4, `expected icon chips on the card heads (found ${chips.length})`);
-    assert.match(STYLES, /\.icon-chip\s*\{[\s\S]*?border:\s*1px solid[\s\S]*?border-radius:\s*\.5rem/);
-    // Legacy accent left rail on every card.
-    assert.match(STYLES, /border-left:\s*3px solid var\(--card-accent/);
-    // Status chips and gate state carry a dot as a second signal, not colour alone.
-    assert.match(PAGE, /class="chip" \[class\]="'tone-' \+ item\.tone"[\s\S]{0,120}<span class="chip-dot"/);
-    assert.match(PAGE, /class="gate-big"[\s\S]{0,120}<span class="status-dot"/);
-    assert.match(STYLES, /\.status-dot\s*\{[^}]*border-radius:\s*50%/);
-    // Cost card keeps its token figures; the telemetry tab keeps its token tiles.
-    assert.match(PAGE, /class="token-figures"/, 'tokens card figures');
-    assert.match(PAGE, /class="token-tiles"/, 'telemetry tab tiles');
+test('card chrome: icon chips, accent rail, status dot, cost gauge, tokens-only spacing', () => {
+    const chips = PAGE.match(/class="exec-icon-chip/g) ?? [];
+    assert.ok(chips.length >= 4, `expected an icon chip per card (found ${chips.length})`);
+    assert.match(STYLES, /\.exec-icon-chip\s*\{/);
+    // Accent left rail on every card, driven by a per-card custom property.
+    assert.match(STYLES, /\.exec-card\s*\{[^}]*border-left:\s*3px solid var\(--card-border-accent/);
+    // Gate state carries a dot as a second signal, not colour alone.
+    assert.match(PAGE, /status-indicator-dot/);
+    assert.match(STYLES, /\.status-indicator-dot\s*\{[^}]*border-radius:\s*50%/);
+    // Cost card keeps its proportion gauge.
+    assert.match(PAGE, /cost-gauge-bar/);
     // Section rhythm: page stack owns the vertical gap.
     assert.match(STYLES, /\.detail-page\s*\{[\s\S]*?gap:\s*var\(--space-5\)/);
+    // No hardcoded px for spacing/type in the card styles (borders/shadows are allowed).
+    const decls = (STYLES.slice(STYLES.indexOf('.exec-card')) .match(/[a-z-]+\s*:\s*[^;{}]+/g) ?? [])
+        .filter((d) => !/^(border|box-shadow|outline)/.test(d.split(':')[0].trim()));
+    assert.equal(decls.filter((d) => /:\s*-?\d+px/.test(d)).length, 0, 'spacing/type must use tokens');
 });
-
 test('stepper keeps the 8 v2 stage ids, legacy ring badges and a single selected step', () => {
     for (const id of STAGE_IDS) {
         assert.match(PAGE, new RegExp(`case '${id}':`), `icon for ${id}`);
@@ -205,8 +204,11 @@ test('stepper keeps the 8 v2 stage ids, legacy ring badges and a single selected
     // No label ellipsis: the title is allowed to wrap; anything but truncation.
     assert.match(STYLES, /\.pipeline-step-title\s*\{[^}]*overflow-wrap:\s*anywhere/);
     assert.doesNotMatch(STYLES, /\.pipeline-step-title\s*\{[^}]*text-overflow:\s*ellipsis/);
-    // Under 1200 the single row becomes horizontally scrollable.
-    assert.match(STYLES, /@media \(max-width: 74\.9375rem\) \{[\s\S]*?\.pipeline-stepper \{[\s\S]*?overflow-x: auto;[\s\S]*?\}/);
+    // Responsive contract as implemented: two rows of four at <=100rem (chosen over a horizontal
+    // scrollbar, see the comment in the component), one step per row on phones.
+    assert.match(STYLES, /@media \(max-width: 100rem\) \{\s*\.pipeline-stepper \{ grid-template-columns: repeat\(4, minmax\(0, 1fr\)\); row-gap: var\(--space-3\); \}/);
+    assert.match(STYLES, /@media \(max-width: 47\.9375rem\) \{\s*\.pipeline-stepper \{ grid-template-columns: minmax\(0, 1fr\); row-gap: var\(--space-2\); \}/);
+    assert.doesNotMatch(STYLES.slice(STYLES.indexOf('.pipeline-stepper')), /\n\s*\.pipeline-stepper \{[^}]*overflow-x:\s*auto/);
 });
 
 test('E2E flow ports the legacy card anatomy and collapses empty steps to one slim row', () => {

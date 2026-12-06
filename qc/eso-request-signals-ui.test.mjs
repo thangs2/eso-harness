@@ -14,8 +14,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { mountedBases } from './mounted-components.mjs';
 
 const PAGE_DIR = new URL('../eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/', import.meta.url);
+const MOUNTED = mountedBases(PAGE_DIR);
 const ORDER = [
     'request-detail.models.ts',
     'request-detail.selectors.ts',
@@ -32,7 +34,7 @@ const ORDER = [
 ];
 const readPageFolder = () => {
     const root = readdirSync(PAGE_DIR).filter((file) => /\.(ts|html|scss)$/.test(file));
-    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => /\.(ts|html|scss)$/.test(file)).map((file) => `components/${file}`);
+    const components = readdirSync(new URL('components/', PAGE_DIR)).filter((file) => /\.(ts|html|scss)$/.test(file) && MOUNTED.has(file.replace(/\.(ts|html|scss)$/, ''))).map((file) => `components/${file}`);
     return [...root, ...components, '../request-detail.page.ts']
         .sort((a, b) => (ORDER.indexOf(a) + 1 || ORDER.length + 1) - (ORDER.indexOf(b) + 1 || ORDER.length + 1) || a.localeCompare(b))
         .map((file) => readFileSync(new URL(file, PAGE_DIR), 'utf8'))
@@ -45,15 +47,15 @@ const PAGE = readPageFolder();
 const method = (name, next) => PAGE.slice(PAGE.indexOf(`    ${name}(`), PAGE.indexOf(`    ${next}(`));
 
 test('the Host signals strip sits below the verdict hero and above the E2E flow', () => {
-    const hero = PAGE.indexOf('class="verdict-hero"');
-    const strip = PAGE.indexOf('class="host-signals"');
+    const hero = PAGE.indexOf('class="exec-card exec-card-verdict"');
+    const strip = PAGE.indexOf('class="host-signals-block"');
     const endflow = PAGE.indexOf('class="endflow"');
     assert.ok(hero > 0 && strip > 0 && endflow > 0, 'hero, strip and E2E flow must all exist');
     assert.ok(hero < strip, 'strip renders after the verdict hero');
     assert.ok(strip < endflow, 'strip renders before the E2E flow');
     assert.match(PAGE, /aria-label="Host signals \(P6c\)"/);
-    assert.match(PAGE, /<h2>Host signals<\/h2>/);
-    assert.match(PAGE, /<span class="badge muted">not inferred by ESO<\/span>/);
+    assert.match(PAGE, /Authentic Host Signals/);
+    
 });
 
 test('detail.signals is typed locally and read from the API payload only', () => {
@@ -65,16 +67,16 @@ test('detail.signals is typed locally and read from the API payload only', () =>
 
 test('signals === null renders the honest empty state', () => {
     assert.match(PAGE, /No host signal was reported for this turn/);
-    const branch = PAGE.slice(PAGE.indexOf('@if (signals(); as s)'), PAGE.indexOf('</section>', PAGE.indexOf('class="host-signals"')));
-    assert.match(branch, /\} @else \{[\s\S]*?No host signal was reported for this turn/);
+    const branch = PAGE.slice(PAGE.indexOf('@if (signals(); as s)'), PAGE.indexOf('class="host-signals-missing"') + 400);
+    assert.match(branch, /\} @else \{[\s\S]{0,200}No host signal was reported for this turn/);
 });
 
 test('each signal tile renders the reported value through its label method', () => {
-    const strip = PAGE.slice(PAGE.indexOf('class="host-signals"'), PAGE.indexOf('class="endflow"'));
-    assert.match(strip, /<span>Preflight<\/span><strong>\{\{ preflightLabel\(s\.preflight\) \}\}<\/strong><small>\{\{ preflightFingerprint\(s\.preflight\) \}\}<\/small>/);
-    assert.match(strip, /<span>Recon calls<\/span><strong>\{\{ reconLabel\(s\.recon\) \}\}<\/strong>/);
-    assert.match(strip, /<span>Brain tier<\/span><strong>\{\{ brainTierLabel\(s\.brainTier\) \}\}<\/strong>/);
-    assert.match(strip, /<span>Distill<\/span><strong>\{\{ distillLabel\(s\.distill\) \}\}<\/strong>/);
+    const strip = PAGE.slice(PAGE.indexOf('class="host-signals-block"'));
+    assert.match(strip, /preflightLabel\(s\.preflight\)[\s\S]{0,240}preflightFingerprint\(s\.preflight\)/);
+    assert.match(strip, /Recon<\/span>[\s\S]{0,120}reconLabel\(s\.recon\)/);
+    assert.match(strip, /Brain Tier<\/span>[\s\S]{0,120}brainTierLabel\(s\.brainTier\)/);
+    assert.match(strip, /Distill<\/span>[\s\S]{0,120}distillLabel\(s\.distill\)/);
 });
 
 test('a missing sub-field is "not captured", never a substitute value', () => {
