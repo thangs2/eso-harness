@@ -390,11 +390,16 @@ export class BoundariesPanelComponent {
             return;
         }
         this.grantSaving.set(true);
-        const payload: { targetPrefix: string; kind: 'read' | 'write'; mode: 'once' | 'always'; ttlMinutes?: number } = {
+        // The API field is `ttlMs` (boundary-policy.service reads `input?.ttlMs`); sending
+        // `ttlMinutes` silently fell back to the server default, so the operator's TTL was ignored.
+        const ttlMinutes = Number(value.ttlMinutes);
+        const payload: { targetPrefix: string; kind: 'read' | 'write'; mode: 'once' | 'always'; ttlMs?: number } = {
             targetPrefix: target,
             kind: value.kind,
             mode: value.mode,
-            ...(value.mode === 'once' && value.ttlMinutes ? { ttlMinutes: Number(value.ttlMinutes) } : {}),
+            ...(value.mode === 'once' && Number.isFinite(ttlMinutes) && ttlMinutes > 0
+                ? { ttlMs: Math.round(ttlMinutes * 60_000) }
+                : {}),
         };
         this.service.createBoundaryGrant(this.consumerId(), payload).then(() => {
             this.grantForm.controls.target.setValue('');

@@ -40,9 +40,11 @@ test('BUG-06 · observatory không còn openTrace() chết', () => {
   assert.equal(/openTrace\(/.test(observatory), false);
 });
 
-test('BUG-41 · observation panel nói rõ giới hạn 100 dòng', () => {
-  assert.match(observationPanel, /readonly observationLimit = 100;/);
-  assert.match(observationPanel, /getObservations\(this\.consumerId\(\), this\.observationLimit\)/);
-  assert.match(observationPanelHtml, /latest \{\{ observationLimit \}\}/);
-  assert.match(observationPanelHtml, /Newest \{\{ observationLimit \}\} rows only/);
+test('BUG-41 · the observation list (and its cap) moved off settings to /observatory', () => {
+  // settings?tab=observation is config only now: consent + event scope. The timeline with its row
+  // cap lives on /observatory, so this panel must not claim a limit it no longer renders.
+  assert.doesNotMatch(observationPanel, /observationLimit/);
+  assert.doesNotMatch(observationPanel, /getObservations\(/);
+  assert.match(observationPanel, /Consent \+ event scope only/);
+  assert.match(observationPanelHtml, /Open Observatory/);
 });

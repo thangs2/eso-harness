@@ -6,15 +6,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+// A component is class + template + styles. Markup moved to .html when components split, so a
+// reader that only takes the .ts path silently misses the copy/controls under test.
+const read = (p) => {
+    const base = String(p).replace(/\.ts$/, '');
+    return [p, `${base}.html`, `${base}.scss`].map((f) => {
+        try { return readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'); } catch { return ''; }
+    }).join('\n');
+};
 
 const CONSUMERS = 'eso/ui/apps/control-plane/src/app/features/consumers';
 const HOSTS_BASE = read(`${CONSUMERS}/pages/settings-hosts.base.ts`);
 const STACK_BASE = read(`${CONSUMERS}/pages/settings-stack.base.ts`);
 const KNOWLEDGE_BASE = read(`${CONSUMERS}/pages/settings-knowledge.base.ts`);
 const TAIL_BASE = read(`${CONSUMERS}/pages/settings-tail.base.ts`);
+const CORE_BASE = read(`${CONSUMERS}/pages/settings-core.base.ts`);
 const BOUNDARY_TS = read(`${CONSUMERS}/components/boundaries-panel.component.ts`);
 const BOUNDARY_HTML = read(`${CONSUMERS}/components/boundaries-panel.component.html`);
+const GRANTS = read(`${CONSUMERS}/components/boundaries-grants.component.ts`);
+const HOST_DIALOG = read(`${CONSUMERS}/components/host-dialog.component.ts`);
 const OBSERVATION_TS = read(`${CONSUMERS}/components/observation-panel.component.ts`);
 const KB_TAB = read(`${CONSUMERS}/components/knowledge-tab.component.html`);
 const KB_OVERVIEW = read(`${CONSUMERS}/components/knowledge-overview.component.html`);
@@ -38,15 +48,15 @@ test('BUG-04 — Sources/Resolution read policy from the binding stack version',
 test('BUG-17 — write + always is blocked in the UI with a reason, no silent coercion', () => {
     assert.doesNotMatch(BOUNDARY_TS, /value\.kind === 'write' \? 'once' : value\.mode/);
     assert.match(BOUNDARY_TS, /kind === 'write' && this\.grantForm\.controls\.mode\.value === 'always'/);
-    assert.match(BOUNDARY_TS, /Write grants are single-use; pick the read kind for an always grant\./);
-    assert.match(BOUNDARY_HTML, /\[disabled\]="grantForm\.controls\.kind\.value === 'write'"/);
-    assert.match(BOUNDARY_HTML, /Write grants are single-use; choose the read kind for an always grant\./);
+    assert.match(GRANTS, /Write grants are single-use; choose the read kind for an always grant\./);
+    assert.match(GRANTS, /\[disabled\]="grantForm\(\)\.controls\.kind\.value === 'write'"/);
+    assert.match(GRANTS, /Choose the read kind for an always grant|choose the read kind for an always grant/);
     // Server invariant stays authoritative.
     assert.match(BOUNDARY_SERVICE, /INVALID_STATE', 'write grants cannot be always'/);
 });
 
 test('BUG-18 — grant expiry input maps to the server ttlMs field', () => {
-    assert.match(BOUNDARY_HTML, /formControlName="ttlMinutes"/);
+    assert.match(GRANTS, /formControlName="ttlMinutes"/);
     assert.match(BOUNDARY_TS, /grantTtlMaxMinutes\(\): number \{\s*return this\.grantForm\.controls\.kind\.value === 'write' \? 8 \* 60 : 90 \* 24 \* 60;/);
     assert.match(BOUNDARY_TS, /ttlMs: Math\.round\(ttlMinutes \* 60_000\)/);
     assert.match(BOUNDARY_SERVICE, /input\?\.ttlMs/);
@@ -68,7 +78,7 @@ test('BUG-34 — Create grant is guarded against double submit', () => {
     assert.match(BOUNDARY_TS, /readonly grantSaving = signal\(false\)/);
     assert.match(BOUNDARY_TS, /createGrant\(\): void \{\s*if \(this\.grantSaving\(\)\) return;/);
     assert.match(BOUNDARY_TS, /\.finally\(\(\) => this\.grantSaving\.set\(false\)\)/);
-    assert.match(BOUNDARY_HTML, /\[disabled\]="grantSaving\(\) \|\| !grantForm\.controls\.target\.value\.trim\(\)"/);
+    assert.match(GRANTS, /\[disabled\]="grantSaving\(\) \|\| !grantForm\(\)\.controls\.target\.value\.trim\(\)"/);
 });
 
 test('BUG-42 — draft is written (debounced) and cleared after a successful save', () => {
@@ -80,10 +90,12 @@ test('BUG-42 — draft is written (debounced) and cleared after a successful sav
     assert.match(TAIL_BASE, /this\.lastSaved\.set\(this\.currentDraft\(\)\);\s*this\.lastDraftBaseline\.set\(JSON\.stringify\(this\.draftSnapshot\(\)\)\);\s*this\.baselineReady\.set\(true\);\s*this\.clearDraft\(\);/);
 });
 
-test('BUG-36 — observation evidence is redacted like /events', () => {
-    assert.match(OBSERVATION_TS, /\['userQuery', 'prompt', 'requestBody'\]\.includes\(key\) \? '\[redacted\]'/);
-    assert.match(OBSERVATION_TS, /return JSON\.stringify\(this\.redactEvidence\(evidence \?\? null\), null, 2\)/);
-    assert.doesNotMatch(OBSERVATION_TS, /return JSON\.stringify\(evidence \?\? null, null, 2\)/);
+test('BUG-36 — the settings panel renders no evidence payload at all (no redaction needed)', () => {
+    // The timeline moved to /observatory, so this surface must not render prompt bodies, evidence
+    // JSON or a JSON.stringify of any payload. "No leak" is now enforced by having no surface.
+    assert.doesNotMatch(OBSERVATION_TS, /redactEvidence|JSON\.stringify\(/);
+    assert.doesNotMatch(OBSERVATION_TS, /userQuery|requestBody/);
+    assert.match(OBSERVATION_TS, /Consent \+ event scope only/);
 });
 
 test('BUG-15 — knowledge copy states the 50-row cap', () => {
@@ -103,7 +115,7 @@ test('BUG-14 — dead judgment/sufficiency code is removed from the observation 
     for (const symbol of ['runJudgment', 'judgmentInput', 'judgmentResult', 'judgmentLoading', 'judgmentError', 'evaluateSufficiency', 'JudgmentResponseDto']) {
         assert.ok(!OBSERVATION_TS.includes(symbol), `${symbol} must be gone`);
     }
-    assert.match(OBSERVATION_TS, /evaluateJev\(\): void/);
+    assert.match(CORE_BASE, /evaluateJev\(\): void/);
 });
 
 test('BUG-28 — applyBulkUpgrade chỉ đổi row chưa ở target (khớp affectedBindings)', () => {
