@@ -1160,7 +1160,9 @@ export class RequestService {
                 sub: jev
                     ? `${winner ?? 'not captured'} · ${jev.mode} · ${jev.band ?? 'band not reported'} · confidence ${jev.confidence ?? 'not captured'}`
                     : `${winner ?? 'not captured'} · JEV not reported`,
-                status: jev ? (jev.match ? 'ok' : 'warn') : 'info', tab: 'decisions',
+                // A report without a band has nothing to compare: calling it "match" would claim a
+                // check that never ran. `match` itself stays a boolean (contract); only the display is honest.
+                status: jev ? (jev.band ? (jev.match ? 'ok' : 'warn') : 'info') : 'info', tab: 'decisions',
                 // A recorded decision is evidence even without JEV; the winner alone answers "who decided".
                 evidenced: Boolean(decision) || Boolean(jev),
                 details: jev ? [
@@ -1172,8 +1174,8 @@ export class RequestService {
                     },
                     {
                         label: 'Band check',
-                        value: jev.match ? 'match' : 'mismatch',
-                        detail: `expected ${jev.expectedBand ?? 'not computable'}`,
+                        value: jev.band ? (jev.match ? 'match' : 'mismatch') : 'not reported',
+                        detail: jev.band ? `expected ${jev.expectedBand ?? 'not computable'}` : 'the host reported no band to compare',
                     },
                 ] : [
                     { label: 'Decision', value: winner ?? 'not captured', detail: basis ?? 'no basis recorded by host' },

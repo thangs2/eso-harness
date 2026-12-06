@@ -260,3 +260,32 @@ describe('Pipeline enrichment — Step 3, 4, and 7 stages', () => {
         assert.equal(sourcesRow.detail, 'sealed SHA-256 in receipt payload');
     });
 });
+
+// A JEV report that carries no band has nothing to compare. `match` stays boolean (true when there
+// is no band), so the display must not translate that into "match" — it would claim a check that
+// never ran, the same class of error as a green tick on a step with no evidence.
+describe('decision-jev — a band-less report is not a match', () => {
+    test('status is info and Band check says not reported', async () => {
+        const id = 'stages-jev-noband';
+        const { store, service } = await fixture(id);
+        await store.insertObservation(id, {
+            observationId: 't-noband-prompt', traceId: 't-noband', hostId: 'agy', runtimeKey: 'agy:agy',
+            workerId: 'worker-build', event: 'prompt.submitted', outcome: 'SUBMITTED',
+            evidence: { userQuery: 'do work', workerId: 'worker-build' },
+            at: '2026-12-05T10:00:00.000Z', idempotencyKey: 't-noband-prompt',
+        });
+        await store.insertObservation(id, {
+            observationId: 't-noband-decision', traceId: 't-noband', hostId: 'agy', runtimeKey: 'agy:agy',
+            workerId: 'worker-build', event: 'decision.recorded', outcome: 'PASS',
+            evidence: { verdict: 'allow', winner: 'worker-build', jev: { mode: 'active', consent: true, confidence: 0.9 } },
+            at: '2026-12-05T10:00:02.000Z', idempotencyKey: 't-noband-decision',
+        });
+        const detail = await service.get(id, 't-noband');
+        const stage2 = detail.systemStages.find((stage) => stage.id === 'decision-jev')!;
+        assert.equal(stage2.status, 'info', 'no band means no verdict on the band');
+        const bandCheck = (stage2.details as Array<{ label: string; value: string; detail?: string }> | undefined)
+            ?.find((row) => row.label === 'Band check');
+        assert.equal(bandCheck?.value, 'not reported');
+        assert.match(String(bandCheck?.detail), /no band to compare/);
+    });
+});
