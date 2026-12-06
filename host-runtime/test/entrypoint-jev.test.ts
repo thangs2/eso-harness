@@ -468,6 +468,27 @@ describe('W-JEV-11 — risk_guard is advisory, never a gate', () => {
         }
     });
 
+    // `shadow` must be observation-only: the same high risk produces NO warning, and the reason
+    // keeps the data summary from the client but not the advisory sentence.
+    it('shadow records the risk but raises no warning', async () => {
+        const s = await setup({
+            jev: { mode: 'shadow', consent: true, apiKeyRef: 'env:TYPESAFE_API_KEY' },
+            risk: 0.93,
+        });
+        try {
+            const report = await runEntrypoint(s.options as any);
+            expect(report.warnings.some((w) => w.startsWith('JEV_RISK_HIGH'))).toBe(false);
+            expect(s.seen.called).toBe(true);
+            const jev = s.decisions()[0].evidence.jev;
+            // Observation data still present…
+            expect(jev.reason ?? '').toContain('risk=0.93');
+            // …but not the active-only advisory sentence.
+            expect(jev.reason ?? '').not.toContain('advisory, not blocking');
+        } finally {
+            s.cleanup();
+        }
+    });
+
     it('a low noul raises nothing', async () => {
         const s = await setup({
             jev: { mode: 'active', consent: true, apiKeyRef: 'env:TYPESAFE_API_KEY' },

@@ -641,7 +641,12 @@ export async function runEntrypoint(options: EntrypointOptions): Promise<RunRepo
                 log(`[info] jev ${jevEvidence.mode}: band=${jevEvidence.band} confidence=${jevEvidence.confidence} decision=${jevEvidence.decision} state=${state.mode}`);
                 // Advisory only: a high probability that the described action is dangerous is worth
                 // telling the operator about, but it does not stop the turn (INV-JEV-2).
-                if (jevRisk.risk >= JEV_RISK_ADVISORY_THRESHOLD) {
+                //
+                // `active` only. In `shadow` the contract is "behaviourally identical to `off` apart
+                // from what it records" — a warning is a behaviour (it surfaces in `RunReport` and
+                // the CLI/UI), so shadow must not produce it. The `· risk=<p>` summary still rides in
+                // `reason` from the client, which is observation data, not an effect.
+                if (jevMode === 'active' && jevRisk.risk >= JEV_RISK_ADVISORY_THRESHOLD) {
                     warnings.push(`JEV_RISK_HIGH:${jevRisk.risk.toFixed(2)}`);
                     // `reason` is the only free-text field `validateJev` accepts inside `evidence.jev`
                     // (`event-contract.ts`), so the advisory rides there instead of a new field.
