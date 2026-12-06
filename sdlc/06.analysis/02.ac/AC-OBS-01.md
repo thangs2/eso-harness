@@ -23,8 +23,9 @@ type: acceptance-criteria
 | `AC-OBS-01-06` | happy · edge | 120 request, 3 host, 40 prompt con | lọc theo host + bật `Failures only` + sang trang 2 + expand 1 trace | đúng tập lọc; trang 2 hiện dòng 51–100; expand hiện prompt con `source ≠ agent` | bộ lọc giữ khi đổi trang | qc/eso-observatory-grid.test.mjs *(planned)* | không kiểm nội dung prompt body (bị cấm hiện) |
 | `AC-OBS-01-07` | failure · rbac | (a) API trả 500; (b) phiên hết hạn (401); (c) consumer bị từ chối (403) | tải trang | (a) `OBS_UPSTREAM_FAILED`; (b) (c) `OBS_DENIED` — luôn **mã + message** | không màn trắng, không lỗi thô | qc/eso-observatory-errors.test.mjs *(planned)* | không kiểm nội dung message của server |
 | `AC-OBS-01-08` | happy | trang đã tải | tương tác toàn bộ: đổi consumer · đổi view · play/stop · lọc · phân trang · expand | **0** request `POST/PUT/DELETE/PATCH` trong network log | dữ liệu không đổi trên server | qc/eso-observatory-readonly.test.mjs *(planned)* | không kiểm request do extension trình duyệt |
+| `AC-OBS-01-09` | happy · edge | consumer có turn mang `evidence.jev` ở cả 3 band; và consumer chưa có turn nào | tải `/observatory` | panel `<eso-jev-band-summary>` hiện 3 band (`open`/`confirm`/`auto`) với `turns`/`receiptSealedTurns`/`matched`/`mismatched`/`pass`/`blocked`/`p50LatencyMs`/tokens; dòng `Produced under:` nêu `mode`+2 ngưỡng; band **rỗng** hiện `not captured — no turn has produced this band yet`, **không** zero-fill; không kết luận nhân quả (`descriptiveOnly: true`) | không đổi dữ liệu (read-only) | `qc/eso-observatory-docs.test.mjs` · `eso/ui/test/jev-band-summary.test.mjs` | không kiểm gọi API thật |
 
-> Edge/failure được **gộp trong chính AC** (cột Loại ghi rõ) để giữ đúng 8 AC đã trace ở FRD/SRS.
+> Edge/failure được **gộp trong chính AC** (cột Loại ghi rõ) để giữ đúng số AC đã trace ở FRD/SRS (9, gồm band summary).
 
 ## 2. Postconditions
 
@@ -36,6 +37,7 @@ type: acceptance-criteria
 - `AC-OBS-01-06` → bộ lọc + vị trí trang không mất khi expand.
 - `AC-OBS-01-07` → mọi lỗi đi qua một đường hiển thị duy nhất có mã.
 - `AC-OBS-01-08` → server state bất biến.
+- `AC-OBS-01-09` → chỉ đọc; payload mô tả, không sinh receipt.
 
 ## 3. Test chứng minh (đường kiểm)
 

@@ -19,14 +19,15 @@ type: traceability-matrix
 | `AC-OBS-01-06` | `SCN-OBS-01-12` · `13` | #6 · #7 · #8 | `knowledge_observation` | `qc/eso-observatory-docs.test.mjs` |
 | `AC-OBS-01-07` | `SCN-OBS-01-14` · `15` · `16` | #1..#8 | — | `qc/eso-observatory-docs.test.mjs` |
 | `AC-OBS-01-08` | `SCN-OBS-01-17` | #1..#8 | — | `qc/eso-observatory-docs.test.mjs` |
+| `AC-OBS-01-09` | `SCN-OBS-01-18` | #9 | `knowledge_observation` | `qc/eso-observatory-docs.test.mjs` · `eso/ui/test/jev-band-summary.test.mjs` |
 
 ## Coverage
 
 | | |
 |---|---|
-| `AC` có ≥1 `SCN` | **8/8** |
-| `SCN` | 17 |
-| `AC` có test chạy được | **8/8** — `qc/eso-observatory-docs.test.mjs` (10 test) |
+| `AC` có ≥1 `SCN` | **9/9** |
+| `SCN` | 18 |
+| `AC` có test chạy được | **9/9** — `qc/eso-observatory-docs.test.mjs` (12 test) |
 | `tenant` | `OUT` + lý do (SCN §2) |
 | `rbac` | có (2 SCN) |
 

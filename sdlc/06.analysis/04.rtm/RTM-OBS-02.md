@@ -19,13 +19,14 @@ type: traceability-matrix
 | `AC-OBS-02-06` | `SCN-OBS-02-13` · `SCN-OBS-02-14` | `GET /api/v1/consumers/:id/requests/:requestId` | `knowledge_observation` · `platform.turn_verdict` | `eso/ui/test/observatory-revamp.test.mjs` · `eso/ui/test/turn-proof-sufficiency.test.mjs` · `qc/eso-request-spec-ref.test.mjs` |
 | `AC-OBS-02-07` | `SCN-OBS-02-15` · `SCN-OBS-02-16` · `SCN-OBS-02-17` | `GET /api/v1/consumers/:id/requests/:requestId` · `POST /api/v1/telemetry/ui` | `platform.turn_verdict` · `platform.ui_event` | `eso/ui/test/observatory-revamp.test.mjs` · `eso/control-plane/test/verdict.test.ts` |
 | `AC-OBS-02-08` | `SCN-OBS-02-18` · `SCN-OBS-02-19` | `POST /api/v1/consumers/:id/observations` · `POST /api/v1/consumers/:id/judgment` | `knowledge_observation` · `knowledge_worker` | `eso/control-plane/test/judgment.service.test.ts` · `host-runtime/test/answer-collector.test.ts` |
+| `AC-OBS-02-09` | `SCN-OBS-02-20` | `GET /api/v1/consumers/:id/requests/:requestId` | `knowledge_observation` | `eso/control-plane/test/http-contract.test.ts` |
 
 ## Coverage
 
 | | |
 |---|---|
-| `AC` có ≥1 `SCN` | **8/8** |
-| `SCN` | **19** (`18` automated + `1` rbac) |
-| `AC` có test tồn tại trên đĩa | **8/8** (`MISSING = 0`) |
+| `AC` có ≥1 `SCN` | **9/9** |
+| `SCN` | **20** (`19` automated + `1` rbac) |
+| `AC` có test tồn tại trên đĩa | **9/9** (`MISSING = 0`) |
 | `tenant` | `OUT` + lý do ([`SCN-OBS-02`](../03.scn/SCN-OBS-02.md) §2) |
 | `rbac` | có (`SCN-OBS-02-16`) |

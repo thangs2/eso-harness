@@ -33,6 +33,7 @@ type: scenario-matrix
 | `SCN-OBS-01-15` | `AC-OBS-01-07` | rbac | phiên hết hạn (401) | tải trang | `OBS_DENIED` | no |
 | `SCN-OBS-01-16` | `AC-OBS-01-07` | rbac | consumer bị từ chối (403) | tải trang | `OBS_DENIED` | no |
 | `SCN-OBS-01-17` | `AC-OBS-01-08` | happy | trang đã tải | tương tác toàn bộ | 0 request ghi trong network log | manual + log |
+| `SCN-OBS-01-18` | `AC-OBS-01-09` | happy · edge | 3 band có dữ liệu + 1 band rỗng | tải trang | 3 band hiện số; band rỗng hiện `not captured`, không `0` | yes |
 
 ## 2. `OUT` — có lý do
 

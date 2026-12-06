@@ -35,6 +35,7 @@ type: scenario-matrix
 | `SCN-OBS-02-17` | `AC-OBS-02-07` | failure | `:requestId` không tồn tại trong consumer | Gọi `GET /api/v1/consumers/:id/requests/:requestId` hoặc `ensureVerdict` | Trả `404 NOT_FOUND`, không bịa verdict hay ghi dòng vào `turn_verdict`; UI hiện `.error-panel` kèm link `← Requests` | yes |
 | `SCN-OBS-02-18` | `AC-OBS-02-08` | happy | Store có `worker-build` với `(role='builder', bar)` và `host-runtime` chạy trên `cwd` có file thật (`AGENTS.md`, `src/app.ts`) | Gọi `JudgmentService.evaluate` với `actor` & `workerId`; chạy `collectLocalAnswers` | Server giữ `authenticated_kind` thật, ép `role`/`bar` từ store; `collectLocalAnswers` tạo `answers` (`basis='verified'`, `exists='present'`), `packetItems` SHA-256 deterministic và emit `evidence.packet` + `action.recorded` + `decision.recorded` | yes |
 | `SCN-OBS-02-19` | `AC-OBS-02-08` | failure | Client gửi `actor.kind='machine'` giả mạo và hạ chuẩn `role.bar`; `host-runtime` gặp file thiếu hoặc `../outside.txt` | Gọi `JudgmentService.evaluate` (S1) và `collectLocalAnswers` (S3) | Server từ chối spoof `actor.kind` và reject/block theo `bar` thật của store (`INSUFFICIENT` → `block`); `collectLocalAnswers` ghi `exists='absent'`, `hash=null`, `packetItems=[]`, `packetHash=null` | yes |
+| `SCN-OBS-02-20` | `AC-OBS-02-09` | happy · edge | turn `auto @ 0.92` có `label=auto`; và turn cũ không có `label` | mở detail | hiện `label auto`; turn cũ hiện `—`; `reason` có `recon=`/`risk=` | yes |
 
 ## 2. `OUT` — có lý do
 

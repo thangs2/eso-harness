@@ -16,5 +16,6 @@ type: scenario-matrix
 | `SCN-49-3` | `AC-49-2` | happy | 4 kinds, chọn 2 | Save | lưu 2 event | yes |
 | `SCN-49-4` | `AC-49-3` | failure | consent off + JEV shadow | Save | `PROFILE_JEV_NEEDS_CONSENT` | yes |
 | `SCN-49-5` | `AC-49-3` | failure | threshold 1.5 | Save | `PROFILE_JEV_THRESHOLD` | yes |
-| `SCN-49-6` | `AC-49-4` | happy | có observation | xem timeline | read-only + link `/observatory` | yes |
+| `SCN-49-6` | `AC-49-4` | happy | có observation | xem timeline | read-only (có `<details>Evidence`); **không** có link `/observatory` | yes |
+| `SCN-49-7` | `AC-49-3` | failure | `apiKeyRef` = `vault:x` hoặc `secret:y` | Save (tab Stack) | `PROFILE_JEV_SECRET_REF` — **cả client và server** | yes |
 | `SCN-49-TENANT-OUT` | — | tenant | — | — | `OUT` — chưa multi-tenant | — |

@@ -84,10 +84,10 @@ test('AC-OBS-01-08 · read-only: page không gọi fetch/ghi trực tiếp', () 
     assert.match(UI, /chỉ đọc|read-only|Read-only/, 'UI phải nêu read-only');
 });
 
-test('chain · 8 AC có SCN và có dòng RTM', () => {
+test('chain · 9 AC có SCN và có dòng RTM', () => {
     const acs = [...AC.matchAll(/`(AC-OBS-01-\d\d)`/g)].map((m) => m[1]);
     const unique = [...new Set(acs)];
-    assert.equal(unique.length, 8, 'phải có 8 AC');
+    assert.equal(unique.length, 9, 'phải có 9 AC');
     for (const ac of unique) {
         assert.match(SCN, new RegExp(`\\|\\s*\`SCN-OBS-01-\\d\\d\`\\s*\\|\\s*\`${ac}\``), `SCN thiếu ${ac}`);
         assert.match(RTM, new RegExp(`\\|\\s*\`${ac}\``), `RTM thiếu ${ac}`);
@@ -97,4 +97,39 @@ test('chain · 8 AC có SCN và có dòng RTM', () => {
 test('no-duplication · UI doc không chứa endpoint; FRD không chứa bảng endpoint', () => {
     assert.doesNotMatch(UI, /GET \/api\//, 'UI doc không được chép endpoint');
     assert.doesNotMatch(FRD, /\|\s*`?GET \/api/, 'FRD không được có bảng endpoint');
+});
+
+// W4 — the band summary is descriptive by contract. These assertions pin the three things a
+// reader must be able to see without leaving the page: that "empty" is NOT zero, that the counts
+// were produced under specific thresholds, and that no causal claim is made.
+test('UI doc · JEV band summary (AC-OBS-01-09)', () => {
+    assert.match(UI, /eso-jev-band-summary/);
+    assert.match(UI, /Descriptive counts only/);
+    assert.match(UI, /not captured/);
+    assert.match(UI, /Produced under:|criteriaDenominators/);
+    for (const band of ['open', 'confirm', 'auto']) assert.match(UI, new RegExp(band), band);
+});
+
+// The standard requires DEPTH to be the LAST line of §Behavior and its four counts to equal the
+// number of rows actually present. A count that drifts from the tables is worse than no count.
+test('UI doc · DEPTH khớp số dòng B4/B5/B7/B8', () => {
+    const depth = UI.match(/\*\*DEPTH: branch (\d+) · cta (\d+) · error (\d+) · derived (\d+)/);
+    assert.ok(depth, 'thiếu dòng DEPTH');
+    const section = (name) => {
+        const start = UI.indexOf(`### ${name}`);
+        assert.ok(start >= 0, `thiếu ${name}`);
+        const next = UI.indexOf('### B', start + 4);
+        return UI.slice(start, next < 0 ? undefined : next);
+    };
+    // B4 is numbered (`| 1 |` …); the other three are not, so drop their header and separator.
+    const numbered = (name) => section(name).split('\n').filter((line) => /^\| \d+ \|/.test(line)).length;
+    const unnumbered = (name) => section(name).split('\n')
+        .filter((line) => line.startsWith('|') && !/^\|\s*-+/.test(line))
+        .slice(1)
+        .filter((line) => !/^\|\s*(UI field|Control|Nguồn|Computed|Giá trị)\s*\|/.test(line))
+        .length;
+    assert.equal(depth[1], String(numbered('B4')), 'branch');
+    assert.equal(depth[2], String(unnumbered('B5')), 'cta');
+    assert.equal(depth[3], String(unnumbered('B7')), 'error');
+    assert.equal(depth[4], String(unnumbered('B8')), 'derived');
 });

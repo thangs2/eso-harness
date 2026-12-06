@@ -27,8 +27,8 @@ test('FRD §1–§7 + bất biến sau publish', () => {
     assert.match(FRD, /STACK_VERSION_IMMUTABLE/);
 });
 
-test('AC-43 5 tiêu chí + SCN + RTM', () => {
-    for (let i = 1; i <= 5; i += 1) {
+test('AC-43 7 tiêu chí + SCN + RTM', () => {
+    for (let i = 1; i <= 7; i += 1) {
         assert.match(AC, new RegExp(`\`AC-43-${i}\``));
         assert.match(RTM, new RegExp(`\\|\\s*\`AC-43-${i}\``));
     }
@@ -43,4 +43,19 @@ test('code · endpoint stack-versions + service', () => {
 
 test('UI doc · không chép endpoint', () => {
     assert.doesNotMatch(UI, /GET \/api\//);
+});
+
+// W4 — the JEV block is not a footnote on this tab: it is policy the host will consume.
+// These assertions pin the doc to the three real error codes and the regression that lost the
+// credential ref on Save, so a future edit cannot quietly drop either.
+test('UI doc · khối Judgment · JEV (AC-43-6/7)', () => {
+    assert.match(UI, /Judgment · JEV/);
+    assert.match(UI, /API key ref/);
+    assert.match(UI, /env:<VAR_NAME>|env:&lt;VAR_NAME&gt;|`env:/);
+    for (const code of ['PROFILE_JEV_NEEDS_CONSENT', 'PROFILE_JEV_THRESHOLD', 'PROFILE_JEV_SECRET_REF']) {
+        assert.match(UI, new RegExp(code), code);
+    }
+    assert.match(UI, /Evaluate decision/);
+    assert.match(UI, /previousJev/);
+    assert.match(FRD, /7\.6b/);
 });
