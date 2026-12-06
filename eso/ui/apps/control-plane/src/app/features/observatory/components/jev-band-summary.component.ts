@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
+import { RouterLink } from '@angular/router';
 import { CONTROL_PLANE_API_CLIENT } from '../../../core/tokens.js';
 import type { JevBandStatsDto, JevBandSummaryDto } from '../../../../../../../libs/api-client/types.js';
 
@@ -31,7 +32,7 @@ const BAND_ORDER: Array<{ key: BandKey; label: string }> = [
 @Component({
     selector: 'eso-jev-band-summary',
     standalone: true,
-    imports: [MatButtonModule],
+    imports: [MatButtonModule, RouterLink ],
     templateUrl: './jev-band-summary.component.html',
     styleUrl: './jev-band-summary.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

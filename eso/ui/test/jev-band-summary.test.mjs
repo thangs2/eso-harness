@@ -76,3 +76,14 @@ test('W-JEV-7 · scss dùng token, không hardcode px cho spacing', () => {
     assert.match(SCSS, /var\(--space-/);
     assert.equal(/margin:\s*\d+px/.test(SCSS), false, 'spacing phải dùng token, không px thô');
 });
+
+// A panel that reports a mismatch but offers no way to act on it leaves the operator stranded.
+// The link must point at the tab that actually owns the policy, and must not render without a
+// consumer (a link to `/consumers//settings` would be broken, not merely useless).
+test('W-JEV-7 · panel offers a shortcut to the JEV policy tab', () => {
+    assert.match(HTML, /Configure JEV policy/);
+    assert.match(HTML, /\[routerLink\]="\['\/consumers', consumerId\(\), 'settings'\]"/);
+    assert.match(HTML, /\[queryParams\]="\{ tab: 'stack' \}"/);
+    assert.match(HTML, /@if \(consumerId\(\)\)/);
+    assert.match(TS, /RouterLink/);
+});
