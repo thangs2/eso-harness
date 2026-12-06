@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
-# BE demo — eso/control-plane (NestJS/Fastify). Stable entrypoint; batch is an argument.
-# Usage: start-be.sh [--batch=YYYY-MM-DD-eso-X-Y] [--check|--serve] [--no-build] [--port=N]
+# BE demo — eso/control-plane (NestJS/Fastify). Stable entrypoint; always uses the latest demo batch.
+# Usage: start-be.sh [--check|--serve] [--no-build] [--port=N] [--consumer=<id>]
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MODE="--check"
-BATCH=""
 CONSUMER=""
 EXTRA=()
 for arg in "$@"; do
   case "$arg" in
-    --batch=*) BATCH="${arg#*=}" ;;
+    --batch|--batch=*) echo "--batch is no longer supported: the script always uses the latest demo batch." >&2; exit 2 ;;
     --consumer=*) CONSUMER="${arg#*=}" ;;
     --check|--serve) MODE="$arg" ;;
-    -h|--help) echo "usage: $0 [--batch=YYYY-MM-DD-eso-X-Y] [--check|--serve] [--no-build] [--port=N] [--consumer=<id>]"; exit 0 ;;
+    -h|--help) echo "usage: $0 [--check|--serve] [--no-build] [--port=N] [--consumer=<id>]"; exit 0 ;;
     *) EXTRA+=("$arg") ;;
   esac
 done
@@ -46,13 +45,9 @@ if [ -n "$CONSUMER" ]; then
   fi
   EXTRA+=("--consumer=$CONSUMER")
 fi
-if [ -z "$BATCH" ]; then
-  BATCH="$(ls -1 "$ROOT/sdlc/98.delivery/demo" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}-' | sort | tail -1)"
-fi
-if [ ! -f "$ROOT/sdlc/98.delivery/demo/$BATCH/00.index.md" ]; then
-  echo "unknown demo batch: $BATCH" >&2
-  echo "available:" >&2
-  ls -1 "$ROOT/sdlc/98.delivery/demo" | grep -E '^[0-9]{4}-' >&2 || true
+BATCH="$(ls -1 "$ROOT/sdlc/98.delivery/demo" 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}-' | sort | tail -1 || true)"
+if [ -z "$BATCH" ] || [ ! -f "$ROOT/sdlc/98.delivery/demo/$BATCH/00.index.md" ]; then
+  echo "no demo batch found under sdlc/98.delivery/demo (expected <date>-<batch>/00.index.md)" >&2
   exit 2
 fi
 echo "[start-be] batch=$BATCH mode=$MODE"

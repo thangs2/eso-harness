@@ -1,21 +1,17 @@
 #!/usr/bin/env bash
-# FE demo — eso/ui (Angular build + structure + AC tests). Stable entrypoint; batch is an argument.
-# Usage: start-fe.sh [--batch=YYYY-MM-DD-eso-X-Y]
+# FE demo — eso/ui (Angular build + structure + AC tests). Stable entrypoint; always uses the latest demo batch.
+# Usage: start-fe.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-BATCH=""
 for arg in "$@"; do
   case "$arg" in
-    --batch=*) BATCH="${arg#*=}" ;;
-    -h|--help) echo "usage: $0 [--batch=YYYY-MM-DD-eso-X-Y]"; exit 0 ;;
+    -h|--help) echo "usage: $0"; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
-if [ -z "$BATCH" ]; then
-  BATCH="$(ls -1 "$ROOT/sdlc/98.delivery/demo" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}-' | sort | tail -1)"
-fi
-if [ ! -f "$ROOT/sdlc/98.delivery/demo/$BATCH/00.index.md" ]; then
-  echo "unknown demo batch: $BATCH" >&2
+BATCH="$(ls -1 "$ROOT/sdlc/98.delivery/demo" 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}-' | sort | tail -1 || true)"
+if [ -z "$BATCH" ] || [ ! -f "$ROOT/sdlc/98.delivery/demo/$BATCH/00.index.md" ]; then
+  echo "no demo batch found under sdlc/98.delivery/demo (expected <date>-<batch>/00.index.md)" >&2
   exit 2
 fi
 echo "[start-fe] batch=$BATCH"
