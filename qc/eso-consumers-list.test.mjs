@@ -12,7 +12,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const doc = (p) => readFileSync(new URL(`../sdlc/${p}`, import.meta.url), 'utf8');
-const src = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+const src = (p) => {
+    const base = String(p).replace(/\.ts$/, '');
+    return [p, `${base}.html`, `${base}.scss`].map((f) => {
+        try { return readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'); } catch { return ''; }
+    }).join('\n');
+};
 
 const FRD = doc('05.requirements/01.specification/03.frd/01.control-plane-ui.md');
 const SRS_IF = doc('05.requirements/01.specification/04.srs/04.external-interfaces.md');

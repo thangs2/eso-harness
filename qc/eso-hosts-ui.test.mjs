@@ -2,7 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const PAGE = readFileSync('eso/ui/apps/control-plane/src/app/features/hosts/pages/hosts.page.ts', 'utf8');
+const bundle = (p) => {
+    const base = p.replace(/\.ts$/, '');
+    return [p, `${base}.html`, `${base}.scss`].map((f) => {
+        try { return readFileSync(f, 'utf8'); } catch { return ''; }
+    }).join('\n');
+};
+const PAGE = bundle('eso/ui/apps/control-plane/src/app/features/hosts/pages/hosts.page.ts');
 const CLIENT = readFileSync('eso/ui/libs/api-client/client.ts', 'utf8');
 
 test('AC-54-1 · ghi host dùng PUT /hosts/{hostId}, KHÔNG POST /hosts', () => {

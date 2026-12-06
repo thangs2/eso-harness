@@ -17,10 +17,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const src = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+const src = (p) => {
+    const base = String(p).replace(/\.ts$/, '');
+    return [p, `${base}.html`, `${base}.scss`].map((f) => {
+        try { return readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'); } catch { return ''; }
+    }).join('\n');
+};
 
 const OBSERVATORY = src('eso/ui/apps/control-plane/src/app/features/observatory/pages/observatory.page.ts');
 const REQUEST = src('eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail.page.ts');
+// The normative spec line lives in the verdict panel after the component split.
+const VERDICT = src('eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/verdict-panel.component.ts');
+// The raw-evidence <details> moved into the waterfall panel; the page keeps the telemetry emit.
+const WATERFALL = src('eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/waterfall-panel.component.ts');
 const CLIENT = src('eso/ui/libs/api-client/client.ts');
 const SERVER = src('eso/control-plane/src/common/http/server.ts');
 const SERVICE = src('eso/control-plane/src/modules/telemetry/telemetry.service.ts');
@@ -48,9 +57,11 @@ test('SCN-V2-2 — the two surface opens and the evidence expand are wired', () 
     assert.match(REQUEST, /'raw\.evidence\.expand'/);
 
     // Request-detail evidence is a real <details> toggle, and only an opening counts.
-    assert.match(REQUEST, /<details \(toggle\)="trackEvidence\(\$event\)">/);
-    assert.match(REQUEST, /trackEvidence\(event: Event\): void \{/);
-    assert.match(REQUEST, /open\) return/);
+    assert.match(WATERFALL, /<details class="event-evidence" \(toggle\)="onEvidenceToggle\(\$event\)">/);
+    assert.match(WATERFALL, /onEvidenceToggle\(event: Event\): void \{/);
+    assert.match(REQUEST, /trackRawEvidence\(\): void \{/);
+    assert.match(REQUEST, /\(rawEvidenceOpened\)="trackRawEvidence\(\)"/);
+    assert.match(WATERFALL, /open\) return/);
 
     // Every page calls the client method (3 call sites incl. the toggle handler).
     for (const page of [OBSERVATORY, REQUEST]) {
@@ -106,11 +117,11 @@ test('SCN-V2-6 — raw.json.copy is not emitted; the only copy affordance copies
     // 2026-11-24 (B0-9 option C): the request page copies the normative *doc path* only — never raw
     // JSON, evidence bytes or the prompt body — and emits no surface (the enum has none for it;
     // inventing one would be exactly the fake event this test forbids).
-    assert.match(REQUEST, /\(click\)="copySpecPath\(ref\.doc\)"/);
-    assert.match(REQUEST, /clipboard\.writeText\(path\)/);
-    assert.equal(/clipboard\.writeText\(([^)]*)\)/.exec(REQUEST)?.[1], 'path');
+    assert.match(VERDICT, /\(click\)="copySpecPath\(ref\.doc\)"/);
+    assert.match(VERDICT, /clipboard\.writeText\(path\)/);
+    assert.equal(/clipboard\.writeText\(([^)]*)\)/.exec(VERDICT)?.[1], 'path');
     // Exactly one clipboard call site in the page.
-    assert.equal((REQUEST.match(/navigator\.clipboard/g) ?? []).length, 1);
+    assert.equal((VERDICT.match(/navigator\.clipboard/g) ?? []).length, 1);
     // No other page grew a clipboard call site.
     for (const source of [OBSERVATORY, CLIENT]) {
         assert.doesNotMatch(source, /navigator\.clipboard/);

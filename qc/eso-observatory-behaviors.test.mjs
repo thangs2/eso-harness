@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const DOC = readFileSync(new URL('../sdlc/08.ui-design/20.pages/01.observatory.md', import.meta.url), 'utf8');
-const GRID = readFileSync(new URL('../eso/ui/apps/control-plane/src/app/features/observatory/components/request-grid.component.ts', import.meta.url), 'utf8');
-const PAGE = readFileSync(new URL('../eso/ui/apps/control-plane/src/app/features/observatory/pages/observatory.page.ts', import.meta.url), 'utf8');
+const bundle = (u) => [u, new URL(u.href.replace(/\.ts$/, '.html')), new URL(u.href.replace(/\.ts$/, '.scss'))]
+    .map((f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } })
+    .join('\n');
+const GRID = bundle(new URL('../eso/ui/apps/control-plane/src/app/features/observatory/components/request-grid.component.ts', import.meta.url));
+const PAGE = bundle(new URL('../eso/ui/apps/control-plane/src/app/features/observatory/pages/observatory.page.ts', import.meta.url));
 const REQ = readFileSync(new URL('../eso/control-plane/src/modules/requests/request.service.ts', import.meta.url), 'utf8');
 
 test('§0.3 documents the 8 interaction rules the operator asked about', () => {
