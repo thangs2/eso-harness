@@ -2,8 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const GUIDE = readFileSync(new URL('../eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/step-guide.component.ts', import.meta.url), 'utf8');
-const FLOW = readFileSync(new URL('../eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/pipeline-flow.component.ts', import.meta.url), 'utf8');
+const bundle = (p) => {
+    const base = p.replace(/\.ts$/, '');
+    return [p, `${base}.html`, `${base}.scss`].map((f) => {
+        try { return readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'); } catch { return ''; }
+    }).join('\n');
+};
+const GUIDE = bundle('eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/step-guide.component.ts');
+const FLOW = bundle('eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/pipeline-flow.component.ts');
 const REQ = readFileSync(new URL('../eso/control-plane/src/modules/requests/request.service.ts', import.meta.url), 'utf8');
 
 test('Step 1 guide explains all four law states, including text-only', () => {
@@ -15,7 +21,7 @@ test('Step 1 guide explains all four law states, including text-only', () => {
 });
 
 test('stage guide is a dialog reachable from every E2E step', () => {
-  assert.match(GUIDE, /<dialog #dialog class="guide"/);
+  assert.match(GUIDE, /<dialog #dialog class="[^"]*\bguide\b/);
   assert.match(GUIDE, /showModal\(\)/);
   assert.match(FLOW, /<eso-step-guide #stepGuide \/>/);
   assert.match(FLOW, /stepGuide\?\.open\(step\)/);
