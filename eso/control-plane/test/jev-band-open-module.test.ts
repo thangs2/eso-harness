@@ -12,6 +12,7 @@
  */
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,7 +29,6 @@ import {
 import { LearningService } from '../src/modules/learning/learning.service.js';
 import { applyProposal } from '../../learn/src/propose.mjs';
 import type { RequestEvent } from '../src/modules/requests/request.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -36,7 +36,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 const operator = { kind: 'operator' as const, label: 'operator@test' };
 
 async function fixture(id: string) {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryVerdictObsRepo();
     const root = mkdtempSync(join(tmpdir(), 'eso-learn-band-'));
     roots.push(root);
     mkdirSync(join(root, '.harness'), { recursive: true });

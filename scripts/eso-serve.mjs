@@ -2,7 +2,7 @@
 /**
  * `eso serve` equivalent for the baseline control plane.
  *
- * The HTTP server needs Bun.SQL (no `pg` dependency), so this wrapper starts
+ * The HTTP server runs on Bun with the `pg` driver, so this wrapper starts
  * `eso/control-plane/src/common/http/server.ts` under Bun and forwards signals.
  *
  * Usage: node scripts/eso-serve.mjs   (source eso/.env first)

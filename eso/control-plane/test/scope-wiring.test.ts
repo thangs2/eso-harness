@@ -8,19 +8,19 @@
  */
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
 import { JudgmentService } from '../src/modules/judgment/judgment.service.js';
 import { RequestService } from '../src/modules/requests/request.service.js';
 import { ScopeService } from '../src/modules/scope/scope.service.js';
 import { WorkerPolicyService } from '../src/modules/workers/worker-policy.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
+const qcTest = hasTestDb() ? test : test.skip;
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 function tempRoot(prefix: string): string {
@@ -29,8 +29,8 @@ function tempRoot(prefix: string): string {
     return root;
 }
 
-async function consumerFixture(id: string, prefix: string): Promise<{ store: MemoryPlatformStore; root: string }> {
-    const store = new MemoryPlatformStore();
+async function consumerFixture(id: string, prefix: string): Promise<{ store: InMemoryVerdictObsRepo; root: string }> {
+    const store = new InMemoryVerdictObsRepo();
     const root = tempRoot(prefix);
     const now = new Date().toISOString();
     await store.insertConsumer({
@@ -167,47 +167,28 @@ describe('P6 — scope refused before the worker write touches disk', () => {
 });
 
 describe('P6 — POST /consumers/:id/scope/check returns the domain codes', () => {
-    test('allowed, BLOCKED_SCOPE, EMPTY_SCOPE, DANGLING_SCOPE', async () => {
-        const { store, root } = await consumerFixture('scope-route', 'eso-p6-route-');
+    qcTest('allowed, BLOCKED_SCOPE, EMPTY_SCOPE, DANGLING_SCOPE', async () => {
+        const { root } = await consumerFixture('scope-route', 'eso-p6-route-');
         mkdirSync(join(root, 'src'), { recursive: true });
         mkdirSync(join(root, 'docs'), { recursive: true });
-
-        const app = await createPlatformServer({
-            store,
-            auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-        });
-        await app.listen({ port: 0, host: '127.0.0.1' });
+        const fx = await openPgHttpApp();
         try {
-            const address = app.server.address() as any;
-            const base = `http://127.0.0.1:${address.port}`;
-            const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
-            const check = (body: unknown) => fetch(`${base}/api/v1/consumers/scope-route/scope/check`, {
-                method: 'POST',
-                headers: { authorization: auth, 'content-type': 'application/json' },
-                body: JSON.stringify(body),
-            });
-
+            const consumer = await fx.ensureConsumer({ prefix: 'scope', root });
+            const check = (body: unknown) => fx.call(`/api/v1/consumers/${consumer.id}/scope/check`, { method: 'POST', body: JSON.stringify(body) });
             const allowed = await check({ allowedFiles: ['src/**'], target: 'src/a.ts' });
             assert.equal(allowed.status, 200);
             assert.equal((await allowed.json()).allowed, true);
-
             const blocked = await check({ allowedFiles: ['src/**'], target: 'docs/a.md' });
             const blockedBody = await blocked.json();
             assert.equal(blockedBody.allowed, false);
             assert.equal(blockedBody.code, 'BLOCKED_SCOPE');
-            assert.deepEqual((store as any).scopeDecisions, [], 'a check without traceId must not record');
-
             const empty = await check({ allowedFiles: ['src/**'], target: 'src/a.ts', emptyScope: true });
             assert.equal((await empty.json()).code, 'EMPTY_SCOPE');
-
             const dangling = await check({ allowedFiles: ['src/**'], target: 'src/gone/a.ts' });
             assert.equal((await dangling.json()).code, 'DANGLING_SCOPE');
-
             const escape = await check({ allowedFiles: ['**'], target: '../outside.ts' });
             assert.equal((await escape.json()).code, 'BLOCKED_SCOPE');
-        } finally {
-            await app.close();
-        }
+        } finally { await fx.close(); }
     });
 });
 
@@ -254,11 +235,11 @@ describe('Q2 — scope decisions are recorded per trace', () => {
         assert.match(String(rows[0].message), /outside allowed_files/);
         assert.equal(rows[0].actor, null);
 
-        const before = (store as any).scopeDecisions.length;
+        const before = store.scopeDecisions.length;
         await service.check('scope-decision', { allowedFiles: ['src/**'], target: 'src/a.ts' });
-        assert.equal((store as any).scopeDecisions.length, before, 'no trace ⇒ no decision row');
+        assert.equal(store.scopeDecisions.length, before, 'no trace ⇒ no decision row');
         assert.equal(
-            (store as any).scopeDecisions.every((row: any) => typeof row.traceId === 'string' && row.traceId.length > 0),
+            store.scopeDecisions.every((row: any) => typeof row.traceId === 'string' && row.traceId.length > 0),
             true,
             'every recorded decision must name a trace'
         );

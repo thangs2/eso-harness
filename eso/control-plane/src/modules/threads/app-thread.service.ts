@@ -74,8 +74,16 @@ function turnDto(row: any): any {
     };
 }
 
+export interface AppThreadStore {
+    getConsumer(...args: any[]): any;
+    upsertAppThread(...args: any[]): any;
+    getAppThread(...args: any[]): any;
+    appendAppThreadTurn(...args: any[]): any;
+    listAppThreadTurns(...args: any[]): any;
+}
+
 export class AppThreadService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: AppThreadStore) {}
 
     private async assertConsumer(consumerId: string): Promise<string> {
         const id = assertConsumerId(consumerId);

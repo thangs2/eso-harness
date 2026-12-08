@@ -5,7 +5,7 @@
  */
 import { fail } from '../../../../platform/registry/errors.js';
 import { assertConsumerId, type PlatformStore } from '../../../../platform/registry/store.js';
-import type { BunScopedDb } from '../../../../common/db/isolation.js';
+import type { ScopedDb } from '../../../../common/db/isolation.js';
 
 export type ImpactDirection = 'downstream' | 'upstream';
 
@@ -29,10 +29,12 @@ function numberInRange(value: unknown, fallback: number, max: number): number {
     return Math.min(Math.floor(parsed), max);
 }
 
+export interface GraphImpactStore { getConsumer(id: string): Promise<any> | any; }
+
 export class GraphImpactService {
     constructor(
-        private readonly store: PlatformStore,
-        private readonly scoped: BunScopedDb | null,
+        private readonly store: GraphImpactStore,
+        private readonly scoped: ScopedDb | null,
     ) {}
 
     async impact(consumerId: string, query: ImpactQuery) {

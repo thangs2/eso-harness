@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { fail } from '../../../platform/registry/errors.js';
-import { assertConsumerId, type PlatformStore } from '../../../platform/registry/store.js';
+import { assertConsumerId, type PlatformStore, type RegistryStore } from '../../../platform/registry/store.js';
 import type { Actor, ConsumerRecord } from '../../../platform/registry/types.js';
 import { GENERATED_MARKER } from '../registration/registration.service.js';
 
@@ -14,7 +14,7 @@ import { GENERATED_MARKER } from '../registration/registration.service.js';
  * file is removed only when it carries the `_generated` marker (never a hand-written file).
  */
 export class PurgeService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: RegistryStore) {}
 
     async purge(id: string, confirmId: string, actor: Actor): Promise<ConsumerRecord> {
         const consumerId = assertConsumerId(id);

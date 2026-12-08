@@ -14,8 +14,8 @@ export async function createTestPgGraph() {
 
     const schema = `test_graph_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-    const admin = new Bun.SQL(url);
-    await admin.unsafe(`CREATE SCHEMA ${schema};`);
+    const admin = createDbAdapter(url);
+    await admin.exec(`CREATE SCHEMA ${schema};`);
     await admin.close();
 
     const db = createDbAdapter(url, { schema });
@@ -29,8 +29,8 @@ export async function createTestPgGraph() {
                 await db.close();
             } catch {}
             try {
-                const cleanupAdmin = new Bun.SQL(url);
-                await cleanupAdmin.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE;`);
+                const cleanupAdmin = createDbAdapter(url);
+                await cleanupAdmin.exec(`DROP SCHEMA IF EXISTS ${schema} CASCADE;`);
                 await cleanupAdmin.close();
             } catch {}
         },

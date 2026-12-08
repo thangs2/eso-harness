@@ -4,10 +4,11 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
+import { createTestRunner } from './helpers/pg-test-db.js';
 
 import {
-    BunSqlPlatformStore,
-    MemoryPlatformStore,
+    PgPlatformStore,
     RegistryService,
     type Actor,
 } from '../src/platform/registry/index.js';
@@ -35,7 +36,7 @@ async function cleanup(sql: any, id: string): Promise<void> {
     await sql.unsafe(`DROP SCHEMA IF EXISTS "c_${id}" CASCADE`);
 }
 
-class FailingEventStore extends MemoryPlatformStore {
+class FailingEventStore extends InMemoryRegistryRepo {
     failEvents = false;
     override async appendEvent(event: any): Promise<any> {
         if (this.failEvents) throw new Error('injected event failure');
@@ -50,7 +51,7 @@ describe('L1.2 — event store write', () => {
             ['created', 'updated', 'retired', 'reactivated', 'deleted', 'restored', 'purged', 'materialized']
         );
 
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         const registry = new RegistryService(store);
         await registry.initialize();
         await registry.createConsumer({ id: 'evt-unit', name: 'Event unit', root, actor });
@@ -75,7 +76,7 @@ describe('L1.2 — event store write', () => {
     });
 
     test('SCN-14-2 · AC-14-2 — Ghi event trong transaction khi tạo/đổi trạng thái consumer · tdd-impl', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         const registry = new RegistryService(store);
         await registry.initialize();
         await registry.createConsumer({ id: 'evt-impl', name: 'Event impl', root, actor });
@@ -126,8 +127,8 @@ describe('L1.2 — event store write', () => {
     });
 
     qcTest('SCN-14-2 · AC-14-2 — Ghi event trong transaction khi tạo/đổi trạng thái consumer · tdd-qc', async () => {
-        const sql = new (globalThis as any).Bun.SQL(dbUrl());
-        const store = new BunSqlPlatformStore(sql);
+        const sql = createTestRunner(dbUrl());
+        const store = new PgPlatformStore(sql);
         const registry = new RegistryService(store);
         const writer = new EventWriter(store);
         const id = `l12-${Date.now().toString(36)}`;

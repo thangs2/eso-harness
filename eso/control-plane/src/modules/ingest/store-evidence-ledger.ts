@@ -8,7 +8,7 @@
  * Append-only: the adapter only implements `appendBatch` + `list`; there is no update/delete.
  */
 import type { AppendedRecord, EvidenceLedger, EvidenceRecord } from './ingest.service.js';
-import type { EvidenceRow, EvidenceWrite, PlatformStore } from '../../platform/registry/store.js';
+import type { EvidenceAppended, EvidenceOrigin, EvidenceRow, EvidenceWrite } from '../../platform/registry/store.js';
 
 function iso(value: string | Date | null | undefined): string | null {
     if (value === null || value === undefined) return null;
@@ -57,8 +57,13 @@ function fromRow(consumerId: string, row: EvidenceRow): EvidenceRecord {
     };
 }
 
+export interface EvidenceLedgerStore {
+    appendEvidence(consumerId: string, items: EvidenceWrite[]): Promise<EvidenceAppended[]>;
+    listEvidence(consumerId: string, options?: { origin?: EvidenceOrigin }): Promise<EvidenceRow[]>;
+}
+
 export class StoreEvidenceLedger implements EvidenceLedger {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: EvidenceLedgerStore) {}
 
     async appendBatch(records: ReadonlyArray<EvidenceRecord>): Promise<AppendedRecord[]> {
         const appended: AppendedRecord[] = new Array(records.length);

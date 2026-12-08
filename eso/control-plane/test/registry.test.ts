@@ -4,13 +4,14 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
+import { createTestRunner } from './helpers/pg-test-db.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-    BunSqlPlatformStore,
-    MemoryPlatformStore,
+    PgPlatformStore,
     RegistryService,
     type Actor,
 } from '../src/platform/registry/index.js';
@@ -39,11 +40,11 @@ async function cleanup(sql: any, id: string): Promise<void> {
 }
 
 async function fixture(): Promise<{
-    store: MemoryPlatformStore;
+    store: InMemoryRegistryRepo;
     query: RegistryQueryService;
     dirs: string[];
 }> {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryRegistryRepo();
     const registry = new RegistryService(store);
     await registry.initialize();
     const registration = new RegistrationService(registry, store);
@@ -143,8 +144,8 @@ describe('L3.2 — registry list/detail', () => {
     });
 
     qcTest('SCN-04-1 · AC-04-1 — Registry list/detail · tdd-qc', async () => {
-        const sql = new (globalThis as any).Bun.SQL(dbUrl());
-        const store = new BunSqlPlatformStore(sql);
+        const sql = createTestRunner(dbUrl());
+        const store = new PgPlatformStore(sql);
         const registry = new RegistryService(store);
         const registration = new RegistrationService(registry, store);
         const query = new RegistryQueryService(store);

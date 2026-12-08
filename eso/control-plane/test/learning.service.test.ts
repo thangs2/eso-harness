@@ -4,19 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { LearningService } from '../src/modules/learning/learning.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 async function fixture() {
-    const store = new MemoryPlatformStore();
+    const events: any[] = [];
+    const record: any = { id: 'learning-consumer', name: 'Learning', root: '/tmp/eso-learning', sdlcRoot: 'sdlc', schemaName: 'c_learning', status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const store: any = { getConsumer: async (id: string) => id === record.id ? record : null, listObservations: async () => [], appendEvent: async (e: any) => { events.push(e); return e; }, listEvents: async (id: string) => events.filter((e: any) => e.consumerId === id) };
     const root = mkdtempSync(join(tmpdir(), 'eso-learning-'));
     roots.push(root);
-    await store.insertConsumer({
-        id: 'learning-consumer', name: 'Learning', root, sdlcRoot: 'sdlc', schemaName: 'c_learning', status: 'ready', version: 1,
-        storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    });
     return { service: new LearningService(store), store };
 }
 

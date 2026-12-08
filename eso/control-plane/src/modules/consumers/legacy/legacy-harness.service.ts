@@ -56,8 +56,13 @@ function archiveStamp(now: Date): string {
     return now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 }
 
+export interface LegacyHarnessStore {
+    getConsumer(...args: any[]): any;
+    appendEvent(...args: any[]): any;
+}
+
 export class LegacyHarnessService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: LegacyHarnessStore) {}
 
     async inspect(consumerId: string): Promise<{ consumerId: string; detected: boolean; entries: LegacyEntry[]; archivePath: string | null }> {
         const consumer = await this.consumer(consumerId);

@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { describe, test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +15,6 @@ import { DatabaseModule } from '../src/common/infrastructure/database.module.js'
 import { DatabaseService } from '../src/common/infrastructure/database.service.js';
 import { ProvisioningApiModule } from '../src/provisioning/api/provisioning-api.module.js';
 import { ProvisioningApiService } from '../src/provisioning/api/provisioning-api.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const AUTH_TOKEN = 'test-token-provisioning-api';
 
@@ -29,12 +29,12 @@ class ProvisioningTestAppModule {}
 
 describe('P1-ESO-634-L5.8-api — Provisioning HTTP Endpoints', () => {
     let app: NestFastifyApplication;
-    let store: MemoryPlatformStore;
+    let store: InMemoryRegistryRepo;
     let baseUrl: string;
     let tempDirs: string[] = [];
 
     beforeEach(async () => {
-        store = new MemoryPlatformStore();
+        store = new InMemoryRegistryRepo();
         await store.ensurePlatformSchema();
 
         const adapter = new FastifyAdapter();

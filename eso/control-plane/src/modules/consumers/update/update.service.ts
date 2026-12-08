@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { fail } from '../../../platform/registry/errors.js';
-import { assertConsumerId, type PlatformStore } from '../../../platform/registry/store.js';
+import { assertConsumerId, type PlatformStore, type RegistryStore } from '../../../platform/registry/store.js';
 import type { Actor, ConsumerRecord } from '../../../platform/registry/types.js';
 import {
     buildGeneratedProfile,
@@ -40,7 +40,7 @@ function readRawProfile(root: string): Record<string, any> | null {
 }
 
 export class UpdateConsumerService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: RegistryStore) {}
 
     async update(id: string, input: UpdateConsumerInput): Promise<UpdateResult> {
         const consumerId = assertConsumerId(id);

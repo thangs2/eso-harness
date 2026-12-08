@@ -1,11 +1,16 @@
 /**
- * Unified PostgreSQL DB adapter using Bun.SQL (D-92/D-93 / ESO-447).
+ * Unified PostgreSQL DB adapter using pg (D-92/D-93 / ESO-447).
  *
  * Invariants:
  * - D-92 / D-93: Graph database is PostgreSQL ONLY. SQLite is strictly prohibited.
  * - INV-GR-03: Multi-tenant project isolation with PostgreSQL RLS.
  * - Single contract providing exec, run, all, get, begin, close without SQLite dependencies.
  */
+
+import { createRequire } from 'node:module';
+
+const requireFromControlPlane = createRequire(new URL('../../control-plane/package.json', import.meta.url));
+const { Pool } = requireFromControlPlane('pg');
 
 const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
@@ -72,9 +77,11 @@ function wrapClient(raw, options = {}) {
 
         async run(sql, ...params) {
             const { sql: normSql, params: normParams } = normalizeQuery(sql, params);
-            const res = await raw.unsafe(normSql, normParams);
+            const res = typeof raw.execute === 'function'
+                ? await raw.execute(normSql, normParams)
+                : await raw.unsafe(normSql, normParams);
             return {
-                changes: res.count !== null && res.count !== undefined ? Number(res.count) : (res.affectedRows || 0),
+                changes: Number(res.rowCount ?? res.count ?? res.affectedRows ?? 0),
                 lastInsertRowid: res.lastInsertRowid,
             };
         },
@@ -105,11 +112,50 @@ function wrapClient(raw, options = {}) {
     };
 }
 
-export function createDbAdapter(urlOrConfig, options = {}) {
-    if (typeof Bun === 'undefined' || typeof Bun.SQL !== 'function') {
-        throw new Error('Bun runtime with Bun.SQL is required for PostgreSQL graph database adapter (D-92/D-93)');
-    }
+function createRunner(pool, client, depth = 0) {
+    let savepoint = 0;
+    const execute = async (sql, params = []) => {
+        const result = client ? await client.query(sql, params) : await pool.query(sql, params);
+        return { rows: result.rows, rowCount: result.rowCount ?? 0 };
+    };
+    return {
+        unsafe: async (sql, params = []) => (await execute(sql, params)).rows,
+        execute: async (sql, params = []) => ({ rowCount: (await execute(sql, params)).rowCount }),
+        begin: async (fn) => {
+            if (client) {
+                const name = `eso_graph_sp_${depth}_${++savepoint}`;
+                await client.query(`SAVEPOINT ${name}`);
+                try {
+                    const tx = createRunner(pool, client, depth + 1);
+                    const result = await fn(tx);
+                    await client.query(`RELEASE SAVEPOINT ${name}`);
+                    return result;
+                } catch (error) {
+                    await client.query(`ROLLBACK TO SAVEPOINT ${name}`).catch(() => undefined);
+                    throw error;
+                }
+            }
+            const connection = await pool.connect();
+            try {
+                await connection.query('BEGIN');
+                const tx = createRunner(pool, connection, 1);
+                const result = await fn(tx);
+                await connection.query('COMMIT');
+                return result;
+            } catch (error) {
+                await connection.query('ROLLBACK').catch(() => undefined);
+                throw error;
+            } finally {
+                connection.release();
+            }
+        },
+        close: async () => {
+            if (!client) await pool.end();
+        },
+    };
+}
 
+export function createDbAdapter(urlOrConfig, options = {}) {
     let rawUrl = null;
     if (typeof urlOrConfig === 'string') {
         const trimmed = urlOrConfig.trim();
@@ -141,6 +187,6 @@ export function createDbAdapter(urlOrConfig, options = {}) {
         connUrl = `${connUrl}${sep}options=-csearch_path%3D${encodeURIComponent(targetSchema)}`;
     }
 
-    const rawDb = new Bun.SQL(connUrl);
-    return wrapClient(rawDb, opts);
+    const pool = new Pool({ connectionString: connUrl });
+    return wrapClient(createRunner(pool), opts);
 }

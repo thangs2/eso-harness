@@ -5,20 +5,15 @@ import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 import { JudgmentService } from '../src/modules/judgment/judgment.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 async function fixture() {
-    const store = new MemoryPlatformStore();
     const root = mkdtempSync(join(tmpdir(), 'eso-judgment-'));
     roots.push(root);
-    await store.insertConsumer({
-        id: 'judgment-consumer', name: 'Judgment', root, sdlcRoot: 'sdlc', schemaName: 'c_judgment',
-        status: 'ready', version: 1, storageMode: 'schema', materializedHash: null,
-        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    });
+    const record = { id: 'judgment-consumer', name: 'Judgment', root, sdlcRoot: 'sdlc', schemaName: 'c_judgment', status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const store: any = { getConsumer: async (id: string) => id === record.id ? record : null };
     return { service: new JudgmentService(store), store, root };
 }
 

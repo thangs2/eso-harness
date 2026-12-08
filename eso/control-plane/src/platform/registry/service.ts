@@ -1,4 +1,4 @@
-import { assertConsumerId, type PlatformStore } from './store.js';
+import { assertConsumerId, type PlatformStore, type RegistryStore } from './store.js';
 import { fail } from './errors.js';
 import { schemaNameFor } from './ddl.js';
 import type {
@@ -16,7 +16,7 @@ import type {
  * Validation of root/profile and the HTTP surface belong to L3.1.
  */
 export class RegistryService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: RegistryStore) {}
 
     async initialize(): Promise<void> {
         await this.store.ensurePlatformSchema();

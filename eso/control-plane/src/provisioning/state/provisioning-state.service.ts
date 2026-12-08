@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { schemaNameFor } from '../../platform/registry/ddl.js';
 import { fail } from '../../platform/registry/errors.js';
-import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
+import { assertConsumerId, type PlatformStore, type RegistryStore } from '../../platform/registry/store.js';
 import type { RegistryService } from '../../platform/registry/service.js';
 import type { ConsumerRecord } from '../../platform/registry/types.js';
 import type {
@@ -23,7 +23,7 @@ import type {
  * - INV-5: No host projection / tier / recipe in this slice.
  */
 export class ProvisioningStateService {
-    private readonly store: PlatformStore;
+    private readonly store: RegistryStore;
 
     constructor(storeOrRegistry: PlatformStore | RegistryService) {
         if ('createSchema' in storeOrRegistry && 'schemaExists' in storeOrRegistry) {

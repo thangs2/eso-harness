@@ -5,19 +5,17 @@ import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 import { HarnessMigrationService } from '../src/modules/consumers/migration/harness-migration.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 async function fixture(id = 'migration-consumer') {
-    const store = new MemoryPlatformStore();
+    const consumer = { id, name: id, root: '', sdlcRoot: 'sdlc', schemaName: `c_${id}`, status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const events: any[] = [];
+    const store: any = { getConsumer: async (cid: string) => cid === id ? consumer : null, appendEvent: async (event: any) => { events.push(event); return event; } };
     const root = mkdtempSync(join(tmpdir(), 'eso-migration-'));
     roots.push(root);
-    await store.insertConsumer({
-        id, name: id, root, sdlcRoot: 'sdlc', schemaName: `c_${id}`, status: 'ready', version: 1,
-        storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    });
+    consumer.root = root;
     const write = (path: string, content = 'content\n') => {
         mkdirSync(join(root, path, '..'), { recursive: true });
         writeFileSync(join(root, path), content);

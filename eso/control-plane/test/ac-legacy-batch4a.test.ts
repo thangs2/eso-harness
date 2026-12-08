@@ -4,17 +4,17 @@
  */
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 import { InventoryService } from '../src/modules/inventory/inventory.service.js';
 import { SufficiencyService } from '../src/modules/sufficiency/sufficiency.service.js';
-import { createPlatformServer } from '../src/common/http/server.js';
-import { AuthService } from '../src/common/auth/auth.js';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
 
 const roots: string[] = [];
+const qcTest = hasTestDb() ? test : test.skip;
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 interface FixtureOptions {
@@ -24,7 +24,7 @@ interface FixtureOptions {
 }
 
 async function fixture(options: FixtureOptions) {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryRegistryRepo();
     const id = options.id ?? 'b4a-consumer';
     const root = mkdtempSync(join(tmpdir(), 'eso-batch4a-'));
     roots.push(root);
@@ -80,26 +80,26 @@ describe('AC legacy batch 4a — inventory + content sufficiency', () => {
         assert.equal(result.summary.instances, 2);
         assert.deepEqual(result.findings, []);
 
-        const app = await createPlatformServer({
-            store: fx.store,
-            auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
+    });
+
+    qcTest('SCN-22-1 · HTTP — GET /knowledge/inventory qua NestJS + PG', async () => {
+        const fx = await fixture({
+            template: { kinds: [{ kind: 'frd', owner: 'a-01' }, { kind: 'us', owner: 'a-02' }] },
+            docs: {
+                'docs/frd.md': doc({ kind: 'frd', id: 'frd-1' }, '# FRD\nRequirements for the retrieval capability.'),
+                'docs/us.md': doc({ kind: 'us', id: 'us-1' }, '# US\nAs an operator I want an inventory.'),
+            },
         });
+        const http = await openPgHttpApp();
         try {
-            // `app.inject` (light-my-request) stalls under Bun, so bind an ephemeral port.
-            await app.listen({ port: 0, host: '127.0.0.1' });
-            const address = app.server.address();
-            const port = typeof address === 'object' && address ? address.port : 0;
-            const response = await fetch(`http://127.0.0.1:${port}/api/v1/consumers/${fx.id}/knowledge/inventory`, {
-                headers: { authorization: `Basic ${Buffer.from('operator:secret').toString('base64')}` },
-            });
+            const consumer = await http.ensureConsumer({ prefix: 'b4a', root: fx.root });
+            const response = await http.call(`/api/v1/consumers/${consumer.id}/knowledge/inventory`);
             assert.equal(response.status, 200);
             const body = await response.json() as any;
-            assert.equal(body.consumerId, fx.id);
+            assert.equal(body.consumerId, consumer.id);
             assert.deepEqual(body.kinds.map((row: any) => row.kind), ['frd', 'us']);
             assert.deepEqual(body.findings, []);
-        } finally {
-            await app.close();
-        }
+        } finally { await http.close(); }
     });
 
     test('SCN-22-2 · AC-22-2 — kind bắt buộc thiếu ⇒ MISSING_KIND', async () => {

@@ -47,8 +47,8 @@ describe('@mu/eso-graph — Slice S1 Suite (PostgreSQL D-92 / D-93 / ESO-447)', 
 
     before(async () => {
         schemaName = `test_graph_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-        admin = new Bun.SQL(TEST_DB_URL);
-        await admin.unsafe(`CREATE SCHEMA ${schemaName};`);
+        admin = createDbAdapter(TEST_DB_URL);
+        await admin.exec(`CREATE SCHEMA ${schemaName};`);
         db = createDbAdapter(TEST_DB_URL, { schema: schemaName });
         await initSchema(db);
     });
@@ -58,14 +58,14 @@ describe('@mu/eso-graph — Slice S1 Suite (PostgreSQL D-92 / D-93 / ESO-447)', 
             await db.close();
         } catch {}
         try {
-            await admin.unsafe(`DROP SCHEMA IF EXISTS ${schemaName} CASCADE;`);
+            await admin.exec(`DROP SCHEMA IF EXISTS ${schemaName} CASCADE;`);
             await admin.close();
         } catch {}
     });
 
     beforeEach(async () => {
         // Clean rows between tests for isolation
-        await admin.unsafe(`TRUNCATE TABLE ${schemaName}.source_claim, ${schemaName}.graph_edge, ${schemaName}.graph_node, ${schemaName}.completeness CASCADE;`);
+        await admin.exec(`TRUNCATE TABLE ${schemaName}.source_claim, ${schemaName}.graph_edge, ${schemaName}.graph_node, ${schemaName}.completeness CASCADE;`);
     });
 
     describe('Schema DDL & Idempotency', () => {

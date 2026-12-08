@@ -58,8 +58,13 @@ function safe(value: any): FlowDefinition {
     };
 }
 
+export interface FlowFileStore {
+    getConsumer(...args: any[]): any;
+    replaceFlowIndex(...args: any[]): any;
+}
+
 export class FlowFileService {
-    constructor(private readonly store: PlatformStore, private readonly workerFiles: WorkerFileService) {}
+    constructor(private readonly store: FlowFileStore, private readonly workerFiles: WorkerFileService) {}
 
     private async root(consumerId: string): Promise<string> {
         const consumer = await this.store.getConsumer(assertConsumerId(consumerId));

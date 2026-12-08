@@ -11,8 +11,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const HERE = dirname(fileURLToPath(import.meta.url));
 const API = 'http://127.0.0.1:8787';
 const UI = 'http://127.0.0.1:4200';
 const ID = `rt-${Date.now().toString(36)}`;
@@ -109,16 +111,11 @@ async function measure({ name, url, headers, total, concurrency, p95, expectedSt
 }
 
 function cleanup() {
-    const code = `
-const sql = new Bun.SQL(process.env.ESO_TEST_DB_URL);
-const id = process.env.CLEAN_ID;
-await sql.unsafe('DELETE FROM platform.consumer_event WHERE consumer_id = $1', [id]);
-await sql.unsafe('DELETE FROM platform.consumer WHERE id = $1', [id]);
-await sql.unsafe('DROP SCHEMA IF EXISTS "c_' + id + '" CASCADE');
-await sql.close();
-`;
     try {
-        execFileSync('bun', ['-e', code], { env: { ...process.env, CLEAN_ID: ID }, stdio: 'ignore' });
+        execFileSync('node', [join(HERE, '..', '..', 'scripts', 'pg-cleanup-consumer.mjs'), ID], {
+            env: { ...process.env },
+            stdio: 'ignore',
+        });
     } catch {}
 }
 

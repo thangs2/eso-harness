@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { MemoryPlatformStore, type PlatformStore } from '../src/platform/registry/store.js';
+import {  type PlatformStore } from '../src/platform/registry/store.js';
 import { EvidenceIngestService, INGEST_LIMITS, type EvidenceRecord } from '../src/modules/ingest/ingest.service.js';
 import type { EvidenceLedger } from '../src/modules/ingest/ingest.service.js';
 import {
@@ -13,6 +13,7 @@ import {
     envelopeEventId,
 } from '../src/modules/evidence-collector/index.js';
 import { TRACE_OBSERVATION_LIMIT } from '../src/modules/verdict/verdict.service.js';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 
 /**
  * M2.1 S2 — the thin I/O shell. Each test names the invariant it proves; the non-vacuity gate is
@@ -55,7 +56,7 @@ class SpyLedger implements EvidenceLedger {
 interface Harness {
     root: string;
     consumerId: string;
-    store: PlatformStore;
+    store: InMemoryVerdictObsRepo;
     service: EvidenceCollectorService;
     ledger: SpyLedger;
     /** How many times `ingest` was entered — the assertion AC-5 turns on. */
@@ -65,7 +66,7 @@ interface Harness {
 
 async function harness(options: { root?: string | null; limit?: number } = {}): Promise<Harness> {
     const consumerId = `c-s2-${Math.random().toString(36).slice(2, 10)}`;
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryVerdictObsRepo();
     const ledger = new SpyLedger();
     const ingest = new EvidenceIngestService(ledger);
     let calls = 0;
@@ -121,7 +122,7 @@ function row(id: string, event: string, evidence: Record<string, unknown>, trace
 }
 
 /** Seed through the store's own write shape (camelCase); it stores and returns snake_case rows. */
-async function seed(store: PlatformStore, consumerId: string, rows: ReadonlyArray<Record<string, unknown>>): Promise<void> {
+async function seed(store: InMemoryVerdictObsRepo, consumerId: string, rows: ReadonlyArray<Record<string, unknown>>): Promise<void> {
     for (const raw of rows) {
         const written = await store.insertObservation(consumerId, {
             observationId: raw.observation_id,

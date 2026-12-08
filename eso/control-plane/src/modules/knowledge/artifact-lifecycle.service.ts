@@ -34,9 +34,11 @@ export interface IngestArtifactInput {
     metadata?: Record<string, any>;
 }
 
+export type ArtifactLifecycleStore = Pick<PlatformStore, 'getConsumer' | 'saveArtifact' | 'listArtifacts' | 'getArtifact' | 'updateArtifactState'>;
+
 export class ArtifactLifecycleService {
     constructor(
-        private readonly store: PlatformStore,
+        private readonly store: ArtifactLifecycleStore,
         private readonly knowledgeIndex?: KnowledgeIndexService,
     ) {}
 

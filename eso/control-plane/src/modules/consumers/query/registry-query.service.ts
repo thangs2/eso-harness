@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { fail } from '../../../platform/registry/errors.js';
-import { assertConsumerId, type PlatformStore } from '../../../platform/registry/store.js';
+import { assertConsumerId, type PlatformStore, type RegistryStore } from '../../../platform/registry/store.js';
 import { normalizeListWindow } from '../../../platform/registry/types.js';
 import type { ConsumerRecord, ListConsumersOptions } from '../../../platform/registry/types.js';
 
@@ -42,7 +42,7 @@ export function readGeneratedProfile(root: string): Record<string, unknown> | nu
 }
 
 export class RegistryQueryService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: RegistryStore) {}
 
     async list(options: ListConsumersOptions = {}): Promise<ConsumerRecord[]> {
         // BUG-45: the list is always windowed (default 100, cap 500) — never a full table scan.

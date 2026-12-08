@@ -8,6 +8,7 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -29,7 +30,6 @@ import { KnowledgeMappingCheckService } from '../src/modules/knowledge/knowledge
 import { KnowledgeMappingService } from '../src/modules/knowledge/knowledge-mapping.service.js';
 import { LearningService } from '../src/modules/learning/learning.service.js';
 import { transitionTaskStatus } from '../src/modules/scope/domain/scope.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 import type { Actor } from '../src/platform/registry/types.js';
 
 const operator: Actor = { kind: 'operator', label: 'operator@test' };
@@ -42,7 +42,7 @@ function tempRoot(prefix: string): string {
     return root;
 }
 
-async function insertReady(store: MemoryPlatformStore, id: string, root: string): Promise<void> {
+async function insertReady(store: InMemoryVerdictObsRepo, id: string, root: string): Promise<void> {
     const now = new Date().toISOString();
     await store.insertConsumer({
         id, name: id, root, sdlcRoot: 'sdlc', schemaName: `c_${id.replace(/[^a-z0-9]/g, '_')}`,
@@ -52,10 +52,10 @@ async function insertReady(store: MemoryPlatformStore, id: string, root: string)
 }
 
 async function mappingFixture(files: Record<string, string>): Promise<{
-    store: MemoryPlatformStore;
+    store: InMemoryVerdictObsRepo;
     check: KnowledgeMappingCheckService;
 }> {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryVerdictObsRepo();
     const root = tempRoot('eso-batch3-mapping-');
     for (const [relative, body] of Object.entries(files)) {
         const absolute = join(root, relative);
@@ -66,8 +66,8 @@ async function mappingFixture(files: Record<string, string>): Promise<{
     return { store, check: new KnowledgeMappingCheckService(store) };
 }
 
-async function learningFixture(): Promise<{ service: LearningService; store: MemoryPlatformStore }> {
-    const store = new MemoryPlatformStore();
+async function learningFixture(): Promise<{ service: LearningService; store: InMemoryVerdictObsRepo }> {
+    const store = new InMemoryVerdictObsRepo();
     const root = tempRoot('eso-batch3-learning-');
     await insertReady(store, 'batch3-learning', root);
     return { service: new LearningService(store), store };

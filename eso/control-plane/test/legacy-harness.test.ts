@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 import { LegacyHarnessService } from '../src/modules/consumers/legacy/legacy-harness.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 
@@ -20,22 +19,12 @@ afterEach(() => {
 });
 
 async function fixture(id = 'legacy-consumer') {
-    const store = new MemoryPlatformStore();
+    const consumer = { id, name: id, root: '', sdlcRoot: 'sdlc', schemaName: `c_${id}`, status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const events: any[] = [];
+    const store: any = { getConsumer: async (cid: string) => cid === id ? consumer : null, appendEvent: async (event: any) => { events.push(event); return event; } };
     const dir = root();
     const now = new Date().toISOString();
-    await store.insertConsumer({
-        id,
-        name: id,
-        root: dir,
-        sdlcRoot: 'sdlc',
-        schemaName: `c_${id}`,
-        status: 'ready',
-        version: 1,
-        storageMode: 'schema',
-        materializedHash: null,
-        createdAt: now,
-        updatedAt: now,
-    });
+    consumer.root = dir;
     mkdirSync(join(dir, '.harness'), { recursive: true });
     writeFileSync(join(dir, '.harness', 'ONBOARDING.md'), 'old onboarding\n');
     writeFileSync(join(dir, '.harness', 'WORKFLOW_GUIDE.md'), 'old workflow\n');

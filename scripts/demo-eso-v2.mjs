@@ -85,8 +85,8 @@ const { querySliceTenantBoundary } = await import(
 const dbUrl = process.env.ESO_DEMO_DB_URL || process.env.ESO_GRAPH_DB_URL || process.env.GRAPH_DATABASE_URL;
 if (!dbUrl) fail('PostgreSQL URL required: set ESO_DEMO_DB_URL (D-93: no SQLite)');
 const demoSchema = `eso_demo_${process.pid}_${Date.now()}`;
-const schemaAdmin = new Bun.SQL(dbUrl);
-await schemaAdmin.unsafe(`CREATE SCHEMA ${demoSchema}`);
+const schemaAdmin = createGraphDbAdapter(dbUrl);
+await schemaAdmin.exec(`CREATE SCHEMA ${demoSchema}`);
 await schemaAdmin.close();
 const db = createGraphDbAdapter(dbUrl, { schema: demoSchema });
 const graphDb = db;

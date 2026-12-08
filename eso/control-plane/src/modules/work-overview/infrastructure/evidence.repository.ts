@@ -19,7 +19,7 @@ export class EvidenceRepository {
     constructor(private readonly dbService: DatabaseService) {}
 
     /**
-     * D-93: the control plane talks to PostgreSQL through the async Bun.SQL adapter. A synchronous
+     * D-93: the control plane talks to PostgreSQL through the async pg adapter. A synchronous
      * `list()` would hand callers a promise instead of rows, so the read is awaited here and the
      * callers (the S1 page + the JSON surface) await this method in turn.
      */

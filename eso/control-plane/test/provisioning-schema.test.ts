@@ -1,3 +1,4 @@
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
 /**
  * ESO-615 / Task L5.5 — consumer schema provisioning.
  *
@@ -18,7 +19,6 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    MemoryPlatformStore,
     type PlatformStore,
 } from '../src/platform/registry/store.js';
 import { RegistryService } from '../src/platform/registry/service.js';
@@ -29,7 +29,7 @@ const root = '/tmp/eso-p1-schema';
 
 describe('P1-ESO-615-L5.5-schema — consumer schema provisioning', () => {
     test('AC-40-1 · SCN-40-1: missing schema => created', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         await store.ensurePlatformSchema();
 
         const now = new Date().toISOString();
@@ -59,7 +59,7 @@ describe('P1-ESO-615-L5.5-schema — consumer schema provisioning', () => {
     });
 
     test('AC-40-1 · INV-2: existing matching schema => idempotent', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         await store.ensurePlatformSchema();
 
         const now = new Date().toISOString();
@@ -91,7 +91,7 @@ describe('P1-ESO-615-L5.5-schema — consumer schema provisioning', () => {
     });
 
     test('AC-40-3 · SCN-40-3 · INV-3: mismatch => SCHEMA_MISMATCH, no side effect', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         await store.ensurePlatformSchema();
 
         const now = new Date().toISOString();
@@ -127,7 +127,7 @@ describe('P1-ESO-615-L5.5-schema — consumer schema provisioning', () => {
     });
 
     test('AC-40-3 · SCN-40-3: explicit schemaName override mismatch fails closed with SCHEMA_MISMATCH', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         await store.ensurePlatformSchema();
 
         const now = new Date().toISOString();
@@ -161,7 +161,7 @@ describe('P1-ESO-615-L5.5-schema — consumer schema provisioning', () => {
     });
 
     test('Works with RegistryService instance passed to constructor', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         const registry = new RegistryService(store);
         await registry.initialize();
 

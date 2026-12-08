@@ -8,7 +8,7 @@ import { AppThreadService } from '../../modules/threads/app-thread.service.js';
 import { corsHeaders } from '../errors/cors.js';
 import { toErrorResponse } from '../errors/envelope.js';
 import {
-    BunSqlPlatformStore,
+    PgPlatformStore,
     PlatformError,
     RegistryService,
     stackVersionsHash,
@@ -48,7 +48,9 @@ import { ConsumerConfigService } from '../../modules/consumer-config/consumer-co
 import { ParityService } from '../../modules/parity/parity.service.js';
 import { TeamObservatoryService } from '../../modules/observatory/team-observatory.service.js';
 import { ProfileService } from '../../modules/profiles/profile.service.js';
-import { BunScopedDb, IsolationService } from '../db/isolation.js';
+import { IsolationService, PgScopedDb, type ScopedDb } from '../db/isolation.js';
+import { PgPoolService } from '../infrastructure/persistence/pg-pool.service.js';
+import { PgSqlRunner } from '../infrastructure/persistence/pg-sql-runner.js';
 import { FsBrowseService } from '../fs/fs-browse.service.js';
 import { McpDiscoveryService } from '../mcp/mcp-discovery.service.js';
 import { HostDiscoveryService } from '../hosts/host-discovery.service.js';
@@ -88,7 +90,7 @@ import { TelemetryService } from '../../modules/telemetry/telemetry.service.js';
 export interface PlatformServerOptions {
     store: PlatformStore;
     auth: AuthService;
-    scoped?: BunScopedDb;
+    scoped?: ScopedDb;
 }
 
 export async function createPlatformServer(options: PlatformServerOptions): Promise<FastifyInstance> {
@@ -1593,7 +1595,7 @@ export async function startPlatformServer(options: {
     auth: AuthService;
     port?: number;
     host?: string;
-    scoped?: BunScopedDb;
+    scoped?: ScopedDb;
 }): Promise<FastifyInstance> {
     const app = await createPlatformServer(options);
     const port = options.port ?? Number(process.env.ESO_PORT || 8787);
@@ -1609,23 +1611,19 @@ const isMain =
         : Boolean(process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href);
 
 if (isMain) {
-    const BunRuntime = (globalThis as any).Bun;
-    if (!BunRuntime?.SQL) {
-        console.error('Bun runtime with Bun.SQL is required to start the control plane');
-        process.exit(2);
-    }
-    const authConfig: AuthConfig = loadAuthConfig({ env: process.env });
-    const sql = new BunRuntime.SQL(process.env.ESO_DB_URL || process.env.ESO_TEST_DB_URL);
-    const store = new BunSqlPlatformStore(sql);
+    const authConfig = loadAuthConfig({ env: process.env });
+    const poolService = new PgPoolService();
+    const runner = new PgSqlRunner(poolService.getPool());
+    const store = new PgPlatformStore(runner);
     await store.ensurePlatformSchema();
     const app = await startPlatformServer({
         store,
         auth: new AuthService(authConfig),
-        scoped: new BunScopedDb(sql),
+        scoped: new PgScopedDb(runner),
     });
     const shutdown = async () => {
         await app.close();
-        await sql.close();
+        await runner.close();
         process.exit(0);
     };
     process.on('SIGTERM', shutdown);

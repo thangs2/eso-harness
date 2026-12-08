@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { MemoryPlatformStore, type PlatformStore } from '../src/platform/registry/store.js';
+import {  type PlatformStore } from '../src/platform/registry/store.js';
 import { EvidenceIngestService, type EvidenceRecord } from '../src/modules/ingest/ingest.service.js';
 import type { EvidenceLedger } from '../src/modules/ingest/ingest.service.js';
 import {
@@ -26,6 +26,7 @@ import {
     type ShadowReport,
     type VerdictShadowOptions,
 } from '../src/modules/evidence-collector/verdict-shadow.wiring.js';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 
 /**
  * M2.1 (ESO-640) S3 — the shadow attach point.
@@ -79,7 +80,7 @@ function verdictKeys(hybridConsulted = false): string[] {
 interface Fixture {
     name: string;
     consumerId: string;
-    store: PlatformStore;
+    store: InMemoryVerdictObsRepo;
     root: string;
     /** The verdict's own observation window — what the shadow is handed so it re-reads nothing. */
     observations: () => Promise<ShadowObservations>;
@@ -108,7 +109,7 @@ const AC4_ROOT = mkdtempSync(join(tmpdir(), 'eso-s3-ac4-'));
 /** A fresh consumer row on a fresh store, seeding the SAME turn on the SAME root every time. */
 async function seedFixture(name: string, options: SeedOptions = {}): Promise<Fixture> {
     const consumerId = options.consumerId ?? AC4_CONSUMER;
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryVerdictObsRepo();
     const root = options.root ?? AC4_ROOT;
     const consumer = {
         id: consumerId,
@@ -179,7 +180,7 @@ async function seedFixture(name: string, options: SeedOptions = {}): Promise<Fix
 }
 
 /** Rows of a DIFFERENT trace, each its own trace id: the verdict's filter, not absence, excludes them. */
-async function seedNoise(store: PlatformStore, consumerId: string, count: number, tag: string): Promise<void> {
+async function seedNoise(store: InMemoryVerdictObsRepo, consumerId: string, count: number, tag: string): Promise<void> {
     for (let index = 0; index < count; index += 1) {
         await store.insertObservation(consumerId, {
             observationId: `${tag}-noise-${index}`,
@@ -252,7 +253,7 @@ interface CountingCollector {
     ledger: SpyLedger;
 }
 
-function countingCollector(store: PlatformStore): CountingCollector {
+function countingCollector(store: InMemoryVerdictObsRepo): CountingCollector {
     const ledger = new SpyLedger();
     const ingest = new EvidenceIngestService(ledger);
     let calls = 0;
@@ -269,7 +270,7 @@ function countingCollector(store: PlatformStore): CountingCollector {
             }
             return typeof value === 'function' ? value.bind(target) : value;
         },
-    }) as PlatformStore;
+    }) as InMemoryVerdictObsRepo;
     const collector = new EvidenceCollectorService(spyStore, ingest);
     const wrapped = {
         collectTurn: async (consumerId: string, traceId: string, opts?: Parameters<EvidenceCollectorService['collectTurn']>[2]) => {
@@ -454,7 +455,7 @@ describe('S3 — AC-4 base behaviour: the stored row wins, the insert is complet
                     return (value as (...inner: unknown[]) => unknown).apply(target, args);
                 };
             },
-        }) as PlatformStore;
+        }) as InMemoryVerdictObsRepo;
         const again = new VerdictService(spyStore);
 
         const second = await again.ensureVerdict(fixture.consumerId, TRACE);
@@ -495,7 +496,7 @@ describe('S3 — AC-4 base behaviour: the stored row wins, the insert is complet
                     return (value as (inner: unknown) => Promise<TurnVerdict>).call(target, payload);
                 };
             },
-        }) as PlatformStore;
+        }) as InMemoryVerdictObsRepo;
 
         const report = await new VerdictService(spyStore).ensureVerdictWithReport(fixture.consumerId, TRACE);
 

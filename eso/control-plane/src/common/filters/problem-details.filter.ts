@@ -5,7 +5,6 @@ import {
     HttpException,
     HttpStatus,
 } from '@nestjs/common';
-import { FastifyReply, FastifyRequest } from 'fastify';
 
 const STATUS_TITLES: Record<number, { title: string; code: string; type: string }> = {
     400: { title: 'Bad Request', code: 'BAD_REQUEST', type: 'https://eso.dev/errors/bad-request' },
@@ -21,8 +20,8 @@ const STATUS_TITLES: Record<number, { title: string; code: string; type: string 
 export class ProblemDetailsFilter implements ExceptionFilter {
     catch(exception: unknown, host: ArgumentsHost) {
         const ctx = host.switchToHttp();
-        const response = ctx.getResponse<FastifyReply>();
-        const request = ctx.getRequest<FastifyRequest>();
+        const response = ctx.getResponse<any>();
+        const request = ctx.getRequest<any>();
 
         let httpStatusCode = HttpStatus.INTERNAL_SERVER_ERROR;
         const defaultMeta = STATUS_TITLES[500];

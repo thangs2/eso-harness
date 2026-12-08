@@ -42,6 +42,7 @@ export interface MaterialProvisionResult {
 }
 
 export interface MaterialProvisionOptions {
+    preserveProfileHash?: boolean;
     profile?: Record<string, unknown>;
     zones?: unknown[];
     force?: boolean;

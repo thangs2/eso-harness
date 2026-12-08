@@ -1,16 +1,17 @@
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
 /**
  * L4.1 — update profile + version.
  * RED names are pinned by sdlc/10.test/98..101.
  */
 import { describe, test } from 'node:test';
+import { createTestRunner } from './helpers/pg-test-db.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-    BunSqlPlatformStore,
-    MemoryPlatformStore,
+    PgPlatformStore,
     RegistryService,
     type Actor,
 } from '../src/platform/registry/index.js';
@@ -39,11 +40,11 @@ async function cleanup(sql: any, id: string): Promise<void> {
 }
 
 async function fixture(): Promise<{
-    store: MemoryPlatformStore;
+    store: InMemoryRegistryRepo;
     update: UpdateConsumerService;
     dir: string;
 }> {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryRegistryRepo();
     const registry = new RegistryService(store);
     await registry.initialize();
     const dir = tempRoot();
@@ -199,8 +200,8 @@ describe('L4.1 — update profile + version', () => {
     });
 
     qcTest('SCN-06-1 · AC-06-1 — Update profile + version · tdd-qc', async () => {
-        const sql = new (globalThis as any).Bun.SQL(dbUrl());
-        const store = new BunSqlPlatformStore(sql);
+        const sql = createTestRunner(dbUrl());
+        const store = new PgPlatformStore(sql);
         const registry = new RegistryService(store);
         const registration = new RegistrationService(registry, store);
         const update = new UpdateConsumerService(store);

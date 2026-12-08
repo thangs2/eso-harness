@@ -4,13 +4,14 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
+import { createTestRunner } from './helpers/pg-test-db.js';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-    BunSqlPlatformStore,
-    MemoryPlatformStore,
+    PgPlatformStore,
     RegistryService,
     type Actor,
 } from '../src/platform/registry/index.js';
@@ -40,12 +41,12 @@ async function cleanup(sql: any, id: string): Promise<void> {
 }
 
 async function fixture(): Promise<{
-    store: MemoryPlatformStore;
+    store: InMemoryRegistryRepo;
     lifecycle: LifecycleService;
     query: RegistryQueryService;
     dir: string;
 }> {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryRegistryRepo();
     const registry = new RegistryService(store);
     await registry.initialize();
     const dir = tempRoot();
@@ -140,8 +141,8 @@ describe('L4.2 — retire / soft delete / restore', () => {
     });
 
     qcTest('SCN-07-1 · AC-07-1 — Retire/soft delete/restore · tdd-qc', async () => {
-        const sql = new (globalThis as any).Bun.SQL(dbUrl());
-        const store = new BunSqlPlatformStore(sql);
+        const sql = createTestRunner(dbUrl());
+        const store = new PgPlatformStore(sql);
         const registry = new RegistryService(store);
         const registration = new RegistrationService(registry, store);
         const lifecycle = new LifecycleService(store);

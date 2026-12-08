@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path';
 
 import { fail, PlatformError } from '../../platform/registry/errors.js';
 import { DEFAULT_POLICIES } from '../../modules/boundaries/boundary-defaults.js';
-import type { PlatformStore } from '../../platform/registry/store.js';
+import type { PlatformStore, RegistryStore } from '../../platform/registry/store.js';
 import type { ConsumerRecord } from '../../platform/registry/types.js';
 import {
     GENERATED_MARKER,
@@ -323,7 +323,7 @@ export class MaterialProvisioningService {
             .update(manifestContent)
             .digest('hex');
 
-        if (this.store && consumer.id) {
+        if (this.store && consumer.id && !options.preserveProfileHash) {
             await this.store.setMaterializedHash(consumer.id, bundleHash);
         }
 

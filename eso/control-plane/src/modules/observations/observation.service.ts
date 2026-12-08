@@ -1,5 +1,6 @@
 import { PlatformError } from '../../platform/registry/errors.js';
-import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
+import { assertConsumerId } from '../../platform/registry/store.js';
+import type { EvidencePredicateStore } from '../judgment/evidence-predicate.service.js';
 import { EvidencePredicateService } from '../judgment/evidence-predicate.service.js';
 import { validateObservedEvent } from './event-contract.js';
 
@@ -81,10 +82,15 @@ function observationDto(row: any): any {
     };
 }
 
+export interface ObservationStore extends EvidencePredicateStore {
+    insertObservation(consumerId: string, observation: any): any;
+    listObservations(consumerId: string, limit?: number): any;
+}
+
 export class ObservationService {
     private readonly predicate: EvidencePredicateService;
 
-    constructor(private readonly store: PlatformStore, predicate?: EvidencePredicateService) {
+    constructor(private readonly store: ObservationStore, predicate?: EvidencePredicateService) {
         this.predicate = predicate ?? new EvidencePredicateService(store);
     }
 

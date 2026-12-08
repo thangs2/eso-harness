@@ -323,7 +323,8 @@ export async function persistGraphResult(db, result, scope = {}) {
 }
 
 /**
- * Handle API-28 contract: POST /v1/graph:index
+ * Legacy v1 shape (API-28, DEPRECATED): POST /v1/graph:index.
+ * The production control plane does not serve /v1/graph/*; this is extractor payload shape only.
  *
  * @param {object} payload - Request payload
  * @param {string} payload.project

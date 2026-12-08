@@ -2,7 +2,7 @@ name: eso
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     restart: "no"
     environment:
       POSTGRES_DB: "${ESO_DB_NAME:-eso}"
@@ -25,8 +25,8 @@ services:
 
   control-plane:
     build:
-      context: ../../eso/control-plane
-      dockerfile: Dockerfile
+      context: ../../eso
+      dockerfile: control-plane/Dockerfile
     restart: "no"
     environment:
       ESO_PORT: "8788"

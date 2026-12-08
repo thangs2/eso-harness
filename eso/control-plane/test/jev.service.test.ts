@@ -5,21 +5,19 @@ import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 import { JevService } from '../src/modules/judgment/jev.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 async function fixture(jev: any) {
-    const store = new MemoryPlatformStore();
+    const record: any = { id: 'jev-consumer', name: 'JEV', root: '', sdlcRoot: 'sdlc', schemaName: 'c_jev', status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const events: any[] = [];
+    const store: any = { getConsumer: async (id: string) => id === 'jev-consumer' ? record : null, appendEvent: async (e: any) => { events.push(e); return e; }, listEvents: async (id: string) => events.filter((e: any) => e.consumerId === id) };
     const root = mkdtempSync(join(tmpdir(), 'eso-jev-'));
     roots.push(root);
     mkdirSync(join(root, '.harness'), { recursive: true });
     writeFileSync(join(root, '.harness', 'config.json'), JSON.stringify({ profile: { profile: { integration: { jev } } } }));
-    await store.insertConsumer({
-        id: 'jev-consumer', name: 'JEV', root, sdlcRoot: 'sdlc', schemaName: 'c_jev', status: 'ready', version: 1,
-        storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    });
+    record.root = root;
     return { service: new JevService(store), store };
 }
 

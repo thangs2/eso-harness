@@ -5,71 +5,69 @@
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
+import { testConsumerId } from './helpers/pg-test-db.js';
 
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 import { REQUEST_SPEC_REF } from '../src/platform/registry/types.js';
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
 
+const qcTest = hasTestDb() ? test : test.skip;
 const servers: any[] = [];
+const roots: string[] = [];
+function tempRoot(): string { const root = mkdtempSync(join(tmpdir(), 'eso-http-')); roots.push(root); return root; }
 afterEach(async () => {
     for (const app of servers.splice(0)) await app.close();
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function fixture() {
-    const app = await createPlatformServer({
-        store: new MemoryPlatformStore(),
-        auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-    });
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    servers.push(app);
-    const address = app.server.address() as any;
-    const base = `http://127.0.0.1:${address.port}`;
-    const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
-    const call = (path: string, init: any = {}) =>
-        fetch(`${base}${path}`, { ...init, headers: { authorization: auth, 'content-type': 'application/json', ...(init.headers || {}) } });
-    return { call };
-}
 
 describe('HTTP contract — CR-010/011 routes', () => {
-    test('AC-36-1/2/3 — ingest 202, duplicate, UNKNOWN_SCHEMA 400', async () => {
-        const { call } = await fixture();
+    qcTest('AC-36-1/2/3 — ingest 202, duplicate, UNKNOWN_SCHEMA 400', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        const c = await fx.ensureConsumer({ prefix: 'hc-ing', root: tempRoot() });
+        const { call } = fx;
         const event = { event_id: randomUUID(), occurred_at: new Date().toISOString(), kind: 'turn', schema: 'eso.event.v1', payload: { a: 1 } };
-        const first = await call('/api/v1/consumers/c-http/ingest/events', { method: 'POST', body: JSON.stringify({ events: [event] }) });
+        const first = await call(`/api/v1/consumers/${c.id}/ingest/events`, { method: 'POST', body: JSON.stringify({ events: [event] }) });
         assert.equal(first.status, 202);
         assert.equal((await first.json()).accepted, 1);
 
-        const again = await call('/api/v1/consumers/c-http/ingest/events', { method: 'POST', body: JSON.stringify({ events: [event] }) });
+        const again = await call(`/api/v1/consumers/${c.id}/ingest/events`, { method: 'POST', body: JSON.stringify({ events: [event] }) });
         assert.equal(again.status, 202);
         assert.equal((await again.json()).duplicate, 1);
 
-        const bad = await call('/api/v1/consumers/c-http/ingest/events', { method: 'POST', body: JSON.stringify({ schema: 'nope', events: [event] }) });
+        const bad = await call(`/api/v1/consumers/${c.id}/ingest/events`, { method: 'POST', body: JSON.stringify({ schema: 'nope', events: [event] }) });
         assert.equal(bad.status, 400);
         assert.equal((await bad.json()).code, 'UNKNOWN_SCHEMA');
     });
 
-    test('AC-19-1/3 — evidence 201, PUT 405, unknown 404', async () => {
-        const { call } = await fixture();
-        const created = await call('/api/v1/consumers/c-http/evidence', {
+    qcTest('AC-19-1/3 — evidence 201, PUT 405, unknown 404', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        const c = await fx.ensureConsumer({ prefix: 'hc-ev', root: tempRoot() });
+        const { call } = fx;
+        const created = await call(`/api/v1/consumers/${c.id}/evidence`, {
             method: 'POST',
             body: JSON.stringify({ id: 'ev-1', kind: 'turn', contentHash: 'h1', sourceHash: 'h1' }),
         });
         assert.equal(created.status, 201);
         assert.equal((await created.json()).id, 'ev-1');
 
-        const put = await call('/api/v1/consumers/c-http/evidence/ev-1', { method: 'PUT', body: '{}' });
+        const put = await call(`/api/v1/consumers/${c.id}/evidence/ev-1`, { method: 'PUT', body: '{}' });
         assert.equal(put.status, 405);
 
-        const del = await call('/api/v1/consumers/c-http/evidence/ev-1', { method: 'DELETE', body: '{}' });
+        const del = await call(`/api/v1/consumers/${c.id}/evidence/ev-1`, { method: 'DELETE', body: '{}' });
         assert.equal(del.status, 405);
 
-        const missing = await call('/api/v1/consumers/c-http/evidence/nope');
+        const missing = await call(`/api/v1/consumers/${c.id}/evidence/nope`);
         assert.equal(missing.status, 404);
     });
 
-    test('AC-20-1 — memory propose trả 201 + status proposed', async () => {
-        const { call } = await fixture();
-        const res = await call('/api/v1/consumers/c-http/memory/facts', {
+    qcTest('AC-20-1 — memory propose trả 201 + status proposed', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        const c = await fx.ensureConsumer({ prefix: 'hc-mem', root: tempRoot() });
+        const { call } = fx;
+        const res = await call(`/api/v1/consumers/${c.id}/memory/facts`, {
             method: 'POST',
             body: JSON.stringify({ text: 'fact', source: 'test' }),
         });
@@ -77,8 +75,10 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.equal((await res.json()).status, 'proposed');
     });
 
-    test('AC-38 — capability card hợp lệ 200; L4 thiếu cross-session bị từ chối', async () => {
-        const { call } = await fixture();
+    qcTest('AC-38 — capability card hợp lệ 200; L4 thiếu cross-session bị từ chối', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        const c = await fx.ensureConsumer({ prefix: 'hc-cap', root: tempRoot() });
+        const { call } = fx;
         const baseCard = {
             schemaVersion: 1,
             host: { id: 'h1', version: '1.0.0' },
@@ -112,31 +112,27 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.equal(missing.status, 404);
     });
 
-    test('BUG-13 — config preview 200 + save stale 409 + save ok 200', async () => {
-        const { call } = await fixture();
-        // consumer must exist for config routes: register through the API with a temp root
-        const { mkdtempSync } = await import('node:fs');
-        const { tmpdir } = await import('node:os');
-        const { join } = await import('node:path');
-        const root = mkdtempSync(join(tmpdir(), 'eso-http-cfg-'));
-        const created = await call('/api/v1/consumers', {
-            method: 'POST',
-            body: JSON.stringify({ id: 'cfg-http', name: 'Cfg', root }),
-        });
-        assert.ok([201, 200].includes(created.status), `create consumer: ${created.status}`);
+    qcTest('BUG-13 — config preview 200 + save stale 409 + save ok 200', async () => {
+        const fx = await openPgHttpApp();
+        const cid = testConsumerId('hc-cfg');
+        servers.push({ close: async () => { await fx.cleanupConsumer(cid).catch(() => undefined); await fx.close(); } });
+        await fx.cleanupConsumer(cid);
+        const { call } = fx;
+        const root = tempRoot();
+        await fx.ensureConsumer({ id: cid, root });
 
-        const preview = await call('/api/v1/consumers/cfg-http/config/preview');
+        const preview = await call(`/api/v1/consumers/${cid}/config/preview`);
         assert.equal(preview.status, 200);
         const body = await preview.json() as any;
         assert.match(body.hash, /^[0-9a-f]{64}$/);
 
-        const stale = await call('/api/v1/consumers/cfg-http/config', {
+        const stale = await call(`/api/v1/consumers/${cid}/config`, {
             method: 'PUT',
             body: JSON.stringify({ hash: 'deadbeef' }),
         });
         assert.equal(stale.status, 409);
 
-        const ok = await call('/api/v1/consumers/cfg-http/config', {
+        const ok = await call(`/api/v1/consumers/${cid}/config`, {
             method: 'PUT',
             body: JSON.stringify({ hash: body.hash }),
         });
@@ -144,8 +140,9 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.equal((await ok.json()).ok, true);
     });
 
-    test('self-upgrade list + arch ask reachable', async () => {
-        const { call } = await fixture();
+    qcTest('self-upgrade list + arch ask reachable', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        const { call } = fx;
         const list = await call('/api/v1/self-upgrade/proposals');
         assert.equal(list.status, 200);
         assert.ok(Array.isArray(await list.json()));
@@ -154,19 +151,21 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.equal(ask.status, 200);
     });
 
-    test('V2 telemetry — POST 202, unknown surface 422, summary counts', async () => {
-        const { call } = await fixture();
+    qcTest('V2 telemetry — POST 202, unknown surface 422, summary counts', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        const { call } = fx;
+        const cid = testConsumerId('hc-tel');
 
         const views = ['surface.observatory.open', 'surface.events.open', 'raw.evidence.expand'];
         for (const surface of views) {
             const recorded = await call('/api/v1/telemetry/ui', {
                 method: 'POST',
-                body: JSON.stringify({ surface, consumerId: 'c-telemetry', session: 'page-1' }),
+                body: JSON.stringify({ surface, consumerId: cid, session: 'page-1' }),
             });
             assert.equal(recorded.status, 202);
             const body = await recorded.json() as any;
             assert.equal(body.surface, surface);
-            assert.equal(body.consumerId, 'c-telemetry');
+            assert.equal(body.consumerId, cid);
             assert.equal(body.session, 'page-1');
         }
 
@@ -177,7 +176,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.equal(bad.status, 422);
         assert.equal((await bad.json()).code, 'INVALID_STATE');
 
-        const summary = await call('/api/v1/telemetry/summary?consumer=c-telemetry');
+        const summary = await call(`/api/v1/telemetry/summary?consumer=${cid}`);
         assert.equal(summary.status, 200);
         const counts = await summary.json() as any;
         assert.equal(counts.surface_views, 2);
@@ -188,17 +187,10 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.equal(counts.bySurface['raw.evidence.expand'], 1);
     });
 
-    test('P1 — observations accept decision.recorded, invalid payload is 422 OBSERVATION_INVALID', async () => {
-        const { call } = await fixture();
-        const { mkdtempSync } = await import('node:fs');
-        const { tmpdir } = await import('node:os');
-        const { join } = await import('node:path');
-        const root = mkdtempSync(join(tmpdir(), 'eso-http-obs-'));
-        const consumer = await call('/api/v1/consumers', {
-            method: 'POST',
-            body: JSON.stringify({ id: 'fineso', name: 'Fineso', root }),
-        });
-        assert.ok([200, 201].includes(consumer.status), `create consumer: ${consumer.status}`);
+    qcTest('P1 — observations accept decision.recorded, invalid payload is 422 OBSERVATION_INVALID', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        await fx.ensureConsumer({ id: 'fineso', root: tempRoot() });
+        const { call } = fx;
 
         const envelope = { traceId: 'trace-fineso-1', hostId: 'cursor', runtimeKey: 'cursor:cursor-agent', event: 'decision.recorded' };
         const valid = await call('/api/v1/consumers/fineso/observations', {
@@ -240,17 +232,10 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.match(String(body.detail), /winner/);
     });
 
-    test('P6a — detail.signals: null for a legacy decision, echoes seeded signals, no back-fill', async () => {
-        const { call } = await fixture();
-        const { mkdtempSync } = await import('node:fs');
-        const { tmpdir } = await import('node:os');
-        const { join } = await import('node:path');
-        const root = mkdtempSync(join(tmpdir(), 'eso-http-signals-'));
-        const consumer = await call('/api/v1/consumers', {
-            method: 'POST',
-            body: JSON.stringify({ id: 'signalo', name: 'Signalo', root }),
-        });
-        assert.ok([200, 201].includes(consumer.status), `create consumer: ${consumer.status}`);
+    qcTest('P6a — detail.signals: null for a legacy decision, echoes seeded signals, no back-fill', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        await fx.ensureConsumer({ id: 'signalo', root: tempRoot() });
+        const { call } = fx;
 
         const post = (traceId: string, event: string, evidence: Record<string, unknown>, at: string) =>
             call('/api/v1/consumers/signalo/observations', {
@@ -300,17 +285,10 @@ describe('HTTP contract — CR-010/011 routes', () => {
         });
     });
 
-    test('P2 — detail carries verdict; verdict route matches; silent trace ⇒ unknown + HOST_SILENT', async () => {
-        const { call } = await fixture();
-        const { mkdtempSync } = await import('node:fs');
-        const { tmpdir } = await import('node:os');
-        const { join } = await import('node:path');
-        const root = mkdtempSync(join(tmpdir(), 'eso-http-verdict-'));
-        const consumer = await call('/api/v1/consumers', {
-            method: 'POST',
-            body: JSON.stringify({ id: 'verdicto', name: 'Verdicto', root }),
-        });
-        assert.ok([200, 201].includes(consumer.status), `create consumer: ${consumer.status}`);
+    qcTest('P2 — detail carries verdict; verdict route matches; silent trace ⇒ unknown + HOST_SILENT', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        await fx.ensureConsumer({ id: 'verdicto', root: tempRoot() });
+        const { call } = fx;
 
         const post = (traceId: string, event: string, evidence: Record<string, unknown>) =>
             call('/api/v1/consumers/verdicto/observations', {
@@ -377,17 +355,10 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.ok(silentBody.verdict.gaps.some((gap: any) => gap.code === 'HOST_SILENT' && /cannot prove why/.test(gap.consequence)));
     });
 
-    test('P4 — receipt route returns the id; verify route returns ok true', async () => {
-        const { call } = await fixture();
-        const { mkdtempSync } = await import('node:fs');
-        const { tmpdir } = await import('node:os');
-        const { join } = await import('node:path');
-        const root = mkdtempSync(join(tmpdir(), 'eso-http-receipt-'));
-        const consumer = await call('/api/v1/consumers', {
-            method: 'POST',
-            body: JSON.stringify({ id: 'receipto', name: 'Receipto', root }),
-        });
-        assert.ok([200, 201].includes(consumer.status), `create consumer: ${consumer.status}`);
+    qcTest('P4 — receipt route returns the id; verify route returns ok true', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        await fx.ensureConsumer({ id: 'receipto', root: tempRoot() });
+        const { call } = fx;
 
         const traceId = 'trace-p4-receipt';
         const post = (event: string, evidence: Record<string, unknown>) =>
@@ -458,19 +429,13 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.deepEqual(await verifyRoute.json(), { ok: true, hashMatches: true, hmacMatches: true, chained: true });
     });
 
-    test('Q2 — scope/check with traceId then GET detail shows writeGate', async () => {
-        const { call } = await fixture();
-        const { mkdtempSync, mkdirSync } = await import('node:fs');
-        const { tmpdir } = await import('node:os');
-        const { join } = await import('node:path');
-        const root = mkdtempSync(join(tmpdir(), 'eso-http-write-gate-'));
+    qcTest('Q2 — scope/check with traceId then GET detail shows writeGate', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        const root = tempRoot();
         mkdirSync(join(root, 'src'), { recursive: true });
         mkdirSync(join(root, 'docs'), { recursive: true });
-        const consumer = await call('/api/v1/consumers', {
-            method: 'POST',
-            body: JSON.stringify({ id: 'gateo', name: 'Gateo', root }),
-        });
-        assert.ok([200, 201].includes(consumer.status), `create consumer: ${consumer.status}`);
+        await fx.ensureConsumer({ id: 'gateo', root });
+        const { call } = fx;
 
         const traceId = 'trace-q2-gate';
         const prompt = await call('/api/v1/consumers/gateo/observations', {
@@ -524,17 +489,10 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.notEqual(secondGate.decisionId, firstGate.decisionId, 'latest decision wins');
     });
 
-    test('P8 — detail has the 8 pipeline-v2 stages in fixed order + effectiveness', async () => {
-        const { call } = await fixture();
-        const { mkdtempSync } = await import('node:fs');
-        const { tmpdir } = await import('node:os');
-        const { join } = await import('node:path');
-        const root = mkdtempSync(join(tmpdir(), 'eso-http-pipeline-v2-'));
-        const consumer = await call('/api/v1/consumers', {
-            method: 'POST',
-            body: JSON.stringify({ id: 'pipelineo', name: 'Pipelineo', root }),
-        });
-        assert.ok([200, 201].includes(consumer.status), `create consumer: ${consumer.status}`);
+    qcTest('P8 — detail has the 8 pipeline-v2 stages in fixed order + effectiveness', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        await fx.ensureConsumer({ id: 'pipelineo', root: tempRoot() });
+        const { call } = fx;
 
         const traceId = 'trace-p8-stages';
         const seed = async (event: string, evidence: Record<string, unknown>, at: string, outcome?: string) => {
@@ -619,17 +577,10 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.equal(typeof body.effectiveness.gaps, 'number');
     });
 
-    test('P8 — detail.jev: null for a legacy decision, echo + match, mismatch ⇒ JEV_BAND_MISMATCH', async () => {
-        const { call } = await fixture();
-        const { mkdtempSync } = await import('node:fs');
-        const { tmpdir } = await import('node:os');
-        const { join } = await import('node:path');
-        const root = mkdtempSync(join(tmpdir(), 'eso-http-jev-'));
-        const consumer = await call('/api/v1/consumers', {
-            method: 'POST',
-            body: JSON.stringify({ id: 'jevvo', name: 'Jevvo', root }),
-        });
-        assert.ok([200, 201].includes(consumer.status), `create consumer: ${consumer.status}`);
+    qcTest('P8 — detail.jev: null for a legacy decision, echo + match, mismatch ⇒ JEV_BAND_MISMATCH', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        await fx.ensureConsumer({ id: 'jevvo', root: tempRoot() });
+        const { call } = fx;
 
         const seed = async (traceId: string, event: string, evidence: Record<string, unknown>, at: string) => {
             const res = await call('/api/v1/consumers/jevvo/observations', {
@@ -715,12 +666,9 @@ describe('HTTP contract — CR-010/011 routes', () => {
         assert.equal(labelled.checks.some((check: any) => check.checkId === 'JEV_BAND_MISMATCH'), false);
     });
 
-    test('V2 telemetry — summary requires auth', async () => {
-        await fixture();
-        // The fixture always adds authorization; call the server without it through a raw fetch.
-        const app = servers[servers.length - 1];
-        const address = app.server.address() as any;
-        const res = await fetch(`http://127.0.0.1:${address.port}/api/v1/telemetry/summary`);
+    qcTest('V2 telemetry — summary requires auth', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        const res = await fetch(`${fx.baseUrl}/api/v1/telemetry/summary`);
         assert.equal(res.status, 401);
     });
 });
@@ -729,8 +677,9 @@ describe('HTTP contract — CR-010/011 routes', () => {
 // classification itself is covered by jev-band-open-module.test.ts; this asserts the HTTP seam so
 // the UI button cannot call a route that was never registered.
 describe('HTTP contract — learning jev-band discovery', () => {
-    test('requires auth, and rejects an unknown consumer instead of returning an empty list', async () => {
-        const { call } = await fixture();
+    qcTest('requires auth, and rejects an unknown consumer instead of returning an empty list', async () => {
+        const fx = await openPgHttpApp(); servers.push(fx);
+        const { call } = fx;
         const anonymous = await call('/api/v1/consumers/nobody/learning/jev-band/discover', {
             method: 'POST',
             headers: { authorization: '' },

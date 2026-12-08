@@ -13,10 +13,14 @@ import { assertConsumerId, type PlatformStore } from '../../platform/registry/st
 import { buildContractReport, createBodyReader, mandatoryKinds, readManifest } from '../../../../knowledge/src/artifact-contract.mjs';
 import { KnowledgeMappingService } from './knowledge-mapping.service.js';
 
+export interface KnowledgeMappingCheckStore {
+    getConsumer(...args: any[]): any;
+}
+
 export class KnowledgeMappingCheckService {
     private readonly mapping: KnowledgeMappingService;
 
-    constructor(private readonly store: PlatformStore) {
+    constructor(private readonly store: KnowledgeMappingCheckStore) {
         this.mapping = new KnowledgeMappingService(store);
     }
 

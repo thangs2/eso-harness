@@ -20,11 +20,12 @@
  */
 import { beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createTestRunner } from './helpers/pg-test-db.js';
 
-import { BunScopedDb } from '../src/common/db/isolation.js';
+import { PgScopedDb } from '../src/common/db/isolation.js';
 import { InMemoryMemoryFactStore, MemoryService, type MemoryFactStore } from '../src/modules/memory/memory.service.js';
 import { SqlMemoryFactStore, ensureMemorySchema } from '../src/modules/store/postgres.store.js';
-import { BunSqlPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
+import { PgPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
 
 const operator: Actor = { kind: 'operator', label: 'operator@test' };
 const agent: Actor = { kind: 'machine', label: 'agent@test' };
@@ -39,17 +40,16 @@ function dbUrl(): string {
 }
 
 async function withSqlService(fn: (service: MemoryService, sql: any) => Promise<void>): Promise<void> {
-    const BunRuntime = (globalThis as any).Bun;
-    const sql = new BunRuntime.SQL(dbUrl());
-    const store = new BunSqlPlatformStore(sql);
+    const sql = createTestRunner(dbUrl());
+    const store = new PgPlatformStore(sql);
     const registry = new RegistryService(store);
     await registry.initialize();
     await store.dropSchema(consumerId).catch(() => undefined);
     await sql.unsafe('DELETE FROM platform.consumer WHERE id = $1', [consumerId]);
     await registry.createConsumer({ id: consumerId, name: 'G-77 ruling', root: '/tmp/eso-g77', actor: operator });
-    await ensureMemorySchema(new BunScopedDb(sql), consumerId);
+    await ensureMemorySchema(new PgScopedDb(sql), consumerId);
     try {
-        await fn(new MemoryService(new SqlMemoryFactStore(new BunScopedDb(sql))), sql);
+        await fn(new MemoryService(new SqlMemoryFactStore(new PgScopedDb(sql))), sql);
     } finally {
         await sql.unsafe('DELETE FROM platform.consumer WHERE id = $1', [consumerId]).catch(() => undefined);
         await sql.unsafe(`DROP SCHEMA IF EXISTS "c_${consumerId}" CASCADE`).catch(() => undefined);
@@ -193,11 +193,10 @@ describe('E-1 + ruling 2026-11-30 — lifecycle / authority / gated', () => {
         });
 
         async function pageAfterRestart(factId: string) {
-            const BunRuntime = (globalThis as any).Bun;
-            const sql = new BunRuntime.SQL(dbUrl());
+            const sql = createTestRunner(dbUrl());
             try {
                 // A new store instance: the arrays must round-trip through jsonb, not live in RAM.
-                const service = new MemoryService(new SqlMemoryFactStore(new BunScopedDb(sql)));
+                const service = new MemoryService(new SqlMemoryFactStore(new PgScopedDb(sql)));
                 return service.get(consumerId, factId);
             } finally {
                 await sql.close();

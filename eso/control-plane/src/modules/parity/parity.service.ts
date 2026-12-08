@@ -27,8 +27,12 @@ function normalizeRun(run: any, label: string) {
     };
 }
 
+export interface ParityStore {
+    getConsumer(...args: any[]): any;
+}
+
 export class ParityService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: ParityStore) {}
 
     async compare(consumerId: string, input: any) {
         const id = assertConsumerId(consumerId);

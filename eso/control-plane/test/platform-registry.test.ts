@@ -7,10 +7,11 @@
  */
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
+import { createTestRunner } from './helpers/pg-test-db.js';
 
 import {
-    BunSqlPlatformStore,
-    MemoryPlatformStore,
+    PgPlatformStore,
     PLATFORM_DDL,
     RegistryService,
     type Actor,
@@ -36,9 +37,19 @@ async function cleanup(sql: any, id: string): Promise<void> {
     await sql.unsafe(`DROP SCHEMA IF EXISTS "c_${id}" CASCADE`);
 }
 
+
+class DdlRegistryRepo extends InMemoryRegistryRepo {
+    ddlLog: string[] = [];
+    fault: ((phase: string) => void) | null = null;
+    private tables = new Set<string>();
+    async ensurePlatformSchema() { this.ddlLog.push(...PLATFORM_DDL); this.tables.add('platform.consumer'); this.tables.add('platform.consumer_event'); }
+    async tableExists(name: string) { return this.tables.has(name); }
+    async createSchema(id: string) { this.fault?.('beforeSchema'); const schema = await super.createSchema(id); this.fault?.('afterSchema'); return schema; }
+    async insertConsumer(record: any) { this.fault?.('beforeInsert'); const row = await super.insertConsumer(record); this.fault?.('afterInsert'); return row; }
+}
 describe('L1.1 — platform registry', () => {
     test('SCN-02-1 · AC-02-1 — Platform registry + create consumer schema · tdd-unit', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new DdlRegistryRepo();
         const service = new RegistryService(store);
         await service.initialize();
 
@@ -57,7 +68,7 @@ describe('L1.1 — platform registry', () => {
     });
 
     test('SCN-02-1 · AC-02-1 — Platform registry + create consumer schema · tdd-impl', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new DdlRegistryRepo();
         const service = new RegistryService(store);
         await service.initialize();
 
@@ -88,7 +99,7 @@ describe('L1.1 — platform registry', () => {
     });
 
     test('SCN-02-1 · AC-02-1 — Platform registry + create consumer schema · tdd-coverage', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new DdlRegistryRepo();
         const service = new RegistryService(store);
         await service.initialize();
 
@@ -122,8 +133,8 @@ describe('L1.1 — platform registry', () => {
     });
 
     qcTest('SCN-02-1 · AC-02-1 — Platform registry + create consumer schema · tdd-qc', async () => {
-        const sql = new (globalThis as any).Bun.SQL(dbUrl());
-        const store = new BunSqlPlatformStore(sql);
+        const sql = createTestRunner(dbUrl());
+        const store = new PgPlatformStore(sql);
         const service = new RegistryService(store);
         const id = `l11-${Date.now().toString(36)}`;
 
@@ -179,7 +190,7 @@ describe('L1.1 — platform registry', () => {
  */
 describe('ESO-642 — createSchema parity on a duplicate', () => {
     test('memory store throws SCHEMA_EXISTS', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new DdlRegistryRepo();
         await store.createSchema('parity');
         await assert.rejects(
             () => store.createSchema('parity'),
@@ -188,9 +199,9 @@ describe('ESO-642 — createSchema parity on a duplicate', () => {
     });
 
     qcTest('Postgres store throws SCHEMA_EXISTS too (not a silent no-op)', async () => {
-        const sql = new (globalThis as any).Bun.SQL(process.env.ESO_TEST_DB_URL);
+        const sql = createTestRunner(process.env.ESO_TEST_DB_URL);
         try {
-            const store = new BunSqlPlatformStore(sql);
+            const store = new PgPlatformStore(sql);
             const id = 'p642';
             const first = await store.createSchema(id);
             assert.equal(first, `c_${id}`);
@@ -206,9 +217,9 @@ describe('ESO-642 — createSchema parity on a duplicate', () => {
     });
 
     qcTest('a non-collision error still propagates (the guard must not swallow it)', async () => {
-        const sql = new (globalThis as any).Bun.SQL(process.env.ESO_TEST_DB_URL);
+        const sql = createTestRunner(process.env.ESO_TEST_DB_URL);
         try {
-            const store = new BunSqlPlatformStore(sql);
+            const store = new PgPlatformStore(sql);
             // An invalid identifier surfaces as a different SQLSTATE; the helper must not treat it as
             // a duplicate. `assertConsumerId` normally blocks this, so call the store path directly.
             await assert.rejects(

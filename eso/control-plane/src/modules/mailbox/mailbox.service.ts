@@ -71,8 +71,15 @@ function mailboxDto(row: any): any {
     };
 }
 
+export interface MailboxStore {
+    getConsumer(...args: any[]): any;
+    insertMailboxMessage(...args: any[]): any;
+    listMailboxMessages(...args: any[]): any;
+    ackMailboxMessage(...args: any[]): any;
+}
+
 export class MailboxService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: MailboxStore) {}
 
     /** Store a signed envelope addressed to `to_runtime_key`. Returns the stored row and whether it was new. */
     async post(consumerId: string, body: any, actor: MailboxActor = {}): Promise<{ message: any; created: boolean }> {

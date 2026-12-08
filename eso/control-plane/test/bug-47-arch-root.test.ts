@@ -11,12 +11,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
 import { ArchQueryService } from '../src/modules/arch-query/arch-query.service.js';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
 
 const roots: string[] = [];
+const qcTest = hasTestDb() ? test : test.skip;
 const servers: any[] = [];
 
 afterEach(async () => {
@@ -48,26 +47,12 @@ const GRAPH_B = {
 };
 
 async function fixture() {
-    const app = await createPlatformServer({
-        store: new MemoryPlatformStore(),
-        auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-    });
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    servers.push(app);
-    const address = app.server.address() as any;
-    const base = `http://127.0.0.1:${address.port}`;
-    const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
-    const call = (path: string, init: any = {}) =>
-        fetch(`${base}${path}`, { ...init, headers: { authorization: auth, 'content-type': 'application/json', ...(init.headers || {}) } });
-    return { call };
-}
-
-async function register(call: any, id: string, root: string): Promise<void> {
-    const res = await call('/api/v1/consumers', {
-        method: 'POST',
-        body: JSON.stringify({ id, name: id.toUpperCase(), root }),
-    });
-    assert.equal(res.status, 201, `register ${id}: ${res.status} ${await res.text()}`);
+    const fx = await openPgHttpApp();
+    servers.push({ close: () => fx.close() });
+    return {
+        call: fx.call,
+        register: async (id: string, root: string) => { await fx.ensureConsumer({ id, prefix: 'bug47', root }); },
+    };
 }
 
 function assertRelativeCitations(answer: any, root: string): void {
@@ -82,12 +67,12 @@ function assertRelativeCitations(answer: any, root: string): void {
 }
 
 describe('BUG-47 — architecture answers are per consumer root', () => {
-    test('same question, two consumers ⇒ different answers, relative citations, no leakage', async () => {
+    qcTest('same question, two consumers ⇒ different answers, relative citations, no leakage', async () => {
         const rootA = makeRoot(GRAPH_A);
         const rootB = makeRoot(GRAPH_B);
-        const { call } = await fixture();
-        await register(call, 'bug47-a', rootA);
-        await register(call, 'bug47-b', rootB);
+        const { call, register } = await fixture();
+        await register( 'bug47-a', rootA);
+        await register('bug47-b', rootB);
 
         const question = { kind: 'monolith', task: 'impact', module: 'src/core.ts' };
         const ask = async (id: string) => {
@@ -116,12 +101,12 @@ describe('BUG-47 — architecture answers are per consumer root', () => {
         assert.deepEqual(againB.modules, answerB.modules);
     });
 
-    test('module that only exists in one consumer ⇒ answered there, unknown in the other', async () => {
+    qcTest('module that only exists in one consumer ⇒ answered there, unknown in the other', async () => {
         const rootA = makeRoot(GRAPH_A);
         const rootB = makeRoot(GRAPH_B);
-        const { call } = await fixture();
-        await register(call, 'bug47-only-a', rootA);
-        await register(call, 'bug47-only-b', rootB);
+        const { call, register } = await fixture();
+        await register( 'bug47-only-a', rootA);
+        await register('bug47-only-b', rootB);
 
         const ask = async (id: string, module: string) => {
             const res = await call(`/api/v1/consumers/${id}/arch/ask`, {
@@ -143,7 +128,7 @@ describe('BUG-47 — architecture answers are per consumer root', () => {
         assert.match(String(inA.reason), /not in the static import graph/);
     });
 
-    test('unknown consumer ⇒ 404 CONSUMER_NOT_FOUND', async () => {
+    qcTest('unknown consumer ⇒ 404 CONSUMER_NOT_FOUND', async () => {
         const { call } = await fixture();
         const res = await call('/api/v1/consumers/bug47-missing/arch/ask', {
             method: 'POST',
@@ -153,7 +138,7 @@ describe('BUG-47 — architecture answers are per consumer root', () => {
         assert.equal((await res.json()).code, 'CONSUMER_NOT_FOUND');
     });
 
-    test('legacy /api/v1/arch/ask stays repo-scoped (backward compatibility)', async () => {
+    qcTest('legacy /api/v1/arch/ask stays repo-scoped (backward compatibility)', async () => {
         const { call } = await fixture();
         const res = await call('/api/v1/arch/ask', {
             method: 'POST',

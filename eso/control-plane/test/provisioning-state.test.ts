@@ -1,3 +1,4 @@
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -5,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-    MemoryPlatformStore,
     RegistryService,
     type Actor,
 } from '../src/platform/registry/index.js';
@@ -35,7 +35,7 @@ describe('P1-ESO-625-L5.7 — Provisioning State Service', () => {
         const root = tempRoot();
         const dirs = [root];
         try {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryRegistryRepo();
             const registry = new RegistryService(store);
             await registry.initialize();
 
@@ -74,7 +74,7 @@ describe('P1-ESO-625-L5.7 — Provisioning State Service', () => {
         const root = tempRoot();
         const dirs = [root];
         try {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryRegistryRepo();
             const registry = new RegistryService(store);
             await registry.initialize();
 
@@ -111,7 +111,7 @@ describe('P1-ESO-625-L5.7 — Provisioning State Service', () => {
         const root = tempRoot();
         const dirs = [root];
         try {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryRegistryRepo();
             const registry = new RegistryService(store);
             await registry.initialize();
 
@@ -144,7 +144,7 @@ describe('P1-ESO-625-L5.7 — Provisioning State Service', () => {
         const root = tempRoot();
         const dirs = [root];
         try {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryRegistryRepo();
             const registry = new RegistryService(store);
             await registry.initialize();
 
@@ -177,7 +177,7 @@ describe('P1-ESO-625-L5.7 — Provisioning State Service', () => {
     });
 
     test('INV-3: Fail-closed on missing consumer', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         const stateService = new ProvisioningStateService(store);
 
         await assert.rejects(
@@ -195,7 +195,7 @@ describe('P1-ESO-625-L5.7 — Provisioning State Service', () => {
         const root = tempRoot();
         const dirs = [root];
         try {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryRegistryRepo();
             const registry = new RegistryService(store);
             await registry.initialize();
 
@@ -233,7 +233,7 @@ describe('P1-ESO-625-L5.7 — Provisioning State Service', () => {
         const root = tempRoot();
         const dirs = [root];
         try {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryRegistryRepo();
             const registry = new RegistryService(store);
             await registry.initialize();
 

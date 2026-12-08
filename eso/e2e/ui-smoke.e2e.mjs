@@ -78,7 +78,7 @@ function startStatic() {
 
 async function startControlPlane() {
     const env = { ...process.env, ESO_PORT: '8787', ESO_DB_URL: process.env.ESO_TEST_DB_URL };
-    const child = spawn('bun', ['src/common/http/server.ts'], {
+    const child = spawn('bun', [process.env.ESO_E2E_ENTRYPOINT || 'src/common/http/server.ts'], {
         cwd: CONTROL_PLANE,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -191,7 +191,7 @@ test('SCN-15-1 · AC-15-1 — Use the control plane via the UI (US-15) · tdd-un
     const auth = readFileSync(resolve(ROOT, 'eso/ui/apps/control-plane/src/app/core/auth/auth.service.ts'), 'utf8');
     assert.match(auth, /sessionStorage\.setItem\('eso\.auth'/);
     assert.doesNotMatch(auth, /localStorage\.(setItem|getItem)/);
-    const login = readFileSync(resolve(ROOT, 'eso/ui/apps/control-plane/src/app/features/login/login.page.ts'), 'utf8');
+    const login = readFileSync(resolve(ROOT, 'eso/ui/apps/control-plane/src/app/features/login/pages/login.page.ts'), 'utf8');
     assert.match(login, /\/api\/v1\/auth\/me/);
     assert.match(login, /Basic/);
     const config = readFileSync(resolve(ROOT, 'eso/ui/apps/control-plane/src/app/core/config/app-config.service.ts'), 'utf8');
@@ -212,25 +212,23 @@ test('SCN-15-1 · AC-15-1 — Use the control plane via the UI (US-15) · tdd-im
 });
 
 test('SCN-15-1 · AC-15-1 — Use the control plane via the UI (US-15) · tdd-coverage', async ({ cdp }) => {
-    await cdp.send('Page.navigate', { url: 'http://127.0.0.1:4200/onboarding' });
-    assert.equal(await waitFor(cdp, 'document.querySelector(".stepper") !== null'), true);
+    await cdp.send('Page.navigate', { url: 'http://127.0.0.1:4200/setup' });
+    assert.equal(await waitFor(cdp, 'document.querySelector(".setup-steps") !== null'), true);
 
-    // Step 1 → 2
-    await evaluate(cdp, 'document.querySelector(".actions-row .btn-primary").click()');
-    assert.equal(await waitFor(cdp, 'document.querySelector("input[placeholder=baplatform]") !== null'), true);
-    assert.equal(await evaluate(cdp, setValue('input[placeholder="baplatform"]', ID)), true);
-    assert.equal(await evaluate(cdp, setValue('input[placeholder="Ba Platform"]', 'UI Wizard Consumer')), true);
-    assert.equal(await evaluate(cdp, setValue('input[placeholder="/Users/.../baplatform"]', ROOT_DIR)), true);
+    assert.equal(await evaluate(cdp, setValue('input[placeholder="/Users/.../repo-A"]', ROOT_DIR)), true);
+    await evaluate(cdp, 'document.querySelector("footer.setup-actions button:last-child").click()');
+    assert.equal(await waitFor(cdp, 'document.querySelector("input[placeholder=repo-a]") !== null'), true);
 
-    // Step 2 → 3 → 4 (plan is fetched on entry)
-    await evaluate(cdp, 'document.querySelector(".actions-row .btn-primary").click()');
-    assert.equal(await waitFor(cdp, 'document.body.innerText.includes("3 · Integration")'), true);
-    await evaluate(cdp, 'document.querySelector(".actions-row .btn-primary").click()');
-    assert.equal(await waitFor(cdp, 'document.querySelector(".confirm-line input") !== null'), true);
+    assert.equal(await evaluate(cdp, setValue('input[placeholder="repo-a"]', ID)), true);
+    assert.equal(await evaluate(cdp, setValue('input[placeholder="Repo A"]', 'UI Wizard Consumer')), true);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await evaluate(cdp, 'document.querySelector("footer.setup-actions button:last-child").click()');
+    assert.equal(await waitFor(cdp, 'document.body.innerText.includes("3 · Observation")'), true);
 
-    await evaluate(cdp, 'document.querySelector(".confirm-line input").click()');
-    await evaluate(cdp, 'document.querySelector(".actions-row .btn-primary").click()');
-    assert.equal(await waitFor(cdp, 'location.pathname.startsWith("/consumers/")', 12000), true);
+    await evaluate(cdp, 'document.querySelector("footer.setup-actions button:last-child").click()');
+    assert.equal(await waitFor(cdp, 'document.querySelector("button.setup-submit") !== null'), true);
+    await evaluate(cdp, 'document.querySelector("button.setup-submit").click()');
+    assert.equal(await waitFor(cdp, 'location.pathname.startsWith("/consumers")', 12000), true);
 
     await cdp.send('Page.navigate', { url: 'http://127.0.0.1:4200/consumers' });
     assert.equal(await waitFor(cdp, `document.body.innerText.includes(${JSON.stringify(ID)})`), true);
@@ -254,16 +252,11 @@ test('SCN-15-1 · AC-15-1 — Use the control plane via the UI (US-15) · tdd-qc
 });
 
 function cleanupDb() {
-    const code = `
-const sql = new Bun.SQL(process.env.ESO_TEST_DB_URL);
-const id = process.env.CLEAN_ID;
-await sql.unsafe('DELETE FROM platform.consumer_event WHERE consumer_id = $1', [id]);
-await sql.unsafe('DELETE FROM platform.consumer WHERE id = $1', [id]);
-await sql.unsafe('DROP SCHEMA IF EXISTS "c_' + id + '" CASCADE');
-await sql.close();
-`;
     try {
-        execFileSync('bun', ['-e', code], { env: { ...process.env, CLEAN_ID: ID }, stdio: 'ignore' });
+        execFileSync('node', [join(HERE, '..', '..', 'scripts', 'pg-cleanup-consumer.mjs'), ID], {
+            env: { ...process.env },
+            stdio: 'ignore',
+        });
     } catch {}
 }
 

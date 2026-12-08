@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 
 import { AppThreadService } from '../src/modules/threads/app-thread.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 import { PlatformError } from '../src/platform/registry/errors.js';
 
 /**
  * `P2.3` — AppThread ledger.
  *
  * `seq` is host-issued, so the interesting properties are: a retried append is a no-op, turns read
- * back in `seq` order, and `afterSeq` is exclusive. These tests drive `MemoryPlatformStore`; the
+ * back in `seq` order, and `afterSeq` is exclusive. These tests drive `an inline fake store`; the
  * Postgres path is covered by the debt item `P2-sql-verify`.
  */
 
@@ -17,12 +16,15 @@ const THREAD = 'thread-1';
 const RUNTIME = 'host-a:runtime-a';
 
 async function makeService(): Promise<AppThreadService> {
-    const store = new MemoryPlatformStore();
-    await store.insertConsumer({
-        id: CONSUMER, name: 'Threads', root: '/tmp/eso-thread', sdlcRoot: 'sdlc', schemaName: 'c_thread',
-        status: 'ready', version: 1, storageMode: 'schema', materializedHash: null,
-        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    });
+    const record: any = { id: CONSUMER, name: 'Threads', root: '/tmp/eso-thread', sdlcRoot: 'sdlc', schemaName: 'c_thread', status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const threads = new Map<string, any>(); const turns = new Map<string, any[]>();
+    const store: any = {
+        getConsumer: async (id: string) => id === record.id ? record : null,
+        upsertAppThread: async (_id: string, row: any) => { threads.set(row.threadId, row); return row; },
+        getAppThread: async (_id: string, threadId: string) => threads.get(threadId) ?? null,
+        appendAppThreadTurn: async (_id: string, threadId: string, turn: any) => { const key = `${threadId}:${turn.seq}`; const list = turns.get(threadId) ?? []; const existing = list.find((t) => String(t.seq) === key.split(':')[1]); if (existing) return { created: false, turn: existing }; const value = { ...turn }; list.push(value); turns.set(threadId, list); return { created: true, turn: value }; },
+        listAppThreadTurns: async (_id: string, threadId: string, afterSeq = 0, limit = 100) => (turns.get(threadId) ?? []).filter((t) => Number(t.seq) > Number(afterSeq)).sort((a, b) => Number(a.seq) - Number(b.seq)).slice(0, limit),
+    };
     return new AppThreadService(store);
 }
 

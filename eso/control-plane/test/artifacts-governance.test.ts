@@ -1,15 +1,16 @@
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
+import { createTestRunner, testConsumerId } from './helpers/pg-test-db.js';
+import { PgPlatformStore, RegistryService } from '../src/platform/registry/index.js';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore, SqlitePlatformStore } from '../src/platform/registry/store.js';
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
 import { ArtifactLifecycleService } from '../src/modules/knowledge/artifact-lifecycle.service.js';
 import { KnowledgeIndexService } from '../src/modules/knowledge/knowledge-index.service.js';
 
+const qcTest = hasTestDb() ? test : test.skip;
 const servers: any[] = [];
 const roots: string[] = [];
 
@@ -24,27 +25,31 @@ function tempRoot(): string {
     return root;
 }
 
-function consumerRecord(id: string, root: string) {
-    const now = new Date().toISOString();
-    return {
-        id,
-        name: id,
-        root,
-        sdlcRoot: null,
-        schemaName: `c_${id}`,
-        status: 'ready' as const,
-        version: 1,
-        storageMode: 'schema' as const,
-        materializedHash: null,
-        createdAt: now,
-        updatedAt: now,
+
+async function pgStoreFixture(prefix: string, root: string) {
+    const runner = createTestRunner();
+    const store = new PgPlatformStore(runner);
+    await store.ensurePlatformSchema();
+    const cid = testConsumerId(prefix);
+    await store.dropSchema(cid).catch(() => undefined);
+    await runner.unsafe('DELETE FROM platform.consumer_event WHERE consumer_id = $1', [cid]).catch(() => undefined);
+    await runner.unsafe('DELETE FROM platform.consumer WHERE id = $1', [cid]).catch(() => undefined);
+    await new RegistryService(store).createConsumer({ id: cid, name: cid, root, actor: { kind: 'operator', label: 'art-test@eso' } });
+    await store.ensureKnowledgeSchema(cid);
+    const close = async () => {
+        await store.dropSchema(cid).catch(() => undefined);
+        await runner.unsafe('DELETE FROM platform.consumer_event WHERE consumer_id = $1', [cid]).catch(() => undefined);
+        await runner.unsafe('DELETE FROM platform.consumer WHERE id = $1', [cid]).catch(() => undefined);
+        await runner.close().catch(() => undefined);
     };
+    return { store, cid, close };
 }
 
 describe('Slice 1 & Slice 2 — Artifacts & Knowledge Governance', () => {
-    test('store: SQLite consumer_artifacts table handles save, get, list with filter, and updateState', async () => {
-        const store = new SqlitePlatformStore();
-        const cid = 'c1';
+    qcTest('store: consumer_artifacts handles save, get, list with filter, and updateState', async () => {
+        const root = tempRoot();
+        const { store, cid, close } = await pgStoreFixture('art1', root);
+        try {
 
         const artifact = await store.saveArtifact({
             id: 'art-1',
@@ -108,13 +113,13 @@ describe('Slice 1 & Slice 2 — Artifacts & Knowledge Governance', () => {
 
         const summary = await store.knowledgeSummary(cid);
         assert.equal(summary.artifacts, 1);
+        } finally { await close(); }
     });
 
-    test('lifecycle service: ingest, list, get, and promote update manifest', async () => {
-        const store = new MemoryPlatformStore();
+    qcTest('lifecycle service: ingest, list, get, and promote update manifest', async () => {
         const root = tempRoot();
-        const cid = 'c2';
-        await store.insertConsumer(consumerRecord(cid, root));
+        const { store, cid, close } = await pgStoreFixture('art2', root);
+        try {
 
         // Create an existing knowledge-manifest.json in .harness
         mkdirSync(join(root, '.harness'), { recursive: true });
@@ -130,7 +135,7 @@ describe('Slice 1 & Slice 2 — Artifacts & Knowledge Governance', () => {
             origin: 'agent',
             body: 'Proposal description',
             metadata: { tag: 'refactor' },
-        });
+    });
 
         assert.ok(ingested.id.startsWith('art-'));
         assert.equal(ingested.title, 'Refactor Proposal');
@@ -147,13 +152,13 @@ describe('Slice 1 & Slice 2 — Artifacts & Knowledge Governance', () => {
         assert.equal(manifest.artifacts.length, 1);
         assert.equal(manifest.artifacts[0].id, ingested.id);
         assert.equal(manifest.artifacts[0].kt_state, 'approved');
+        } finally { await close(); }
     });
 
-    test('knowledge index service: includes approved artifacts in summary and manifest', async () => {
-        const store = new MemoryPlatformStore();
+    qcTest('knowledge index service: includes approved artifacts in summary and manifest', async () => {
         const root = tempRoot();
-        const cid = 'c3';
-        await store.insertConsumer(consumerRecord(cid, root));
+        const { store, cid, close } = await pgStoreFixture('art3', root);
+        try {
 
         // Create a doc in root
         writeFileSync(join(root, 'readme.md'), '# Readme\nThis is a doc.');
@@ -173,7 +178,7 @@ describe('Slice 1 & Slice 2 — Artifacts & Knowledge Governance', () => {
             metadata: {},
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
-        });
+    });
 
         await store.saveArtifact({
             id: 'art-prop',
@@ -189,7 +194,7 @@ describe('Slice 1 & Slice 2 — Artifacts & Knowledge Governance', () => {
             metadata: {},
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
-        });
+    });
 
         const indexer = new KnowledgeIndexService(store);
         const result = await indexer.index(cid);
@@ -200,25 +205,16 @@ describe('Slice 1 & Slice 2 — Artifacts & Knowledge Governance', () => {
         const manifest = JSON.parse(readFileSync(join(root, '.harness', 'knowledge-manifest.json'), 'utf8'));
         assert.equal(manifest.artifacts.length, 1);
         assert.equal(manifest.artifacts[0].id, 'art-appr');
+        } finally { await close(); }
     });
 
-    test('HTTP server: endpoints ingest, list, promote, and get artifact', async () => {
-        const store = new MemoryPlatformStore();
+    qcTest('HTTP server: endpoints ingest, list, promote, and get artifact', async () => {
         const root = tempRoot();
-        const cid = 'c4';
-        await store.insertConsumer(consumerRecord(cid, root));
-
-        const auth = new AuthService({
-            user: 'operator',
-            password: 'secret',
-            token: 'token',
-        });
-
-        const app = await createPlatformServer({ store, auth });
-        await app.listen({ port: 0, host: '127.0.0.1' });
-        servers.push(app);
-        const address = app.server.address() as any;
-        const base = `http://127.0.0.1:${address.port}`;
+        const fx = await openPgHttpApp();
+        servers.push({ close: () => fx.close() });
+        const consumer = await fx.ensureConsumer({ prefix: 'art4', root });
+        const cid = consumer.id;
+        const base = fx.baseUrl;
         const headers = {
             'content-type': 'application/json',
             authorization: 'Bearer token',

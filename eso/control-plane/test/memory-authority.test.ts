@@ -21,15 +21,15 @@
  */
 import { beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createTestRunner } from './helpers/pg-test-db.js';
 
 import { AuthService } from '../src/common/auth/auth.js';
-import { BunScopedDb } from '../src/common/db/isolation.js';
+import { PgScopedDb } from '../src/common/db/isolation.js';
 import { createPlatformServer } from '../src/common/http/server.js';
 import { InMemoryMemoryFactStore, MemoryService } from '../src/modules/memory/memory.service.js';
 import { SqlMemoryFactStore, ensureMemorySchema } from '../src/modules/store/postgres.store.js';
 import {
-    BunSqlPlatformStore,
-    MemoryPlatformStore,
+    PgPlatformStore,
     RegistryService,
     type Actor,
 } from '../src/platform/registry/index.js';
@@ -83,11 +83,10 @@ describe('G-78 — over HTTP', () => {
      * host scenarios run against Postgres like the other qc scenarios.
      */
     qcTest('a scoped host token writes authority=agent; the operator still writes authority=human', async () => {
-        const BunRuntime = (globalThis as any).Bun;
-        const sql = new BunRuntime.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         const consumerA = 'g78-host';
         const consumerB = 'g78-other';
-        const store = new BunSqlPlatformStore(sql);
+        const store = new PgPlatformStore(sql);
         const registry = new RegistryService(store);
         const servers: any[] = [];
         try {
@@ -96,7 +95,7 @@ describe('G-78 — over HTTP', () => {
                 await store.dropSchema(id).catch(() => undefined);
                 await sql.unsafe('DELETE FROM platform.consumer WHERE id = $1', [id]);
                 await registry.createConsumer({ id, name: `G-78 ${id}`, root: '/tmp/eso-g78', actor: operator });
-                await ensureMemorySchema(new BunScopedDb(sql), id);
+                await ensureMemorySchema(new PgScopedDb(sql), id);
             }
             const hostId = 'cursor';
             const runtimeId = 'cursor-agent';
@@ -107,7 +106,7 @@ describe('G-78 — over HTTP', () => {
             const app = await createPlatformServer({
                 store,
                 auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-                scoped: new BunScopedDb(sql),
+                scoped: new PgScopedDb(sql),
             });
             await app.listen({ port: 0, host: '127.0.0.1' });
             servers.push(app);
@@ -205,8 +204,11 @@ describe('G-78 — over HTTP', () => {
     });
 
     test('without a scoped DB the memory routes still accept operator auth', async () => {
+        const sql = createTestRunner(dbUrl());
+        const store = new PgPlatformStore(sql);
+        await new RegistryService(store).initialize();
         const app = await createPlatformServer({
-            store: new MemoryPlatformStore(),
+            store,
             auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
         });
         await app.listen({ port: 0, host: '127.0.0.1' });
@@ -221,7 +223,8 @@ describe('G-78 — over HTTP', () => {
             assert.equal(res.status, 201);
             assert.equal((await res.json()).authority, 'human');
         } finally {
-            await app.close();
+            await app.close().catch(() => undefined);
+            await sql.close();
         }
     });
 });

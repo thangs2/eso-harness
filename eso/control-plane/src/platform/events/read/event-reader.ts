@@ -1,4 +1,4 @@
-import type { PlatformStore } from '../../registry/store.js';
+import type { EventReadStore } from './event-read-store.port.js';
 import type { ConsumerEvent } from '../../registry/types.js';
 import { assertConsumerId } from '../../registry/store.js';
 import { fail } from '../../registry/errors.js';
@@ -32,7 +32,7 @@ export function resolveEventRoute(method: string, path: string): EventRouteMatch
 }
 
 export class EventReader {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: EventReadStore) {}
 
     async list(consumerId: string, limit = 100): Promise<ConsumerEvent[]> {
         const id = assertConsumerId(consumerId);

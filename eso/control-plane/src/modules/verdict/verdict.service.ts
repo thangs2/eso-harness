@@ -437,11 +437,18 @@ export interface VerdictOptions {
     onHybridError?: (error: unknown) => void;
 }
 
+export interface VerdictStore {
+    getConsumer(id: string): any;
+    getTurnVerdict(consumerId: string, traceId: string): any;
+    listObservations(consumerId: string, limit?: number): any;
+    insertTurnVerdict(verdict: any): any;
+}
+
 export class VerdictService {
     private readonly collector: HybridCollector | null;
     private readonly onHybridError: (error: unknown) => void;
 
-    constructor(private readonly store: PlatformStore, options: VerdictOptions = {}) {
+    constructor(private readonly store: VerdictStore, options: VerdictOptions = {}) {
         this.collector = options.collector ?? null;
         this.onHybridError = options.onHybridError ?? (() => {});
     }

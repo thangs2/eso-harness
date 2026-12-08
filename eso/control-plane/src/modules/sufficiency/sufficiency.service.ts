@@ -10,10 +10,10 @@
  * BR-16/F-15 §2.3: a finding without a `consequence` is not actionable and is dropped. The drop is
  * reported in `summary.dropped`, never silent.
  */
-import type { PlatformStore } from '../../platform/registry/store.js';
 import { assertConsumerId } from '../../platform/registry/store.js';
 import {
     InventoryService,
+    type InventoryStore,
     type InventoryDoc,
     type InventoryFinding,
     type InventoryOptions,
@@ -184,7 +184,7 @@ function round(value: number): number {
 export class SufficiencyService {
     private readonly inventory: InventoryService;
 
-    constructor(store: PlatformStore, inventory?: InventoryService) {
+    constructor(store: InventoryStore, inventory?: InventoryService) {
         this.inventory = inventory ?? new InventoryService(store);
     }
 

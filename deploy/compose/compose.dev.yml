@@ -26,8 +26,8 @@ services:
 
   control-plane:
     build:
-      context: ../../eso/control-plane
-      dockerfile: Dockerfile
+      context: ../../eso
+      dockerfile: control-plane/Dockerfile
     image: "eso/control-plane:${ESO_IMAGE_TAG:-dev}"
     environment:
       ESO_PORT: "8788"

@@ -13,7 +13,7 @@ import { DatabaseService } from '../../common/infrastructure/database.service.js
 import { fail } from '../../platform/registry/errors.js';
 import {
     assertConsumerId,
-    BunSqlPlatformStore,
+    PgPlatformStore,
     type PlatformStore,
 } from '../../platform/registry/store.js';
 import { SchemaProvisioningService, SchemaMismatchError } from '../schema/schema-provisioning.service.js';
@@ -67,7 +67,7 @@ export class ProvisioningApiService {
             return db as PlatformStore;
         }
         if (db && typeof db.unsafe === 'function') {
-            return new BunSqlPlatformStore(db);
+            return new PgPlatformStore(db);
         }
         fail('DATABASE_UNAVAILABLE', 'No database handle for provisioning API');
     }

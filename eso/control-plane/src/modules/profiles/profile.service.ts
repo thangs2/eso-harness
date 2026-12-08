@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { fail } from '../../platform/registry/errors.js';
-import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
+import { assertConsumerId, type PlatformStore, type RegistryStore } from '../../platform/registry/store.js';
 import type { ConsumerRecord } from '../../platform/registry/types.js';
 import {
     buildGeneratedProfile,
@@ -30,7 +30,7 @@ export interface ProfileView {
 }
 
 export class ProfileService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: RegistryStore) {}
 
     async materialize(id: string): Promise<ProfileView> {
         const record = await this.getConsumer(id);

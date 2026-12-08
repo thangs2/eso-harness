@@ -25,8 +25,12 @@ function ratio(value: any, label: string): number {
     return required === 0 ? 0 : present / required;
 }
 
+export interface EvidenceScoreStore {
+    getConsumer(...args: any[]): any;
+}
+
 export class EvidenceScoreService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: EvidenceScoreStore) {}
 
     async score(consumerId: string, input: EvidenceScoreInput) {
         const id = assertConsumerId(consumerId);

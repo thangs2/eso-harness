@@ -7,21 +7,17 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MemoryPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
+import type { Actor } from '../src/platform/registry/index.js';
 import { IsolationService, assertConsumerSlug } from '../src/common/db/isolation.js';
 
 const actor: Actor = { kind: 'operator', label: 'operator@test' };
 const root = '/tmp/eso-ac13';
 
 async function fixture() {
-    const store = new MemoryPlatformStore();
-    const registry = new RegistryService(store);
-    await registry.initialize();
-    await registry.createConsumer({ id: 'iso-ready', name: 'ready', root, actor });
-    await registry.createConsumer({ id: 'iso-retired', name: 'retired', root, actor });
-    await store.setStatus('iso-retired', 'retired', new Date().toISOString());
-    await registry.createConsumer({ id: 'iso-deleted', name: 'deleted', root, actor });
-    await store.setStatus('iso-deleted', 'deleted', new Date().toISOString());
+    const now = new Date().toISOString();
+    const record = (id: string, status: string) => ({ id, name: id, root, sdlcRoot: 'sdlc', schemaName: `c_${id}`, status, version: 1, storageMode: 'schema', materializedHash: null, createdAt: now, updatedAt: now });
+    const map = new Map([['iso-ready', record('iso-ready', 'ready')], ['iso-retired', record('iso-retired', 'retired')], ['iso-deleted', record('iso-deleted', 'deleted')]]);
+    const store: any = { getConsumer: async (id: string) => map.get(id) ?? null, withSearchPath: async (_id: string, fn: any) => fn({ searchPath: 'c_test', tx: null, query: async () => [] }) };
     return { store, isolation: new IsolationService(store) };
 }
 

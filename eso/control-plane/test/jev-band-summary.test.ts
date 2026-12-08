@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,13 +17,12 @@ import { join } from 'node:path';
 import { RequestService, jevBandSummaryOf, medianOf } from '../src/modules/requests/request.service.js';
 import { ReceiptService } from '../src/modules/receipt/receipt.service.js';
 import { VerdictService } from '../src/modules/verdict/verdict.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 async function fixture(id: string, jev: Record<string, unknown> = { mode: 'active', consent: true }) {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryVerdictObsRepo();
     const root = mkdtempSync(join(tmpdir(), 'eso-band-'));
     roots.push(root);
     mkdirSync(join(root, '.harness'), { recursive: true });
@@ -38,8 +38,7 @@ async function fixture(id: string, jev: Record<string, unknown> = { mode: 'activ
 
 /** One turn: prompt at `startedAt`, decision with a reported JEV block at `endedAt`. */
 async function seedTurn(
-    store: MemoryPlatformStore,
-    id: string,
+    store: InMemoryVerdictObsRepo, id: string,
     traceId: string,
     options: {
         startedAt: string;

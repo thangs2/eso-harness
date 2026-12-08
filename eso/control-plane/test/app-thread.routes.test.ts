@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 
-import { AuthService } from '../src/common/auth/auth.js';
 import { HostTokenService } from '../src/common/auth/host-token.service.js';
-import { createPlatformServer } from '../src/common/http/server.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
 
 /**
  * `P2.3` — AppThread routes over real HTTP.
@@ -17,35 +15,23 @@ const THREAD = 'thread-route-1';
 const HOST_A = 'host-a:runtime-a';
 
 const closers: Array<() => Promise<void>> = [];
+const qcIt = hasTestDb() ? it : it.skip;
 afterEach(async () => {
     for (const close of closers.splice(0)) await close();
 });
 
 async function fixture() {
-    const store = new MemoryPlatformStore();
-    await store.insertConsumer({
-        id: CONSUMER, name: 'Thread route', root: '/tmp/eso-thread-route', sdlcRoot: 'sdlc',
-        schemaName: 'c_thread_route', status: 'ready', version: 1, storageMode: 'schema',
-        materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    });
-    const app = await createPlatformServer({
-        store,
-        auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-    });
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    closers.push(() => app.close());
-    const address = app.server.address();
-    const port = typeof address === 'object' && address ? address.port : 0;
-    const base = `http://127.0.0.1:${port}/api/v1/consumers/${CONSUMER}`;
-
-    const tokens = new HostTokenService(store);
+    const fx = await openPgHttpApp();
+    closers.push(() => fx.close());
+    await fx.ensureConsumer({ id: CONSUMER, prefix: 'thread', root: '/tmp/eso-thread-route', sdlcRoot: 'sdlc' });
+    const base = `${fx.baseUrl}/api/v1/consumers/${CONSUMER}`;
+    const tokens = new HostTokenService(fx.store);
     const [hostId, runtimeId] = HOST_A.split(':');
-    await store.upsertHostRuntime({ hostId, runtimeId, kind: 'agent-runtime', label: HOST_A, registeredAt: new Date().toISOString() } as any);
+    await fx.store.upsertHost({ hostId, hostType: 'cursor', label: hostId });
+    await fx.store.upsertHostRuntime({ hostId, runtimeId, runtimeKind: 'cli', models: ['m1'], defaultModel: 'm1', leadEligible: false, health: 'healthy' });
     const token = String((await tokens.issue(hostId, runtimeId, CONSUMER)).token);
-
     return { base, token, operator: `Basic ${Buffer.from('operator:secret').toString('base64')}` };
 }
-
 const send = (method: string, url: string, auth: string, payload?: unknown) =>
     fetch(url, {
         method,
@@ -54,7 +40,7 @@ const send = (method: string, url: string, auth: string, payload?: unknown) =>
     });
 
 describe('app thread routes (P2.3)', () => {
-    it('creates a thread, appends turns, and reads them back with afterSeq', async () => {
+    qcIt('creates a thread, appends turns, and reads them back with afterSeq', async () => {
         const fx = await fixture();
         const created = await fetch(`${fx.base}/app-threads/${THREAD}`, {
             method: 'PUT',
@@ -78,7 +64,7 @@ describe('app thread routes (P2.3)', () => {
         expect(payload.turns.map((item: any) => item.seq)).toEqual([2]);
     });
 
-    it('a retried turn answers 200 (not 201) and does not duplicate', async () => {
+    qcIt('a retried turn answers 200 (not 201) and does not duplicate', async () => {
         const fx = await fixture();
         await send('PUT', `${fx.base}/app-threads/${THREAD}`, fx.token, { traceId: 'trace-1' });
         const first = await send('POST', `${fx.base}/app-threads/${THREAD}/turns`, fx.token, { seq: 1, runtimeKey: HOST_A });
@@ -90,7 +76,7 @@ describe('app thread routes (P2.3)', () => {
         expect(((await listed.json()) as any).turns).toHaveLength(1);
     });
 
-    it('a missing thread answers 404 and an invalid seq answers 422', async () => {
+    qcIt('a missing thread answers 404 and an invalid seq answers 422', async () => {
         const fx = await fixture();
         const missing = await send('GET', `${fx.base}/app-threads/nope/turns`, fx.token);
         expect(missing.status).toBe(404);
@@ -99,7 +85,7 @@ describe('app thread routes (P2.3)', () => {
         expect(bad.status).toBe(422);
     });
 
-    it('a host token can read its own conversation (P4 delta pull), not another consumer', async () => {
+    qcIt('a host token can read its own conversation (P4 delta pull), not another consumer', async () => {
         const fx = await fixture();
         await send('PUT', `${fx.base}/app-threads/${THREAD}`, fx.token, { traceId: 'trace-1' });
         await send('POST', `${fx.base}/app-threads/${THREAD}/turns`, fx.token, { seq: 1, runtimeKey: HOST_A });
@@ -124,7 +110,7 @@ describe('app thread routes (P2.3)', () => {
         expect([401, 403]).toContain(otherConsumer.status);
     });
 
-    it('writing a turn requires a token', async () => {
+    qcIt('writing a turn requires a token', async () => {
         const fx = await fixture();
         const response = await fetch(`${fx.base}/app-threads/${THREAD}/turns`, {
             method: 'POST',

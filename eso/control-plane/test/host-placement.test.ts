@@ -2,11 +2,11 @@ import { requirementsFromWorkerBar, requirementsByWorker } from '../src/modules/
 import { parseWorkerBar } from '../src/modules/judgment/worker-bar';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryHostRuntimeRepo } from './helpers/in-memory-host-runtime.repo.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 import type { ConsumerRecord } from '../src/platform/registry/types.js';
 import { PlatformError } from '../src/platform/registry/errors.js';
 import { HostRuntimeService } from '../src/modules/host-runtime/host-runtime.service.js';
@@ -15,20 +15,20 @@ import { ObservationService } from '../src/modules/observations/observation.serv
 import { ConfigSnapshotService, snapshotVersion } from '../src/modules/config-snapshot/config-snapshot.service.js';
 
 /**
- * Host-placement backend tests (R2) — no database required (MemoryPlatformStore).
+ * Host-placement backend tests (R2) — no database required (InMemoryHostRuntimeRepo).
  *
  * Run: `cd eso/control-plane && bun test test/host-placement.test.ts`
  */
 
 const NOW = '2026-11-17T00:00:00.000Z';
 
-async function newStore(): Promise<MemoryPlatformStore> {
-    const store = new MemoryPlatformStore();
+async function newStore(): Promise<InMemoryHostRuntimeRepo> {
+    const store = new InMemoryHostRuntimeRepo();
     await store.ensurePlatformSchema();
     return store;
 }
 
-async function withConsumer(store: MemoryPlatformStore, id = 'testeso', root = '/tmp/eso-host-placement'): Promise<ConsumerRecord> {
+async function withConsumer(store: InMemoryHostRuntimeRepo, id = 'testeso', root = '/tmp/eso-host-placement'): Promise<ConsumerRecord> {
     const record: ConsumerRecord = {
         id,
         name: id,

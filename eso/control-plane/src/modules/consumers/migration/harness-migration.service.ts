@@ -120,8 +120,13 @@ function stableHash(entries: MigrationEntry[]): string {
     return createHash('sha256').update(JSON.stringify(entries.map((entry) => [entry.category, entry.source, entry.target, entry.status, entry.sourceHash ?? '', entry.targetHash ?? '']))).digest('hex');
 }
 
+export interface HarnessMigrationStore {
+    getConsumer(...args: any[]): any;
+    appendEvent(...args: any[]): any;
+}
+
 export class HarnessMigrationService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: HarnessMigrationStore) {}
 
     async preview(consumerId: string): Promise<MigrationPreview> {
         const consumer = await this.consumer(consumerId);

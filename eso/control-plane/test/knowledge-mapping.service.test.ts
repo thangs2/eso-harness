@@ -4,13 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { KnowledgeMappingService } from '../src/modules/knowledge/knowledge-mapping.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 async function fixture() {
-    const store = new MemoryPlatformStore();
     const root = mkdtempSync(join(tmpdir(), 'eso-mapping-'));
     roots.push(root);
     mkdirSync(join(root, '.harness'), { recursive: true });
@@ -21,10 +19,8 @@ async function fixture() {
         { path: 'docs/human.md', content_hash: 'stale' },
         { path: 'docs/ai.md', content_hash: 'stale' },
     ] }));
-    await store.insertConsumer({
-        id: 'mapping-consumer', name: 'Mapping', root, sdlcRoot: 'sdlc', schemaName: 'c_mapping', status: 'ready', version: 1,
-        storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    });
+    const record = { id: 'mapping-consumer', name: 'mapping-consumer', root, sdlcRoot: 'sdlc', schemaName: 'c_mapping', status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const store = { getConsumer: async (id: string) => id === record.id ? record : null };
     return new KnowledgeMappingService(store);
 }
 

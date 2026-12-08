@@ -7,12 +7,33 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 import { TelemetryService } from '../src/modules/telemetry/telemetry.service.js';
 
+/** Small telemetry port double: 3 methods, not the 97-member PlatformStore. */
+class TelemetryStore {
+    events: any[] = [];
+    ddlLog: string[] = [];
+
+    async ensurePlatformSchema(): Promise<void> {
+        this.ddlLog.push('CREATE TABLE IF NOT EXISTS platform.ui_event (surface text)');
+    }
+
+    async recordUiEvent(event: any): Promise<any> {
+        this.events.push({ ...event });
+        return { ...event };
+    }
+
+    async listUiEvents(query: any = {}): Promise<any[]> {
+        return this.events
+            .filter((event) => !query.consumerId || event.consumerId === query.consumerId)
+            .filter((event) => !query.from || event.at >= query.from)
+            .filter((event) => !query.to || event.at <= query.to);
+    }
+}
+
 function fixture() {
-    const store = new MemoryPlatformStore();
-    return { store, service: new TelemetryService(store) };
+    const store = new TelemetryStore();
+    return { store, service: new TelemetryService(store as any) };
 }
 
 describe('V2 telemetry — record', () => {

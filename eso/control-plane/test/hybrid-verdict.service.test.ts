@@ -1,12 +1,13 @@
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
+import { createTestRunner } from './helpers/pg-test-db.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import {
-    BunSqlPlatformStore,
-    MemoryPlatformStore,
+    PgPlatformStore,
     PLATFORM_DDL,
     TURN_VERDICT_DDL,
     TURN_VERDICT_DECIDED_BY_DDL,
@@ -87,10 +88,9 @@ function dbUrl(): string {
 async function createThrownAwayDatabase(): Promise<() => Promise<void>> {
     const raw = ENV_DB_URL();
     if (!raw) return async () => {};
-    const BunRuntime = (globalThis as any).Bun;
     const { base, db } = splitUrl(raw);
     const name = `${db}_t${process.pid}${Math.random().toString(36).slice(2, 6)}`.toLowerCase();
-    const admin = new BunRuntime.SQL(raw);
+    const admin = createTestRunner(raw);
     try {
         await admin.unsafe(`CREATE DATABASE ${JSON.stringify(name).replace(/"/g, '"')}`.replace(/"/g, '"'));
     } catch (error) {
@@ -103,7 +103,7 @@ async function createThrownAwayDatabase(): Promise<() => Promise<void>> {
     return async () => {
         THROWAWAY_DB.name = null;
         THROWAWAY_DB.url = null;
-        const cleanup = new BunRuntime.SQL(raw);
+        const cleanup = createTestRunner(raw);
         try {
             await cleanup.unsafe(`DROP DATABASE IF EXISTS ${name}`);
         } finally {
@@ -174,7 +174,7 @@ function consumerRecord(consumerId: string, root: string): unknown {
  * live there, and `createSchema` is the store's own provisioning path), then the rows.
  */
 async function seedTurnSql(
-    store: PlatformStore,
+    store: InMemoryVerdictObsRepo,
     consumerId: string,
     root: string,
     traceId: string,
@@ -232,7 +232,7 @@ const SEEDS: Array<{ kind: 'degraded' | 'clean'; consumerId: string; root: strin
 
 /** Insert a consumer + its turn rows directly. Purely a seed: no service logic is exercised here. */
 async function seedTurn(
-    store: PlatformStore,
+    store: InMemoryVerdictObsRepo,
     consumerId: string,
     root: string,
     traceId: string,
@@ -293,8 +293,8 @@ function seeds(): typeof SEEDS {
 }
 
 /** A fresh memory store with the `degraded` seed: an allow turn under a CLIPPED window. */
-async function degradedStore(): Promise<MemoryPlatformStore> {
-    const store = new MemoryPlatformStore();
+async function degradedStore(): Promise<InMemoryVerdictObsRepo> {
+    const store = new InMemoryVerdictObsRepo();
     const seed = seeds().find((item) => item.kind === 'degraded')!;
     // `TRACE_OBSERVATION_LIMIT - 3` noise rows + the turn's 3 rows == exactly the limit ⇒ degraded.
     await seedTurn(store, seed.consumerId, seed.root, TRACE, seed.rows, 497);
@@ -303,8 +303,8 @@ async function degradedStore(): Promise<MemoryPlatformStore> {
 }
 
 /** A fresh memory store with the `clean` seed: the same allow turn under a whole window. */
-async function cleanSeedStore(): Promise<MemoryPlatformStore> {
-    const store = new MemoryPlatformStore();
+async function cleanSeedStore(): Promise<InMemoryVerdictObsRepo> {
+    const store = new InMemoryVerdictObsRepo();
     const seed = seeds().find((item) => item.kind === 'clean')!;
     await seedTurn(store, seed.consumerId, seed.root, TRACE, seed.rows);
     return store;
@@ -373,7 +373,7 @@ describe('M2.2 S3 — decided_by persistence (Postgres)', () => {
     const legacyTable = `${LEGACY_SCHEMA}.turn_verdict`;
 
     async function withSql<T>(run: (sql: any) => Promise<T>): Promise<T> {
-        const sql = new (globalThis as any).Bun.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         try {
             return await run(sql);
         } finally {
@@ -450,7 +450,7 @@ describe('M2.2 S3 — decided_by persistence (Postgres)', () => {
 
     qcTest('A2 — decidedBy "both" round-trips; a verdict with NO decidedBy stores NULL and hydrates WITHOUT the key', async () => {
         await withSql(async (sql) => {
-            const store = new BunSqlPlatformStore(sql);
+            const store = new PgPlatformStore(sql);
             try {
                 await store.ensurePlatformSchema();
                 // The deployed table really has the column after the schema step (the ALTER ran).
@@ -500,7 +500,7 @@ describe('M2.2 S3 — decided_by persistence (Postgres)', () => {
 
     qcTest('A3 — an OLD-CODE row (no decided_by value) hydrates without the key; an unknown value does too', async () => {
         await withSql(async (sql) => {
-            const store = new BunSqlPlatformStore(sql);
+            const store = new PgPlatformStore(sql);
             try {
                 await store.ensurePlatformSchema();
                 // A row written by a verifier that predates the hybrid: the column exists, but the
@@ -558,7 +558,7 @@ describe('M2.2 S3 — decided_by persistence (Postgres)', () => {
 
     qcTest('A4 — the verdict the SERVICE computes persists through Postgres with the hybrid level and decider', async () => {
         await withSql(async (sql) => {
-            const store = new BunSqlPlatformStore(sql);
+            const store = new PgPlatformStore(sql);
             const wiredId = `${CONSUMER}-pgw`;
             const plainId = `${CONSUMER}-pgp`;
             try {
@@ -618,7 +618,7 @@ describe('M2.2 S3 — decided_by persistence (Postgres)', () => {
 
 describe('M2.2 S3 — decided_by round-trip on the in-memory store (always runs)', () => {
     test('B1 — decidedBy "both" round-trips intact; absent stays ABSENT (never "claim")', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const withBoth = rowVerdict({ traceId: 's3-b1-both', decidedBy: 'both', level: 'partial', score: 50 });
         const returned = await store.insertTurnVerdict(withBoth);
         assert.equal(returned.decidedBy, 'both');
@@ -639,7 +639,7 @@ describe('M2.2 S3 — decided_by round-trip on the in-memory store (always runs)
     });
 
     test('B2 — every declared decider round-trips; the store applies no default of its own', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         for (const decider of ['claim', 'both'] as const) {
             await store.insertTurnVerdict(rowVerdict({ traceId: `s3-b2-${decider}`, decidedBy: decider }));
             assert.equal((await store.getTurnVerdict(CONSUMER, `s3-b2-${decider}`))?.decidedBy, decider);
@@ -652,7 +652,7 @@ describe('M2.2 S3 — decided_by round-trip on the in-memory store (always runs)
     });
 
     test('B3 — an append-only store keeps the FIRST row: re-inserting a different decidedBy cannot rewrite it', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         await store.insertTurnVerdict(rowVerdict({ traceId: 's3-b3', decidedBy: 'claim' }));
         const second = await store.insertTurnVerdict(rowVerdict({ traceId: 's3-b3', decidedBy: 'both', level: 'allow' }));
         assert.equal(second.decidedBy, 'claim', 'the stored row wins');
@@ -729,7 +729,7 @@ describe('M2.2 S3 — wiring: the hybrid reaches the stored row (or provably doe
     });
 
     test('C3 — INV-HY-2 END-TO-END: a deny claim + a fully VERIFIED record is STILL deny, never upgraded', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const consumerId = `${CONSUMER}-deny`;
         const root = join(mkdtempSync(join(tmpdir(), 'eso-s3-hybrid-deny-')), 'root');
         await seedTurn(store, consumerId, root, TRACE, turnRows('deny'));
@@ -740,7 +740,7 @@ describe('M2.2 S3 — wiring: the hybrid reaches the stored row (or provably doe
         assert.deepEqual(claimOnly.verdict.gaps, []);
 
         // Now the SAME turn on a fresh store, with a collector that proves everything ESO can prove.
-        const wired = new MemoryPlatformStore();
+        const wired = new InMemoryVerdictObsRepo();
         await seedTurn(wired, consumerId, root, TRACE, turnRows('deny'));
         const collector = stubCollector(recordOf('verified'));
         const service = new VerdictService(wired, hybridOptions({ collector }));
@@ -773,7 +773,7 @@ describe('M2.2 S3 — wiring: the hybrid reaches the stored row (or provably doe
         // The whole cross-product: no record at any derived level can move a deny.
         for (const derived of ['none', 'partial', 'verified'] as const) {
             for (const degraded of [false, true]) {
-                const fresh = new MemoryPlatformStore();
+                const fresh = new InMemoryVerdictObsRepo();
                 await seedTurn(fresh, consumerId, root, TRACE, turnRows('deny'));
                 const probe = new VerdictService(fresh, hybridOptions({ collector: stubCollector(recordOf(derived)) }));
                 // `degraded` is a property of the WINDOW, not of the record; the record's derivation is
@@ -975,7 +975,7 @@ function preExecutionOf(): NonNullable<TurnVerdict['preExecution']> {
 }
 
 /** A consumer + its turn rows, with a UNIQUE id per scenario (a consumer is one row per store). */
-async function preSeed(store: PlatformStore, suffix: string, rows: Row[]): Promise<{ consumerId: string; root: string }> {
+async function preSeed(store: InMemoryVerdictObsRepo, suffix: string, rows: Row[]): Promise<{ consumerId: string; root: string }> {
     const consumerId = `${CONSUMER}-pre-${suffix}`;
     // `mkdtemp` returns its OWN directory, and that is what gets removed — never `dirname(root)`,
     // which would reach outside this helper's tree.
@@ -1005,7 +1005,7 @@ after(() => {
  * CONSUMER, so a row on another trace still lands in the verdict's window; this helper writes one
  * exactly as an ingest would.
  */
-async function preSeedOtherTrace(store: PlatformStore, consumerId: string, row: Row, index: number): Promise<void> {
+async function preSeedOtherTrace(store: InMemoryVerdictObsRepo, consumerId: string, row: Row, index: number): Promise<void> {
     const otherTrace = `${PRE_TRACE}-other-${index}`;
     await store.insertObservation(consumerId, {
         observationId: `${otherTrace}-obs`,
@@ -1023,7 +1023,7 @@ async function preSeedOtherTrace(store: PlatformStore, consumerId: string, row: 
 
 describe('M2.3 S4 — preExecution on the verdict (memory store, always runs)', () => {
     test('E1 — a sufficiency.evaluated row ⇒ preExecution present with level/gaps/basis/evaluatedAt', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const { consumerId } = await preSeed(store, 'present', [...turnRows('allow'), sufficiencyRow()]);
 
         const report = await new VerdictService(store).ensureVerdictWithReport(consumerId, PRE_TRACE);
@@ -1049,7 +1049,7 @@ describe('M2.3 S4 — preExecution on the verdict (memory store, always runs)', 
     });
 
     test('E2 — INV-ESO-OPT-ABSENT: no sufficiency.evaluated ⇒ NO preExecution key at all', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const { consumerId } = await preSeed(store, 'absent', turnRows('allow'));
 
         const report = await new VerdictService(store).ensureVerdictWithReport(consumerId, PRE_TRACE);
@@ -1088,7 +1088,7 @@ describe('M2.3 S4 — preExecution on the verdict (memory store, always runs)', 
 
         /** The verdict must carry exactly the judgement that sits at the top of the consumer's window. */
         async function latestWins(rows: Row[], suffix: string): Promise<void> {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryVerdictObsRepo();
             const { consumerId } = await preSeed(store, suffix, [...turnRows('allow'), ...rows]);
             const judged = (await store.listObservations(consumerId, 500))
                 .filter((row) => row.event === 'sufficiency.evaluated');
@@ -1119,7 +1119,7 @@ describe('M2.3 S4 — preExecution on the verdict (memory store, always runs)', 
         // A `gaps` that is not an array is tolerated by the contract's optional-field rule (only a
         // present-but-wrong value is rejected), so it is NOT malformed: that judgement stands, at
         // zero gaps. It is in this fixture because "tolerated" must not become "crashes".
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const { consumerId } = await preSeed(store, 'malformed', [
             ...turnRows('allow'),
             sufficiencyRow({ gaps: 'none' }),               // top of window — tolerated, no gaps
@@ -1141,7 +1141,7 @@ describe('M2.3 S4 — preExecution on the verdict (memory store, always runs)', 
         assert.deepEqual(report.verdict.gaps, []);
 
         // NOTHING usable ⇒ NO key at all: the row is exactly today's shape, not a stub with nulls.
-        const storeEmpty = new MemoryPlatformStore();
+        const storeEmpty = new InMemoryVerdictObsRepo();
         const { consumerId: consumerEmpty } = await preSeed(storeEmpty, 'malformed-none', [
             ...turnRows('allow'),
             sufficiencyRow({ level: 'good-enough' }),
@@ -1155,7 +1155,7 @@ describe('M2.3 S4 — preExecution on the verdict (memory store, always runs)', 
         assert.equal(empty.verdict.level, 'allow');
 
         // A malformed entry inside `gaps` is dropped item-by-item; the rest of the judgement stands.
-        const store2 = new MemoryPlatformStore();
+        const store2 = new InMemoryVerdictObsRepo();
         const { consumerId: consumer2 } = await preSeed(store2, 'malformed2', [
             ...turnRows('allow'),
             sufficiencyRow({
@@ -1186,7 +1186,7 @@ describe('M2.3 S4 — preExecution persistence (Postgres)', () => {
     const preTable = `${PRE_SCHEMA}.turn_verdict`;
 
     async function withSql<T>(run: (sql: any) => Promise<T>): Promise<T> {
-        const sql = new (globalThis as any).Bun.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         try {
             return await run(sql);
         } finally {
@@ -1262,7 +1262,7 @@ describe('M2.3 S4 — preExecution persistence (Postgres)', () => {
 
     qcTest('F2 — preExecution ROUND-TRIPS on the live store; absent stores NULL and hydrates WITHOUT the key', async () => {
         await withSql(async (sql) => {
-            const store = new BunSqlPlatformStore(sql);
+            const store = new PgPlatformStore(sql);
             try {
                 await store.ensurePlatformSchema();
                 const columns = await sql.unsafe(
@@ -1317,7 +1317,7 @@ describe('M2.3 S4 — preExecution persistence (Postgres)', () => {
 
     qcTest('F3 — END TO END on Postgres: the service reads the judgement from the window and the column keeps it', async () => {
         await withSql(async (sql) => {
-            const store = new BunSqlPlatformStore(sql);
+            const store = new PgPlatformStore(sql);
             const consumerId = `${CONSUMER}-pre-sql`;
             const root = join(mkdtempSync(join(tmpdir(), 'eso-s4-pre-sql-')), 'root');
             try {

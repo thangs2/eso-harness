@@ -239,8 +239,21 @@ function pruneModelTiers(tiers: Record<string, any>, models: string[]): Record<s
     return out;
 }
 
+export interface HostRuntimeStore {
+    listHosts(): Promise<any[]>;
+    listHostRuntimes(): Promise<any[]>;
+    getHost(id: string): any;
+    upsertHost(input: any): any;
+    getHostRuntime(hostId: string, runtimeId: string): any;
+    upsertHostRuntime(input: any): any;
+    heartbeatHostRuntime(hostId: string, runtimeId: string, input: any): any;
+    listWorkerHostPolicies(consumerId: string): Promise<any[]>;
+    upsertWorkerHostPolicy(consumerId: string, workerId: string, policy: any): any;
+    knowledgeWorker(consumerId: string, workerId: string): any;
+}
+
 export class HostRuntimeService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: HostRuntimeStore, private readonly runtimeRepo?: { listRuntimes(): Promise<any[]> }) {}
 
     /** Nested host view: one item per machine with its advertised runtimes. */
     async listHosts(): Promise<any> {
@@ -263,7 +276,10 @@ export class HostRuntimeService {
 
     /** Flattened runtime view for pickers/placement. */
     async listHostRuntimes(): Promise<any> {
-        const [rows, hosts] = await Promise.all([this.store.listHostRuntimes(), this.store.listHosts()]);
+        const [rows, hosts] = await Promise.all([
+            this.runtimeRepo ? this.runtimeRepo.listRuntimes() : this.store.listHostRuntimes(),
+            this.store.listHosts(),
+        ]);
         const types = new Map(hosts.map((host: any) => [String(host.host_id ?? host.hostId), String(host.host_type ?? host.hostType)]));
         return {
             items: rows.map((row) => hostRuntimeDto(row, types.get(String(row.host_id ?? row.hostId)))),

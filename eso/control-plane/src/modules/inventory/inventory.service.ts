@@ -173,8 +173,10 @@ function docKind(header: Header): string | null {
     return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+export interface InventoryStore { getConsumer(id: string): any; }
+
 export class InventoryService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: InventoryStore) {}
 
     /** Read the consumer KB once; F-15 reuses the same records instead of walking twice. */
     async scan(consumerId: string): Promise<{ consumer: { id: string; root: string }; docs: InventoryDoc[] }> {

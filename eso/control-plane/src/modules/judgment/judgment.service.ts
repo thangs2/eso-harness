@@ -107,7 +107,7 @@ function normalizeWorkerBar(rawBar: unknown): Array<{ evidence_kind: string; min
 }
 
 async function resolveStoreRole(
-    store: PlatformStore,
+    store: JudgmentStore,
     consumerId: string,
     workerId?: string,
 ): Promise<Record<string, any> | null> {
@@ -261,7 +261,7 @@ function normalizeRequirementBasis(raw: unknown, fallback: 'declared' | 'inferre
 }
 
 async function deriveDefaultRequirements(
-    store: PlatformStore,
+    store: JudgmentStore,
     consumerId: string,
     storeRole: Record<string, any> | null,
 ): Promise<unknown[]> {
@@ -390,12 +390,17 @@ export interface JudgmentServiceOptions {
     logger?: (message: string) => void;
 }
 
+export interface JudgmentStore {
+    getConsumer(...args: any[]): any;
+    knowledgeWorker?(...args: any[]): any;
+}
+
 export class JudgmentService {
     private readonly observations: ObservationService;
     private readonly log: (message: string) => void;
 
-    constructor(private readonly store: PlatformStore, options: JudgmentServiceOptions = {}) {
-        this.observations = options.observations ?? new ObservationService(store);
+    constructor(private readonly store: JudgmentStore, options: JudgmentServiceOptions = {}) {
+        this.observations = options.observations ?? new ObservationService(store as any);
         this.log = options.logger ?? ((message: string) => console.warn(message));
     }
 
@@ -415,14 +420,14 @@ export class JudgmentService {
         // P4/P6 — per-actor sufficiency. Server-configured worker role/bar (when workerId is
         // present in store) always takes precedence over client-supplied request.role / actor.role
         // so a client cannot downgrade its own bar.
-        const storeRole = await resolveStoreRole(this.store, id, request.workerId);
+        const storeRole = await resolveStoreRole(this.store as any, id, request.workerId);
 
         let requirements: unknown[];
         try {
             if (request.requirements !== undefined) {
                 requirements = Array.isArray(request.requirements) ? request.requirements : [];
             } else {
-                requirements = await deriveDefaultRequirements(this.store, id, storeRole);
+                requirements = await deriveDefaultRequirements(this.store as any, id, storeRole);
             }
         } catch (error) {
             fail('INVALID_STATE', error instanceof Error ? error.message : String(error));

@@ -1,7 +1,8 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 
 import { PlatformError } from '../../platform/registry/errors.js';
-import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
+import { assertConsumerId } from '../../platform/registry/store.js';
+import type { VerdictStore } from '../verdict/verdict.service.js';
 import {
     RECEIPT_GENESIS_HASH,
     RECEIPT_SPEC_VERSION,
@@ -189,10 +190,18 @@ function specRefOf(ref: typeof REQUEST_SPEC_REF): ReceiptSpecRef {
     return { doc: ref.doc, version: ref.version, section: ref.section };
 }
 
+export interface ReceiptStore extends VerdictStore {
+    getReceiptByTrace(consumerId: string, traceId: string): any;
+    getLastReceipt(consumerId: string): any;
+    insertReceipt(receipt: any): any;
+    getReceipt(consumerId: string, receiptId: string): any;
+    listReceipts(consumerId: string): any;
+}
+
 export class ReceiptService {
     private readonly verdict: VerdictService;
 
-    constructor(private readonly store: PlatformStore, verdict?: VerdictService) {
+    constructor(private readonly store: ReceiptStore, verdict?: VerdictService) {
         this.verdict = verdict ?? new VerdictService(store);
     }
 

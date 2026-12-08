@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { fail } from '../../../platform/registry/errors.js';
-import { assertConsumerId, type PlatformStore } from '../../../platform/registry/store.js';
+import { assertConsumerId, type PlatformStore, type RegistryStore } from '../../../platform/registry/store.js';
 import type { Actor, ConsumerRecord, ConsumerStatus } from '../../../platform/registry/types.js';
 import { EventWriter, type EventType } from '../../../platform/events/write/event-writer.js';
 import {
@@ -42,7 +42,7 @@ const ACTION_TO: Record<LifecycleAction, ConsumerStatus> = {
 export class LifecycleService {
     private readonly writer: EventWriter;
 
-    constructor(private readonly store: PlatformStore) {
+    constructor(private readonly store: RegistryStore) {
         this.writer = new EventWriter(store);
     }
 

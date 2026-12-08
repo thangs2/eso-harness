@@ -9,13 +9,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 import { normalizeListWindow } from '../src/platform/registry/types.js';
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
+import { testConsumerId } from './helpers/pg-test-db.js';
 import { MaterialProvisioningService } from '../src/provisioning/material/material-provisioning.service.js';
 import { WorkerFileService } from '../src/modules/workers/worker-file.service.js';
 
+const qcTest = hasTestDb() ? test : test.skip;
 const servers: any[] = [];
 const roots: string[] = [];
 
@@ -48,29 +48,14 @@ function consumerRecord(id: string, root: string, overrides: Record<string, any>
     };
 }
 
-async function fixture() {
-    const store = new MemoryPlatformStore();
-    const app = await createPlatformServer({
-        store,
-        auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-    });
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    servers.push(app);
-    const base = `http://127.0.0.1:${(app.server.address() as any).port}`;
-    const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
-    const call = (path: string, init: any = {}) =>
-        fetch(`${base}${path}`, {
-            ...init,
-            headers: { authorization: auth, 'content-type': 'application/json', ...(init.headers || {}) },
-        });
-    return { store, call };
-}
 
 describe('BUG-27 — stack-versions replace-all requires baseVersion', () => {
-    test('stale write is rejected with 409 STALE_VERSION; current write succeeds', async () => {
-        const { store, call } = await fixture();
+    qcTest('stale write is rejected with 409 STALE_VERSION; current write succeeds', async () => {
+        const fx = await openPgHttpApp();
+        servers.push(fx);
+        const { store, call } = fx;
         const root = tempRoot();
-        await store.insertConsumer(consumerRecord('c-stack', root));
+        await fx.ensureConsumer({ id: 'c-stack', root });
 
         const initial = await call('/api/v1/consumers/c-stack/stack-versions');
         assert.equal(initial.status, 200);
@@ -137,11 +122,15 @@ describe('BUG-27 — stack-versions replace-all requires baseVersion', () => {
 });
 
 describe('BUG-38 — POST /consumers rolls back a failed provisioning', () => {
-    test('provision failure leaves no ready consumer and a retry succeeds', async () => {
-        const { store, call } = await fixture();
+    qcTest('provision failure leaves no ready consumer and a retry succeeds', async () => {
+        const fx = await openPgHttpApp();
+        const cid = testConsumerId('bf-rollback');
+        servers.push({ close: async () => { await fx.cleanupConsumer(cid).catch(() => undefined); await fx.close(); } });
+        await fx.cleanupConsumer(cid);
+        const { store, call } = fx;
         const root = tempRoot();
         const body = {
-            id: 'c-rollback',
+            id: cid,
             name: 'Rollback',
             root,
             profile: { canonical: { agents: 'agents', harness: '.harness' } },
@@ -162,29 +151,31 @@ describe('BUG-38 — POST /consumers rolls back a failed provisioning', () => {
         assert.equal(failed!.status, 500);
         const failedBody = await failed!.json();
         assert.equal(failedBody.code, 'PROVISION_FAILED');
-        assert.equal(await store.getConsumer('c-rollback'), null, 'no half-created consumer row');
-        assert.equal(await store.schemaExists('c-rollback'), false, 'created schema is rolled back');
-        assert.deepEqual(await store.listConsumers({ includeDeleted: true }), []);
-        const absent = await call('/api/v1/consumers/c-rollback');
+        assert.equal(await store.getConsumer(cid), null, 'no half-created consumer row');
+        assert.equal(await store.schemaExists(cid), false, 'created schema is rolled back');
+        assert.equal((await store.listConsumers({ includeDeleted: true })).some((c) => c.id === cid), false);
+        const absent = await call(`/api/v1/consumers/${cid}`);
         assert.equal(absent.status, 404);
 
         // Retry with the same id must not trip CONSUMER_EXISTS.
         const retry = await call('/api/v1/consumers', { method: 'POST', body: JSON.stringify(body) });
         assert.equal(retry.status, 201);
         const retryBody = await retry.json();
-        assert.equal(retryBody.id, 'c-rollback');
+        assert.equal(retryBody.id, cid);
         assert.equal(retryBody.status, 'ready');
-        const setup = await call('/api/v1/consumers/c-rollback/setup');
+        const setup = await call(`/api/v1/consumers/${cid}/setup`);
         assert.equal(setup.status, 200);
         assert.equal((await setup.json()).setup.ready, true);
     });
 });
 
 describe('BUG-39 — flow publish/setDefault fail with a proper status + code', () => {
-    test('publish success keeps {ok:true}; no draft and invalid flow return 409/422', async () => {
-        const { store, call } = await fixture();
+    qcTest('publish success keeps {ok:true}; no draft and invalid flow return 409/422', async () => {
+        const fx = await openPgHttpApp();
+        servers.push(fx);
+        const { store, call } = fx;
         const root = tempRoot();
-        await store.insertConsumer(consumerRecord('c-flow', root));
+        await fx.ensureConsumer({ id: 'c-flow', root });
         const workers = new WorkerFileService(store);
         await workers.write('c-flow', {
             workers: [
@@ -230,10 +221,12 @@ describe('BUG-39 — flow publish/setDefault fail with a proper status + code', 
         assert.match(invalidBody.detail, /UNKNOWN_WORKER:ghost/);
     });
 
-    test('setDefault success keeps {ok:true}; unknown version is a coded 4xx', async () => {
-        const { store, call } = await fixture();
+    qcTest('setDefault success keeps {ok:true}; unknown version is a coded 4xx', async () => {
+        const fx = await openPgHttpApp();
+        servers.push(fx);
+        const { store, call } = fx;
         const root = tempRoot();
-        await store.insertConsumer(consumerRecord('c-flow-default', root));
+        await fx.ensureConsumer({ id: 'c-flow-default', root });
         const workers = new WorkerFileService(store);
         await workers.write('c-flow-default', {
             workers: [
@@ -281,11 +274,14 @@ describe('BUG-39 — flow publish/setDefault fail with a proper status + code', 
 });
 
 describe('BUG-45 — consumer list is bounded', () => {
-    test('route applies limit/offset and defaults to 100', async () => {
-        const { store, call } = await fixture();
+    qcTest('route applies limit/offset and defaults to 100', async () => {
+        const fx = await openPgHttpApp();
+        const prefix = testConsumerId('bf-list');
+        servers.push({ close: async () => { await fx.pool.query('DELETE FROM platform.consumer WHERE id LIKE $1', [`${prefix}-%`]); await fx.close(); } });
+        const { store, call } = fx;
         const root = tempRoot();
         for (let index = 0; index < 120; index += 1) {
-            const id = `c-list-${String(index).padStart(3, '0')}`;
+            const id = `${prefix}-${String(index).padStart(3, '0')}`;
             await store.insertConsumer(consumerRecord(id, root, {
                 updatedAt: new Date(Date.now() - index * 1000).toISOString(),
             }));

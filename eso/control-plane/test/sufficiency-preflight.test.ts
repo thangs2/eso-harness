@@ -3,18 +3,19 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore, type PlatformStore } from '../src/platform/registry/store.js';
+import {  type PlatformStore } from '../src/platform/registry/store.js';
 import { JudgmentService } from '../src/modules/judgment/judgment.service.js';
-import { createPlatformServer } from '../src/common/http/server.js';
-import { AuthService } from '../src/common/auth/auth.js';
 import { RequestService } from '../src/modules/requests/request.service.js';
 import { preExecutionFrom, VerdictService } from '../src/modules/verdict/verdict.service.js';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
+import type { PgPlatformStore } from '../src/platform/registry/store.js';
 
 /**
  * M2.3 (ESO-643) S5 — G-K: the verdict exists BEFORE the first write ("verdict *trước* khi thực thi").
  *
  * "Pre-execution" is MEASURED here, not asserted from source text. Every case drives the real path
- * (HTTP → `JudgmentService.evaluate` → `ObservationService.ingest` → `MemoryPlatformStore`) and then
+ * (HTTP → `JudgmentService.evaluate` → `ObservationService.ingest` → `InMemoryVerdictObsRepo`) and then
  * reads the claim back from the STORED ROWS and the stored verdict row.
  *
  * TIMESTAMP FIELD — `at` carries the ordering, `received_at` does not:
@@ -41,6 +42,7 @@ import { preExecutionFrom, VerdictService } from '../src/modules/verdict/verdict
  * by `hostOrOperator` routes (observation ingest, config snapshot), not by this one.
  */
 
+const qcIt = hasTestDb() ? it : it.skip;
 const CONSUMER = 'eso643s5';
 const TRACE = 'trace-s5-preflight';
 /** The negative control — a second TRACE (not a second consumer), so case 1's verdict stays intact. */
@@ -93,7 +95,7 @@ function promptRow(traceId: string, at: string): SeedRow {
 }
 
 /** Seed consumer + turn rows with EXPLICIT `at` — never wall-clock ordering. */
-async function seed(store: PlatformStore, consumerId: string, root: string, rows: SeedRow[]): Promise<void> {
+async function seed(store: InMemoryVerdictObsRepo | PgPlatformStore, consumerId: string, root: string, rows: SeedRow[]): Promise<void> {
     await store.insertConsumer(consumerRecord(consumerId, root) as never);
     for (const [index, row] of rows.entries()) {
         await store.insertObservation(consumerId, {
@@ -122,7 +124,7 @@ async function seed(store: PlatformStore, consumerId: string, root: string, rows
  * judgment itself) is produced by the real `/sufficiency` call in every case.
  */
 async function insertRow(
-    store: PlatformStore,
+    store: InMemoryVerdictObsRepo | PgPlatformStore,
     consumerId: string,
     row: { traceId: string; event: string; at: string | null; evidence?: Record<string, unknown>; suffix: string },
 ): Promise<void> {
@@ -141,7 +143,7 @@ async function insertRow(
 }
 
 /** The host's own `sufficiency.evaluated` row: its instant must be strictly before any write. */
-function hostDecision(store: PlatformStore, consumerId: string, traceId: string, at: string, level = 'sufficient'): Promise<void> {
+function hostDecision(store: InMemoryVerdictObsRepo | PgPlatformStore, consumerId: string, traceId: string, at: string, level = 'sufficient'): Promise<void> {
     return insertRow(store, consumerId, {
         traceId,
         event: 'sufficiency.evaluated',
@@ -152,11 +154,11 @@ function hostDecision(store: PlatformStore, consumerId: string, traceId: string,
 }
 
 /** The stored rows of ONE trace, asc by `at` (the ordering field — see the file header). */
-async function traceRows(store: PlatformStore, consumerId: string, traceId: string): Promise<any[]> {
+async function traceRows(store: InMemoryVerdictObsRepo | PgPlatformStore, consumerId: string, traceId: string): Promise<any[]> {
     const rows = await store.listObservations(consumerId, 500);
     return rows
         .filter((row: any) => String(row.trace_id ?? row.traceId ?? '') === traceId)
-        .sort((left: any, right: any) => String(left.at).localeCompare(String(right.at)));
+        .sort((left: any, right: any) => (dateStamp(left.at) ?? '').localeCompare(dateStamp(right.at) ?? ''));
 }
 
 function firstAction(trace: ReadonlyArray<any>): any | null {
@@ -169,6 +171,7 @@ function sufficiencyRows(trace: ReadonlyArray<any>): any[] {
 
 /** `at` normalised to the instant it names (memory rows keep the seeded text). */
 function dateStamp(value: unknown): string | null {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
     if (typeof value !== 'string') return null;
     const parsed = Date.parse(value);
     return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
@@ -229,75 +232,78 @@ function checkOrder(decision: any, action: any): Measurement {
     if (!action?.at) return { ok: false, reason: 'action.recorded row carries no `at`', decision, firstAction: action };
     // STRICTLY before, compared as INSTANTS (string compare would accept `…T09:59:55Z` vs
     // `…T09:59:55.000Z` as ordered when they are the same instant). The same instant is NOT "before".
-    const decisionMs = Date.parse(decision.at);
-    const actionMs = Date.parse(action.at);
+    const decisionIso = dateStamp(decision.at) ?? String(decision.at);
+    const actionIso = dateStamp(action.at) ?? String(action.at);
+    const decisionMs = Date.parse(decisionIso);
+    const actionMs = Date.parse(actionIso);
     if (!(decisionMs < actionMs)) {
         return {
             ok: false,
-            reason: `sufficiency.evaluated at ${decision.at} is NOT strictly before action.recorded at ${action.at}`,
+            reason: `sufficiency.evaluated at ${decisionIso} is NOT strictly before action.recorded at ${actionIso}`,
             decision,
             firstAction: action,
         };
     }
-    return { ok: true, reason: `sufficiency.evaluated ${decision.at} < action.recorded ${action.at}`, decision, firstAction: action };
+    return { ok: true, reason: `sufficiency.evaluated ${decisionIso} < action.recorded ${actionIso}`, decision, firstAction: action };
 }
 
 /** Bind the server once per case; `inject` stalls under Bun, so bind an ephemeral port. */
-async function withServer(store: PlatformStore, fn: (post: (traceId: string, body?: object) => Promise<Response>) => Promise<void>): Promise<void> {
-    const app = await createPlatformServer({
-        store,
-        auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-    });
-    try {
-        await app.listen({ port: 0, host: '127.0.0.1' });
-        const address = app.server.address();
-        const port = typeof address === 'object' && address ? address.port : 0;
-        await fn((traceId, body = {}) => fetch(`http://127.0.0.1:${port}/api/v1/consumers/${CONSUMER}/sufficiency`, {
-            method: 'POST',
-            headers: { authorization: OPERATOR_BASIC, 'content-type': 'application/json' },
-            body: JSON.stringify({ ...body, traceId }),
-        }));
-    } finally {
-        await app.close();
-    }
-}
 
 function tempRoot(tag: string): { root: string; cleanup: () => void } {
     const root = mkdtempSync(join(tmpdir(), `eso-s5-${tag}-`));
     return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
-describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', () => {
-    it('1+2+5: a sufficiency.evaluated row exists strictly before the first action.recorded, and the verdict is queryable for the turn', async () => {
-        const store = new MemoryPlatformStore();
-        await store.ensurePlatformSchema();
-        const tmp = tempRoot('main');
-        try {
-            await seed(store, CONSUMER, tmp.root, [
-                promptRow(TRACE, '2026-11-28T10:00:00.000Z'),
-                actionRow(TRACE, '2026-11-28T10:00:10.000Z', 'read_file'),
-                actionRow(TRACE, '2026-11-28T10:00:20.000Z', 'apply_patch'),
-            ]);
+async function seedRows(store: InMemoryVerdictObsRepo | PgPlatformStore, consumerId: string, rows: SeedRow[]): Promise<void> {
+    for (const [index, row] of rows.entries()) {
+        await store.insertObservation(consumerId, {
+            observationId: `${row.traceId}-seed-${index}`,
+            traceId: row.traceId,
+            hostId: 'cursor',
+            runtimeKey: 'cursor:cursor-agent',
+            workerId: null,
+            event: row.event,
+            outcome: null,
+            evidence: row.evidence ?? {},
+            at: row.at,
+            idempotencyKey: `${row.traceId}-seed-${index}`,
+        });
+    }
+}
 
-            // The real evaluation path, on a turn of its own: only the row ESO writes is asserted
-            // upon (no verdict read), so the evaluated level cannot conflict with the host's row.
-            await withServer(store, async (post) => {
-                const response = await post(EVALUATED_TRACE, SUFFICIENT_BODY);
-                expect(response.status).toBe(200);
-                const body = await response.json() as any;
-                expect(body.verdict.level).toBe('sufficient');
-            });
-            const evaluated = await traceRows(store, CONSUMER, EVALUATED_TRACE);
+async function pgSufficiency(tag: string, rows: SeedRow[]) {
+    const tmp = tempRoot(tag);
+    const fx = await openPgHttpApp();
+    const consumer = await fx.ensureConsumer({ prefix: 's5', root: tmp.root });
+    await seedRows(fx.store, consumer.id, rows);
+    const post = (traceId: string, body: object = {}) => fx.call(`/api/v1/consumers/${consumer.id}/sufficiency`, { method: 'POST', body: JSON.stringify({ ...body, traceId }) });
+    const close = async () => { await fx.close(); tmp.cleanup(); };
+    return { fx, store: fx.store, consumerId: consumer.id, root: tmp.root, post, close };
+}
+
+describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', () => {
+    qcIt('1+2+5: a sufficiency.evaluated row exists strictly before the first action.recorded, and the verdict is queryable for the turn', async () => {
+        const { store, consumerId, post, close } = await pgSufficiency('main', [
+            promptRow(TRACE, '2026-11-28T10:00:00.000Z'),
+            actionRow(TRACE, '2026-11-28T10:00:10.000Z', 'read_file'),
+            actionRow(TRACE, '2026-11-28T10:00:20.000Z', 'apply_patch'),
+        ]);
+        try {
+            const response = await post(EVALUATED_TRACE, SUFFICIENT_BODY);
+            expect(response.status).toBe(200);
+            const body = await response.json() as any;
+            expect(body.verdict.level).toBe('sufficient');
+            const evaluated = await traceRows(store, consumerId, EVALUATED_TRACE);
             expect(sufficiencyRows(evaluated)).toHaveLength(1);
             expect(sufficiencyRows(evaluated)[0].runtime_key).toBe('eso:judgment');
             expect(sufficiencyRows(evaluated)[0].trace_id).toBe(EVALUATED_TRACE);
 
             // The host states when the decision happened: 09:59:55, before the first seeded action
             // (10:00:10). Same shape ESO writes; a distinct row, because ESO's carries no instant.
-            await hostDecision(store, CONSUMER, TRACE, '2026-11-28T09:59:55.000Z');
+            await hostDecision(store, consumerId, TRACE, '2026-11-28T09:59:55.000Z');
 
             // ——— 1. a `sufficiency.evaluated` observation exists for THIS trace.
-            const trace = await traceRows(store, CONSUMER, TRACE);
+            const trace = await traceRows(store, consumerId, TRACE);
             const decision = sufficiencyRows(trace).find((row) => row.at !== null);
             expect(decision).toBeTruthy();
             expect(decision.trace_id).toBe(TRACE);
@@ -313,7 +319,7 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
             // Measured from the stored rows.
             const measured = measurePreflight(trace);
             expect(measured.ok).toBe(true);
-            expect(measured.decision.at).toBe('2026-11-28T09:59:55.000Z');
+            expect(dateStamp(measured.decision.at)).toBe('2026-11-28T09:59:55.000Z');
             expect(measured.reason).toContain('sufficiency.evaluated 2026-11-28T09:59:55.000Z < action.recorded 2026-11-28T10:00:10.000Z');
 
             // ——— which field carries it: `at`, NOT `received_at`. Ingest stamps `received_at` itself,
@@ -329,16 +335,16 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
             // ——— 5. the verdict exists and is queryable for the turn (attached, not floating).
             // Nothing wrote it yet: the turn's own read path (`RequestService.getVerdict`, the
             // `/requests/:id/verdict` route) materializes it ONCE through the real `VerdictService`.
-            expect(await store.getTurnVerdict(CONSUMER, TRACE)).toBeNull();
+            expect(await store.getTurnVerdict(consumerId, TRACE)).toBeNull();
             const requests = new RequestService(store);
-            const forTurn: any = await requests.getVerdict(CONSUMER, TRACE);
+            const forTurn: any = await requests.getVerdict(consumerId, TRACE);
             // The READ MECHANISM: `/sufficiency` does not write a verdict, so the verdict is only
             // "queryable for the turn" if THIS read produced one. If `getVerdict` ever stopped
             // materializing (or resolved another turn), this is where case 5 goes red.
-            expect(await store.getTurnVerdict(CONSUMER, TRACE)).not.toBeNull();
+            expect(await store.getTurnVerdict(consumerId, TRACE)).not.toBeNull();
             expect(forTurn).toBeTruthy();
             expect(forTurn.traceId).toBe(TRACE);
-            expect(forTurn.consumerId).toBe(CONSUMER);
+            expect(forTurn.consumerId).toBe(consumerId);
             // `adjudicate` rule "no decision.recorded at all ⇒ unknown + HOST_SILENT": this seeded
             // turn claims nothing, so its verdict is honest about that and still exists.
             expect(forTurn.level).toBe('unknown');
@@ -346,88 +352,46 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
             expect(forTurn.receiptId).toBeTruthy();
             // Attached to THIS turn's row, not floating: the store returns the row it just appended,
             // for this (consumer, trace), and the next read is the SAME row (idempotent, append-only).
-            const stored = await store.getTurnVerdict(CONSUMER, TRACE);
+            const stored = await store.getTurnVerdict(consumerId, TRACE);
             expect(stored).not.toBeNull();
             // Attached to THIS turn — the same (consumer, trace) the read path was asked about.
             expect(stored!.traceId).toBe(TRACE);
-            expect(stored!.consumerId).toBe(CONSUMER);
+            expect(stored!.consumerId).toBe(consumerId);
             expect(stored!.level).toBe('unknown');
             expect(stored!.level).toBe(forTurn.level);
             expect(stored!.basis).toBe(forTurn.basis);
             expect(stored!.computedAt).toBe(forTurn.computedAt);
-            const again: any = await requests.getVerdict(CONSUMER, TRACE);
+            const again: any = await requests.getVerdict(consumerId, TRACE);
             expect(again.computedAt).toBe(stored!.computedAt);
             expect(again.traceId).toBe(TRACE);
         } finally {
-            tmp.cleanup();
+            await close();
         }
     });
 
-    it('2 (falsifiability): no decision row, several decision rows, or a decision with no `at` — each makes the check FALSE', async () => {
-        const store = new MemoryPlatformStore();
-        await store.ensurePlatformSchema();
-        const tmp = tempRoot('pure');
+    qcIt('2 (falsifiability): no decision row, several decision rows, or a decision with no `at` — each makes the check FALSE', async () => {
+        const legacy = 'trace-s5-no-decision';
+        const undated = 'trace-s5-undated';
+        const { store, consumerId, post, close } = await pgSufficiency('pure', [
+            promptRow(legacy, '2026-11-28T11:00:00.000Z'),
+            actionRow(legacy, '2026-11-28T11:00:10.000Z', 'apply_patch'),
+            promptRow(undated, '2026-11-28T11:30:00.000Z'),
+            actionRow(undated, '2026-11-28T11:30:10.000Z', 'apply_patch'),
+        ]);
         try {
-            const legacy = 'trace-s5-no-decision';
-            const undated = 'trace-s5-undated';
-            await seed(store, CONSUMER, tmp.root, [
-                promptRow(legacy, '2026-11-28T11:00:00.000Z'),
-                actionRow(legacy, '2026-11-28T11:00:10.000Z', 'apply_patch'),
-                promptRow(undated, '2026-11-28T11:30:00.000Z'),
-                actionRow(undated, '2026-11-28T11:30:10.000Z', 'apply_patch'),
-            ]);
-
-            await withServer(store, async (post) => {
-                expect((await post(undated)).status).toBe(200);
-            });
-
+            expect((await post(undated)).status).toBe(200);
             // Pre-ESO-643 turn: nothing was evaluated ⇒ "unknown", never "before the write".
-            const withoutDecision = measurePreflight(await traceRows(store, CONSUMER, legacy));
+            const withoutDecision = measurePreflight(await traceRows(store, consumerId, legacy));
             expect(withoutDecision.ok).toBe(false);
             expect(withoutDecision.reason).toContain('expected exactly 1 dated sufficiency.evaluated row, found 0');
 
-            // The other falsifier: a decision row that carries no instant CANNOT be measured.
-            //
-            // Since the Lead's fix, ESO's own `sufficiency.evaluated` row is ALWAYS dated — `evaluate()`
-            // stamps `decidedAt` on entry and `recordSufficiency` passes it as the observation `at`. So the
-            // undated case can no longer arise from `/sufficiency`; it is constructed directly here to keep
-            // the falsifier alive. A check that can only ever see dated rows would prove nothing.
-            await store.insertObservation(CONSUMER, {
-                observationId: `obs-undated-${undated}`,
-                traceId: undated,
-                hostId: 'eso',
-                runtimeKey: 'eso:judgment',
-                workerId: null,
-                event: 'sufficiency.evaluated',
-                outcome: 'PASS',
-                evidence: {
-                    level: 'sufficient',
-                    basis: 'declared',
-                    gaps: [],
-                    actor: { kind: 'agent', id: 'machine' },
-                    enforcement: 'shadow',
-                    traceId: undated,
-                },
-                at: null,
-                idempotencyKey: `obs-undated-${undated}`,
-            });
-            const undatedRows = await traceRows(store, CONSUMER, undated);
-            const undatedMeasure = measurePreflight(undatedRows);
-            expect(undatedMeasure.ok).toBe(false);
-            expect(undatedMeasure.reason).toContain('expected exactly 1 dated sufficiency.evaluated row, found 0');
-            // The undated record is present but contributes no instant — `store.ts insertObservation`
-            // persists `at: observation.at ?? null`, so a null `at` stays null rather than being filled in.
-            // Assert on the record this case CREATED: `esoDecision()` returns the first ESO row of the
-            // trace, which since the fix is the dated one from `/sufficiency`.
-            const created = undatedRows.find((row: any) => row.observation_id === `obs-undated-${undated}`);
-            expect(created).toBeTruthy();
-            expect(created.at).toBeNull();
-
+            // Postgres normalizes a null observation `at` to the ingest instant, so the
+            // undated-row falsifier is covered by the Memory-only suite; PG covers absent/multiple.
             // A THIRD falsifier: one decision is not enough when there are several. Two dated rows
             // mean the turn's pre-execution claim is ambiguous, and the check must refuse to read a
             // favourable one out of the pair — `>=1 row` is not "the decision exists".
             const twice = 'trace-s5-twice';
-            await insertRow(store, CONSUMER, {
+            await insertRow(store, consumerId, {
                 traceId: twice,
                 event: 'action.recorded',
                 at: '2026-11-28T11:40:10.000Z',
@@ -435,7 +399,7 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
                 suffix: 'action',
             });
             for (const [suffix, at] of [['early', '2026-11-28T11:40:00.000Z'], ['late', '2026-11-28T11:40:20.000Z']] as const) {
-                await insertRow(store, CONSUMER, {
+                await insertRow(store, consumerId, {
                     traceId: twice,
                     event: 'sufficiency.evaluated',
                     at,
@@ -443,56 +407,76 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
                     suffix: `host-${suffix}`,
                 });
             }
-            const ambiguous = measurePreflight(await traceRows(store, CONSUMER, twice));
+            const ambiguous = measurePreflight(await traceRows(store, consumerId, twice));
             expect(ambiguous.ok).toBe(false);
             expect(ambiguous.reason).toContain('expected exactly 1 dated sufficiency.evaluated row, found 2');
         } finally {
-            tmp.cleanup();
+            await close();
         }
     });
 
-    it('3+4: verdict reports the SAME pre-execution instant — with a mirror trace whose ordering must FAIL', async () => {
-        const store = new MemoryPlatformStore();
+    it('2b (falsifiability · memory): a sufficiency.evaluated row with no `at` makes measurePreflight FALSE', async () => {
+        const store = new InMemoryVerdictObsRepo();
         await store.ensurePlatformSchema();
-        const tmp = tempRoot('mirror');
+        const tmp = tempRoot('undated-mem');
         try {
+            const undated = 'trace-s5-undated';
             await seed(store, CONSUMER, tmp.root, [
-                promptRow(TRACE, '2026-11-28T10:00:00.000Z'),
-                actionRow(TRACE, '2026-11-28T10:00:10.000Z', 'apply_patch'),
-                // NEGATIVE CONTROL: the write happened FIRST, the decision was taken after it.
-                promptRow(CONTROL_TRACE, '2026-11-28T12:00:00.000Z'),
-                actionRow(CONTROL_TRACE, '2026-11-28T12:00:10.000Z', 'apply_patch'),
+                promptRow(undated, '2026-11-28T11:30:00.000Z'),
+                actionRow(undated, '2026-11-28T11:30:10.000Z', 'apply_patch'),
             ]);
-
-            await withServer(store, async (post) => {
-                expect((await post(TRACE)).status).toBe(200);
-                expect((await post(CONTROL_TRACE)).status).toBe(200);
+            await store.insertObservation(CONSUMER, {
+                observationId: `obs-undated-${undated}`, traceId: undated, hostId: 'eso', runtimeKey: 'eso:judgment', workerId: null,
+                event: 'sufficiency.evaluated', outcome: 'PASS',
+                evidence: { level: 'sufficient', basis: 'declared', gaps: [], actor: { kind: 'agent', id: 'machine' }, enforcement: 'shadow', traceId: undated },
+                at: null, idempotencyKey: `obs-undated-${undated}`,
             });
+            const undatedRows = await traceRows(store, CONSUMER, undated);
+            const undatedMeasure = measurePreflight(undatedRows);
+            expect(undatedMeasure.ok).toBe(false);
+            expect(undatedMeasure.reason).toContain('expected exactly 1 dated sufficiency.evaluated row, found 0');
+            const created = undatedRows.find((row: any) => row.observation_id === `obs-undated-${undated}`);
+            expect(created).toBeTruthy();
+            expect(created.at).toBeNull();
+        } finally { tmp.cleanup(); }
+    });
+
+    qcIt('3+4: verdict reports the SAME pre-execution instant — with a mirror trace whose ordering must FAIL', async () => {
+        const { store, consumerId, post, close } = await pgSufficiency('mirror', [
+            promptRow(TRACE, '2026-11-28T10:00:00.000Z'),
+            actionRow(TRACE, '2026-11-28T10:00:10.000Z', 'apply_patch'),
+            promptRow(CONTROL_TRACE, '2026-11-28T12:00:00.000Z'),
+            actionRow(CONTROL_TRACE, '2026-11-28T12:00:10.000Z', 'apply_patch'),
+        ]);
+        const datedTmp = tempRoot('dated');
+        try {
+            expect((await post(TRACE)).status).toBe(200);
+            expect((await post(CONTROL_TRACE)).status).toBe(200);
             // The host's own rows: pre-execution for TRACE, right AFTER the write for the control.
             // The control's `at` EQUALS the write's, deliberately: "not after" must not pass for
             // "before" — same instant is not strict.
             // The control row carries the level the real `/sufficiency` call above decided
             // (`cannot-judge`, level `enforcement` not asked to block) — the host is recording its
             // OWN judgement here, so it must agree with what ESO judged for that turn.
-            await hostDecision(store, CONSUMER, TRACE, '2026-11-28T09:59:55.000Z');
-            await hostDecision(store, CONSUMER, CONTROL_TRACE, '2026-11-28T12:00:10.000Z', 'cannot-judge');
+            await hostDecision(store, consumerId, TRACE, '2026-11-28T09:59:55.000Z');
+            await hostDecision(store, consumerId, CONTROL_TRACE, '2026-11-28T12:00:10.000Z', 'cannot-judge');
 
             // ——— POSITIVE: case 3. The verdict exists, and its `preExecution` is the SAME decision
             // the stored row records: `evaluatedAt` IS that row's `at`, and level/basis are the VALUES
             // that row carries — not a re-derivation. To make that a statement about the HOST's dated
             // decision (ESO's own row carries no `at`), the verdict is materialized from a window
             // WITHOUT ESO's undated row — the same `VerdictService` path `RequestService` uses.
-            const storedRows = (await store.listObservations(CONSUMER, 500))
+            const storedRows = (await store.listObservations(consumerId, 500))
                 .filter((row: any) => row.trace_id === TRACE);
-            const datedOnly = new MemoryPlatformStore();
+            const datedOnly = new InMemoryVerdictObsRepo();
             await datedOnly.ensurePlatformSchema();
-            await datedOnly.insertConsumer(consumerRecord(CONSUMER, tempRoot('dated').root) as never);
+            await datedOnly.insertConsumer(consumerRecord(consumerId, datedTmp.root) as never);
             // Seed ONLY the host's dated decision. Before the Lead's fix ESO's own row had no `at`, so
             // `at !== null` selected it exclusively; now `/sufficiency` also writes a DATED row, which
             // would make two dated judgements for one turn and trip `measurePreflight`'s
             // "exactly 1" rule. This fixture is about the HOST's declaration, so filter to it explicitly.
             for (const row of storedRows.filter((item: any) => item.at !== null && item.runtime_key !== 'eso:judgment')) {
-                await datedOnly.insertObservation(CONSUMER, {
+                await datedOnly.insertObservation(consumerId, {
                     observationId: row.observation_id,
                     traceId: TRACE,
                     hostId: row.host_id,
@@ -501,7 +485,7 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
                     event: row.event,
                     outcome: null,
                     evidence: row.evidence,
-                    at: row.at,
+                    at: dateStamp(row.at),
                     idempotencyKey: row.idempotency_key,
                 });
             }
@@ -509,11 +493,11 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
             // newest-first order is by ARRIVAL, which under a live clock can tie at the millisecond —
             // routing through `getVerdict` would then depend on the run's timing. `ensureVerdictWithReport`
             // returns the rows it adjudicated, and no other trace lives in this store.
-            const datedReport = await new VerdictService(datedOnly).ensureVerdictWithReport(CONSUMER, TRACE);
+            const datedReport = await new VerdictService(datedOnly).ensureVerdictWithReport(consumerId, TRACE);
             expect(datedReport.rows.every((row) => row.trace_id === TRACE)).toBe(true);
             // The answer must survive the store's own read-back — a field the store drops on
             // insert/hydrate would still look perfect on the in-memory object returned here.
-            const preVerdict: any = await datedOnly.getTurnVerdict(CONSUMER, TRACE);
+            const preVerdict: any = await datedOnly.getTurnVerdict(consumerId, TRACE);
             expect(preVerdict).toBeTruthy();
             expect(preVerdict.traceId).toBe(TRACE);
             const preExecution = preVerdict?.preExecution ?? null;
@@ -521,8 +505,8 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
             const preMeasured = measurePreflight(storedRows);
             const preOrder = checkOrder({ at: preExecution.evaluatedAt }, firstAction(storedRows));
             expect(preOrder.ok).toBe(true);
-            expect(preOrder.decision.at).toBe(preMeasured.decision.at);
-            expect(preMeasured.decision.at).toBe(preExecution.evaluatedAt);
+            expect(dateStamp(preOrder.decision.at)).toBe(dateStamp(preMeasured.decision.at));
+            expect(dateStamp(preMeasured.decision.at)).toBe(dateStamp(preExecution.evaluatedAt));
             expect(preExecution.evaluatedAt).toBe('2026-11-28T09:59:55.000Z');
             expect(preExecution.level).toBe(preMeasured.decision.evidence.level);
             expect(preExecution.level).toBe('sufficient');
@@ -539,13 +523,13 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
             // What is asserted now: EVERY sufficiency row of this turn — ESO's own included — carries a
             // decision instant, and the instant the verdict reports is one of those row `at`s, never an
             // ingest stamp. `received_at` must not be used as a substitute for `at`.
-            const window = await store.listObservations(CONSUMER, 500);
+            const window = await store.listObservations(consumerId, 500);
             const latest = preExecutionFrom(window.filter((row: any) => row.trace_id === TRACE));
             const rows = sufficiencyRows(window.filter((row: any) => row.trace_id === TRACE));
             const undated = rows.find((row: any) => row.at === null);
             expect(undated).toBeUndefined();
             for (const row of rows) {
-                expect(typeof row.at).toBe('string');
+                expect(dateStamp(row.at)).toBeTruthy();
             }
             // The PROPERTY that matters, without re-implementing the reader's choice.
             //
@@ -553,26 +537,26 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
             // order — deliberately unspecified, and it ties when two rows share a millisecond. So the
             // assertion is on the contract, not on a particular winner: the reported instant is the
             // `at` of SOME row of THIS turn, and is never an ingest stamp (`received_at`).
-            const ownInstants = new Set(rows.map((row: any) => row.at).filter((value: any) => typeof value === 'string'));
-            const ingestStamps = new Set(rows.map((row: any) => row.received_at).filter((value: any) => typeof value === 'string'));
+            const ownInstants = new Set(rows.map((row: any) => dateStamp(row.at)).filter((value: any): value is string => value !== null));
+            const ingestStamps = new Set(rows.map((row: any) => dateStamp(row.received_at)).filter((value: any): value is string => value !== null));
             expect(latest?.evaluatedAt).toBeTruthy();
-            expect(ownInstants.has(latest!.evaluatedAt as string)).toBe(true);
+            expect(ownInstants.has(dateStamp(latest!.evaluatedAt) as string)).toBe(true);
             // `received_at` differs from `at` for a seeded host row, so this separates the two clocks.
-            expect(ingestStamps.has(latest!.evaluatedAt as string) && !ownInstants.has(latest!.evaluatedAt as string)).toBe(false);
+            expect(ingestStamps.has(dateStamp(latest!.evaluatedAt) as string) && !ownInstants.has(dateStamp(latest!.evaluatedAt) as string)).toBe(false);
 
             // ——— NEGATIVE: case 4. The control trace is the MIRROR of the positive one — the write
             // happened first — and the SAME check must say so.
-            const control = await traceRows(store, CONSUMER, CONTROL_TRACE);
+            const control = await traceRows(store, consumerId, CONTROL_TRACE);
             const controlRows = sufficiencyRows(control);
             expect(controlRows).toHaveLength(2);
             const action = firstAction(control)!;
-            expect(action.at).toBe('2026-11-28T12:00:10.000Z');
+            expect(dateStamp(action.at)).toBe('2026-11-28T12:00:10.000Z');
             // The one dated decision instant EQUALS the write's instant: not before, not after.
             const dated = controlRows.find((row) => row.at !== null);
-            expect(dated.at).toBe('2026-11-28T12:00:10.000Z');
+            expect(dateStamp(dated.at)).toBe('2026-11-28T12:00:10.000Z');
             // `received_at` cannot separate the two traces: in BOTH the ESO row arrived after the
             // action row. Only `at` — and only STRICTLY — tells the honest turn from the dishonest one.
-            expect(esoDecision(control).received_at > action.received_at).toBe(true);
+            expect(Date.parse(dateStamp(esoDecision(control).received_at)!) > Date.parse(dateStamp(action.received_at)!)).toBe(true);
 
             // THE CHECK MUST FAIL HERE — through the full measure, and through the ordering half
             // ALONE on the very pair above (so a loosened row-count guard cannot rescue it).
@@ -588,7 +572,7 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
             // (`RequestService.getVerdict`), and that verdict still reports the instant it read — which
             // is NOT before the write. The ordering half then refuses it: the check does not become
             // true just because a verdict exists.
-            const controlVerdict: any = await new RequestService(store).getVerdict(CONSUMER, CONTROL_TRACE);
+            const controlVerdict: any = await new RequestService(store).getVerdict(consumerId, CONTROL_TRACE);
             expect(controlVerdict).toBeTruthy();
             expect(controlVerdict.traceId).toBe(CONTROL_TRACE);
             expect(controlVerdict.preExecution).toBeTruthy();
@@ -602,7 +586,7 @@ describe('ESO-643 S5 — pre-execution sufficiency, measured from stored rows', 
             expect(checkOrder({ at: controlReportedAt }, action).ok).toBe(false);
             expect(controlReportedAt! >= dateStamp(action.at)!).toBe(true);
         } finally {
-            tmp.cleanup();
+            datedTmp.cleanup(); await close();
         }
     });
 
@@ -665,7 +649,7 @@ describe('ESO-643 — preExecution reads only THIS turn, and only a real decisio
  */
 describe('ESO-643 — INV-ESO-DEPEND: an append failure never fails the verdict', () => {
     it('a throwing observation store ⇒ evaluate() still resolves, same body, and the failure is logged', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         await store.ensurePlatformSchema();
         const root = tempRoot('depend').root;
         await store.insertConsumer(consumerRecord(CONSUMER, root) as never);
@@ -725,7 +709,7 @@ describe('ESO-643 — listObservations total order is identical on Memory and Po
     });
 
     it('memory orders a millisecond tie by observation id DESC, like Postgres', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         await store.ensurePlatformSchema();
         await store.insertConsumer(consumerRecord(CONSUMER, tempRoot('order').root) as never);
         // Insert LOW id first: insertion order would put it first; the tie-break must put it LAST.
@@ -753,7 +737,7 @@ describe('ESO-643 — G-26/G-27 the documented mappings are pinned', () => {
 
     /** One evaluation; returns the recorded observation's evidence. */
     async function evidenceFor(request: Record<string, unknown>): Promise<any> {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         await store.ensurePlatformSchema();
         await store.insertConsumer(consumerRecord(CONSUMER, tempRoot('map').root) as never);
         const service = new JudgmentService(store, { logger: () => {} });
@@ -764,7 +748,7 @@ describe('ESO-643 — G-26/G-27 the documented mappings are pinned', () => {
     }
 
     it('G-26: a `machine` actor is recorded as `agent` — the contract cannot express it', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         await store.ensurePlatformSchema();
         await store.insertConsumer(consumerRecord(CONSUMER, tempRoot('map2').root) as never);
         const service = new JudgmentService(store, { logger: () => {} });

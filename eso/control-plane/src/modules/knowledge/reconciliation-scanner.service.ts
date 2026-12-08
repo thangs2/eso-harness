@@ -811,11 +811,13 @@ class ScanEmissionTracker {
     }
 }
 
+export type ReconciliationStore = Pick<PlatformStore, 'getConsumer' | 'listArtifacts' | 'knowledgeDocPaths'>;
+
 export class ReconciliationScannerService {
     private readonly lastScanCache = new Map<string, ReconciliationScanResultDto>();
 
     constructor(
-        private readonly store: PlatformStore,
+        private readonly store: ReconciliationStore,
         private readonly knowledgeIndex?: KnowledgeIndexService,
     ) {}
 

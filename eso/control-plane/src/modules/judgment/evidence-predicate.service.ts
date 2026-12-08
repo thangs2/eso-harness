@@ -150,8 +150,17 @@ function markdownHasSection(content: string, wanted: string): boolean {
     return false;
 }
 
+export interface EvidencePredicateStore {
+    getConsumer(id: string): any;
+    knowledgeSummary?(consumerId: string): any;
+    knowledgeDocs?(consumerId: string, query?: string, limit?: number): any;
+    knowledgeCoverage?(consumerId: string): any;
+    knowledgeDoc?(consumerId: string, docId: string): any;
+    getArtifact?(consumerId: string, artifactId: string): any;
+}
+
 export class EvidencePredicateService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: EvidencePredicateStore) {}
 
     /**
      * Deterministically verify an `evidence.packet`'s items against the consumer's store/KB.

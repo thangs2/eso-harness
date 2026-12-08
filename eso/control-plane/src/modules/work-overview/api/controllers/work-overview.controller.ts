@@ -6,10 +6,10 @@ import {
     Res,
     UseGuards,
 } from '@nestjs/common';
-import { FastifyReply } from 'fastify';
+import type { FastifyReply } from 'fastify';
 import { AuthGuard } from '../../../../common/guards/auth.guard.js';
 import { renderS1Request } from '../../application/work-overview.presenter.js';
-import { PROJECT_ACCESS, ProjectAccessPort } from '../../application/ports/project-access.port.js';
+import { PROJECT_ACCESS, type ProjectAccessPort } from '../../application/ports/project-access.port.js';
 import { EvidenceRepository } from '../../infrastructure/evidence.repository.js';
 
 @Controller('work-overview')

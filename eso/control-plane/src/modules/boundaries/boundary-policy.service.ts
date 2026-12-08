@@ -94,13 +94,22 @@ function validatePolicy(value: any): FolderPolicy {
     };
 }
 
+export interface BoundaryPolicyStore {
+    getConsumer(...args: any[]): any;
+    listConsumers(...args: any[]): any;
+    appendEvent(...args: any[]): any;
+    transaction(...args: any[]): any;
+    setStatus(...args: any[]): any;
+    setMaterializedHash(...args: any[]): any;
+}
+
 export class BoundaryPolicyService {
     private readonly updates: UpdateConsumerService;
     private readonly material: MaterialProvisioningService;
 
-    constructor(private readonly store: PlatformStore) {
-        this.updates = new UpdateConsumerService(store);
-        this.material = new MaterialProvisioningService(store);
+    constructor(private readonly store: BoundaryPolicyStore) {
+        this.updates = new UpdateConsumerService(store as any);
+        this.material = new MaterialProvisioningService(store as any);
     }
 
     async get(consumerId: string): Promise<BoundaryView> {

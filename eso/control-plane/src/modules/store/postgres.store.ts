@@ -38,7 +38,7 @@ import type { ScopedDb } from '../../common/db/isolation.js';
 const MEMORY_DDL_FILE = fileURLToPath(new URL('../../../sql/memory.bootstrap.sql', import.meta.url));
 
 /**
- * Split the bootstrap file into statements. Mirrors `BunSqlPlatformStore.ensureKnowledgeSchema`:
+ * Split the bootstrap file into statements. Mirrors `PgPlatformStore.ensureKnowledgeSchema`:
  * `--` comment lines are stripped, and a statement ends at `;` followed by end-of-line.
  */
 export function splitSqlStatements(source: string): string[] {
@@ -67,9 +67,9 @@ export async function ensureMemorySchema(db: ScopedDb, consumerId: string): Prom
 type Row = Record<string, unknown>;
 
 /**
- * `jsonb` arrays come back as a JS array from Bun.SQL; the element type is not guaranteed, and a
+ * `jsonb` arrays come back as a JS array from the SQL driver; the element type is not guaranteed, and a
  * legacy `text[]` row (written before the switch) arrives as `{a,b}`. Both shapes collapse to
- * `string[]` here. `text[]` was the first choice and had to go: Bun.SQL binds a JS array parameter
+ * `string[]` here. `text[]` was the first choice and had to go: the old SQL driver binds a JS array parameter
  * as `x,y`, which Postgres rejects as a malformed array literal.
  */
 function textArray(value: unknown): string[] {

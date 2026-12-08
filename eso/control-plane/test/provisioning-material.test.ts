@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
+import { RegistryService, type Actor } from '../src/platform/registry/index.js';
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
 import {
     GENERATED_MARKER,
     HARNESS_MANIFEST_SCHEMA,
@@ -21,7 +22,7 @@ describe('L5.6 — Provision material bundle', () => {
     test('AC-40-1: Clean consumer root provisions complete material bundle with markers and valid hashes', async () => {
         const root = createTempRoot();
         try {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryRegistryRepo();
             const registry = new RegistryService(store);
             await registry.initialize();
             const consumer = await registry.createConsumer({
@@ -100,7 +101,7 @@ describe('L5.6 — Provision material bundle', () => {
     test('AC-40-2 (Idempotency): Rerun on provisioned root produces identical files and skips unchanged', async () => {
         const root = createTempRoot();
         try {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryRegistryRepo();
             const registry = new RegistryService(store);
             await registry.initialize();
             const consumer = await registry.createConsumer({
@@ -128,7 +129,7 @@ describe('L5.6 — Provision material bundle', () => {
     test('AC-40-2 (User Protection): merges an unowned AGENTS.md without destroying user content', async () => {
         const root = createTempRoot();
         try {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryRegistryRepo();
             const registry = new RegistryService(store);
             await registry.initialize();
             const consumer = await registry.createConsumer({
@@ -158,7 +159,7 @@ describe('L5.6 — Provision material bundle', () => {
     test('B3: Rerun without profile options preserves existing profile in config.json', async () => {
         const root = createTempRoot();
         try {
-            const store = new MemoryPlatformStore();
+            const store = new InMemoryRegistryRepo();
             const registry = new RegistryService(store);
             await registry.initialize();
             const consumer = await registry.createConsumer({
@@ -192,7 +193,7 @@ describe('L5.6 — Provision material bundle', () => {
 
     test('INV-6 (D-123): Fails with ROOT_NOT_FOUND when consumer root is invalid or missing', async () => {
         const nonExistent = join(tmpdir(), `non-existent-root-${Date.now()}`);
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         const registry = new RegistryService(store);
         await registry.initialize();
         const consumer = await registry.createConsumer({

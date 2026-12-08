@@ -169,8 +169,10 @@ export function listIndexableMarkdownFiles(root: string): string[] {
     return indexable;
 }
 
+export type KnowledgeIndexStore = Pick<PlatformStore, 'getConsumer' | 'listArtifacts' | 'replaceKnowledgeIndex' | 'knowledgeSummary'>;
+
 export class KnowledgeIndexService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: KnowledgeIndexStore) {}
 
     async index(consumerId: string): Promise<any> {
         const id = assertConsumerId(consumerId);

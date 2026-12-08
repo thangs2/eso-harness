@@ -4,11 +4,12 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
+import {  RegistryService, type Actor } from '../src/platform/registry/index.js';
 import { RegistrationService } from '../src/modules/consumers/registration/registration.service.js';
 import { LifecycleService } from '../src/modules/consumers/lifecycle/lifecycle.service.js';
 import { PlatformError, ERROR_STATUS } from '../src/platform/registry/errors.js';
@@ -17,7 +18,7 @@ import { BRD_ERROR_CODES, toErrorResponse } from '../src/common/errors/envelope.
 const actor: Actor = { kind: 'operator', label: 'operator@test' };
 
 async function fixture() {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryRegistryRepo();
     const registry = new RegistryService(store);
     await registry.initialize();
     const dir = mkdtempSync(join(tmpdir(), 'eso-batch1-'));
@@ -29,7 +30,7 @@ async function fixture() {
 
 describe('AC legacy batch 1', () => {
     test('SCN-03-3 · AC-03-3 — root là file ⇒ 422 ROOT_NOT_FOUND', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         const registry = new RegistryService(store);
         await registry.initialize();
         const dir = mkdtempSync(join(tmpdir(), 'eso-batch1-'));

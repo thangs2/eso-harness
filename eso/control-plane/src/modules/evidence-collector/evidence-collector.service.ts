@@ -400,6 +400,11 @@ function envelopeOf(record: CollectorRecord): Record<string, unknown> {
     };
 }
 
+export interface EvidenceCollectorStore {
+    getConsumer(id: string): any;
+    listObservations(consumerId: string, limit?: number): any;
+}
+
 export class EvidenceCollectorService {
     constructor(
         private readonly store: PlatformStore,

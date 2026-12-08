@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 import {
     existsSync,
     mkdirSync,
@@ -20,7 +21,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
+import {  RegistryService, type Actor } from '../src/platform/registry/index.js';
 import { RegistrationService } from '../src/modules/consumers/registration/registration.service.js';
 import { ProfileService } from '../src/modules/profiles/profile.service.js';
 import { IsolationService } from '../src/common/db/isolation.js';
@@ -45,8 +46,8 @@ function tempRoot(prefix = 'eso-batch2-'): string {
     return root;
 }
 
-async function registered(id: string): Promise<{ store: MemoryPlatformStore; profiles: ProfileService; root: string }> {
-    const store = new MemoryPlatformStore();
+async function registered(id: string): Promise<{ store: InMemoryVerdictObsRepo; profiles: ProfileService; root: string }> {
+    const store = new InMemoryVerdictObsRepo();
     const registry = new RegistryService(store);
     await registry.initialize();
     const root = tempRoot();
@@ -61,7 +62,7 @@ async function registered(id: string): Promise<{ store: MemoryPlatformStore; pro
     return { store, profiles: new ProfileService(store), root };
 }
 
-async function insertReady(store: MemoryPlatformStore, id: string, root: string): Promise<void> {
+async function insertReady(store: InMemoryVerdictObsRepo, id: string, root: string): Promise<void> {
     await store.insertConsumer({
         id,
         name: id,
@@ -77,8 +78,8 @@ async function insertReady(store: MemoryPlatformStore, id: string, root: string)
     });
 }
 
-async function isolated(): Promise<{ store: MemoryPlatformStore; isolation: IsolationService }> {
-    const store = new MemoryPlatformStore();
+async function isolated(): Promise<{ store: InMemoryVerdictObsRepo; isolation: IsolationService }> {
+    const store = new InMemoryVerdictObsRepo();
     const registry = new RegistryService(store);
     await registry.initialize();
     for (const id of ['iso-a', 'iso-b']) {
@@ -199,7 +200,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-17-1 · AC-17-1 — evidence đủ: verdict có level + basis + mode, không ghi file', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const root = tempRoot();
         await insertReady(store, 'judgment-b2', root);
         const service = new JudgmentService(store);
@@ -218,7 +219,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-17-2 · AC-17-2 — evidence thiếu: danh sách thiếu nêu đúng mục, không tự permitted', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const root = tempRoot();
         await insertReady(store, 'judgment-b2b', root);
         const service = new JudgmentService(store);
@@ -239,7 +240,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-17-3 · AC-17-3 — cannot-judge: mode ask/block, không ghi', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const root = tempRoot();
         await insertReady(store, 'judgment-b2c', root);
         const service = new JudgmentService(store);
@@ -257,7 +258,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-19-1 · AC-19-1 — evidence hợp lệ: id + hash, ledger tăng 1 dòng', async () => {
-        const ledger = new EvidenceLedgerService(new MemoryPlatformStore());
+        const ledger = new EvidenceLedgerService(new InMemoryVerdictObsRepo());
         const row = await ledger.append('ev-1', { id: 'ev-1', kind: 'turn', contentHash: 'h1', sourceHash: 'h1' });
         assert.equal(row.id, 'ev-1');
         assert.equal(row.contentHash, 'h1');
@@ -265,7 +266,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-19-2 · AC-19-2 — derived không khớp nguồn: DOC_CONTRACT_VIOLATION, không ghi', async () => {
-        const ledger = new EvidenceLedgerService(new MemoryPlatformStore());
+        const ledger = new EvidenceLedgerService(new InMemoryVerdictObsRepo());
         await assert.rejects(
             ledger.append('ev-1', { id: 'bad', kind: 'turn', contentHash: 'h1', sourceHash: 'h2' }),
             (e: any) => e.code === 'DOC_CONTRACT_VIOLATION',
@@ -274,7 +275,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-19-3 · AC-19-3 — PUT/DELETE evidence: 405/404, record còn', async () => {
-        const ledger = new EvidenceLedgerService(new MemoryPlatformStore());
+        const ledger = new EvidenceLedgerService(new InMemoryVerdictObsRepo());
         await ledger.append('ev-1', { id: 'keep', kind: 'turn', contentHash: 'h', sourceHash: 'h' });
         assert.throws(() => (ledger as any).update(), (e: any) => e.code === 'INVALID_STATE');
         await assert.rejects(ledger.get('ev-1', 'nope'), (e: any) => e.code === 'NOT_FOUND');
@@ -322,7 +323,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-25-2 · AC-25-2 — nguồn đổi hash: stale + lý do', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const root = tempRoot();
         mkdirSync(join(root, '.harness'), { recursive: true });
         mkdirSync(join(root, 'docs'), { recursive: true });
@@ -341,7 +342,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-25-1 · AC-25-1 — tín hiệu khớp: current', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const root = tempRoot();
         mkdirSync(join(root, '.harness'), { recursive: true });
         mkdirSync(join(root, 'docs'), { recursive: true });
@@ -358,7 +359,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-25-3 · AC-25-3 — không tín hiệu: unknown (không mặc định current)', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         const root = tempRoot();
         mkdirSync(join(root, '.harness'), { recursive: true });
         mkdirSync(join(root, 'docs'), { recursive: true });
@@ -433,7 +434,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-31-1 · AC-31-1 — 2 host đủ năng lực: parity', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         await insertReady(store, 'parity-b2', tempRoot());
         const service = new ParityService(store);
 
@@ -448,7 +449,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-31-2 · AC-31-2 — 1 host thiếu: khác biệt có lý do, gate vẫn parity', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         await insertReady(store, 'parity-b2b', tempRoot());
         const service = new ParityService(store);
 
@@ -464,7 +465,7 @@ describe('AC legacy batch 2', () => {
     });
 
     test('SCN-31-3 · AC-31-3 — khác biệt không lý do: finding parity', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryVerdictObsRepo();
         await insertReady(store, 'parity-b2c', tempRoot());
         const service = new ParityService(store);
 

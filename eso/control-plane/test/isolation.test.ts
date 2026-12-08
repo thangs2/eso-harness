@@ -3,19 +3,28 @@
  * RED names are pinned by sdlc/10.test/114..117.
  */
 import { describe, test } from 'node:test';
+import { createTestRunner } from './helpers/pg-test-db.js';
 import assert from 'node:assert/strict';
 
 import {
-    BunSqlPlatformStore,
-    MemoryPlatformStore,
+    PgPlatformStore,
     RegistryService,
     type Actor,
 } from '../src/platform/registry/index.js';
 import {
-    BunScopedDb,
+    PgScopedDb,
     IsolationService,
     assertConsumerSlug,
 } from '../src/common/db/isolation.js';
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
+class InMemoryIsolationRepo extends InMemoryRegistryRepo {
+    private searchPath: string | null = null;
+    getSearchPath(): string | null { return this.searchPath; }
+    async withSearchPath<T>(consumerId: string, fn: (tx: any) => Promise<T>): Promise<T> {
+        const prev = this.searchPath; this.searchPath = `c_${consumerId}`;
+        try { return await this.transaction(fn); } finally { this.searchPath = prev; }
+    }
+}
 
 // DB-backed tdd-qc scenarios are explicitly skipped when ESO_TEST_DB_URL is absent.
 const qcTest = process.env.ESO_TEST_DB_URL ? test : test.skip;
@@ -36,10 +45,10 @@ async function cleanup(sql: any, id: string): Promise<void> {
 }
 
 async function fixture(): Promise<{
-    store: MemoryPlatformStore;
+    store: InMemoryIsolationRepo;
     isolation: IsolationService;
 }> {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryIsolationRepo();
     const registry = new RegistryService(store);
     await registry.initialize();
     for (const id of ['iso-a', 'iso-b']) {
@@ -97,7 +106,7 @@ describe('L6.1 — isolation middleware', () => {
 
         // Fail-closed for every non-ready state.
         for (const [id, status] of [['iso-a', 'retired'], ['iso-b', 'deleted']] as const) {
-            const other = new MemoryPlatformStore();
+            const other = new InMemoryIsolationRepo();
             const registry = new RegistryService(other);
             await registry.initialize();
             await registry.createConsumer({ id, name: id, root, actor });
@@ -109,10 +118,10 @@ describe('L6.1 — isolation middleware', () => {
     });
 
     qcTest('SCN-12-1 · AC-12-1 — Isolation middleware + 6 tests · tdd-qc', async () => {
-        const sql = new (globalThis as any).Bun.SQL(dbUrl());
-        const store = new BunSqlPlatformStore(sql);
+        const sql = createTestRunner(dbUrl());
+        const store = new PgPlatformStore(sql);
         const registry = new RegistryService(store);
-        const isolation = new IsolationService(store, new BunScopedDb(sql));
+        const isolation = new IsolationService(store, new PgScopedDb(sql));
         const a = `l61a-${Date.now().toString(36)}`;
         const b = `l61b-${Date.now().toString(36)}`;
 

@@ -163,8 +163,16 @@ function filterAppliesWhen(candidates: any[], context?: Record<string, unknown>)
     });
 }
 
+export interface KnowledgeRetrievalStore {
+    getConsumer(id: string): any;
+    knowledgeFtsSearch(consumerId: string, query: string, limit?: number): any;
+    knowledgeGraphCandidates(consumerId: string, docIds: string[], limit?: number): any;
+    knowledgeVectorCount(consumerId: string): any;
+    knowledgeVectorSearch(consumerId: string, queryVector: number[], limit?: number): any;
+}
+
 export class KnowledgeRetrievalService {
-    constructor(private readonly store: PlatformStore, private readonly embeddings?: any) {}
+    constructor(private readonly store: KnowledgeRetrievalStore, private readonly embeddings?: any) {}
 
     private bodyOf(doc: any, consumerRoot: string | null): string {
         const inline = doc?.body ?? doc?.content ?? doc?.text;

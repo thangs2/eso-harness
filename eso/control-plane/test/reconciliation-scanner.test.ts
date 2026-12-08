@@ -1,17 +1,21 @@
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
-class InMemoryKnowledgeStore extends MemoryPlatformStore {
+const qcTest = hasTestDb() ? test : test.skip;
+
+class InMemoryKnowledgeStore extends InMemoryRegistryRepo {
     private readonly docsByConsumer = new Map<string, any[]>();
+    private readonly artifacts = new Map<string, Map<string, any>>();
 
-    override async replaceKnowledgeIndex(consumerId: string, payload: any): Promise<void> {
+    async replaceKnowledgeIndex(consumerId: string, payload: any): Promise<void> {
         const docs = Array.isArray(payload?.docs)
             ? payload.docs.map((d: any) => ({
                   doc_id: d.docId,
@@ -23,19 +27,27 @@ class InMemoryKnowledgeStore extends MemoryPlatformStore {
         this.docsByConsumer.set(consumerId, docs);
     }
 
-    override async knowledgeDocs(consumerId: string, _query?: string, limit = 500): Promise<any[]> {
+    async knowledgeDocs(consumerId: string, _query?: string, limit = 500): Promise<any[]> {
         return (this.docsByConsumer.get(consumerId) ?? []).slice(0, limit);
     }
 
-    override async knowledgeDocPaths(consumerId: string): Promise<Array<{ path: string; contentHash: string }>> {
+    async knowledgeDocPaths(consumerId: string): Promise<Array<{ path: string; contentHash: string }>> {
         return (this.docsByConsumer.get(consumerId) ?? []).map((d) => ({
             path: d.path,
             contentHash: d.content_hash,
         }));
     }
+    async knowledgeSummary(consumerId: string): Promise<any> {
+        const approved = (await this.listArtifacts(consumerId, { ktState: 'approved' })).length;
+        const docs = (this.docsByConsumer.get(consumerId) ?? []).length;
+        return { docs, sections: 0, edges: 0, findings: 0, links: 0, manifest: null, run: null, artifacts: approved };
+    }
+    async saveArtifact(artifact: any): Promise<any> { const byId = this.artifacts.get(artifact.consumerId) ?? new Map(); byId.set(artifact.id, structuredClone(artifact)); this.artifacts.set(artifact.consumerId, byId); return structuredClone(artifact); }
+    async getArtifact(consumerId: string, artifactId: string): Promise<any> { const a = this.artifacts.get(consumerId)?.get(artifactId); return a ? structuredClone(a) : null; }
+    async listArtifacts(consumerId: string, query: any = {}): Promise<any[]> { let rows = [...(this.artifacts.get(consumerId)?.values() ?? [])]; if (query.origin) rows = rows.filter((a) => a.origin === query.origin); if (query.ktState) rows = rows.filter((a) => a.ktState === query.ktState); return rows.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map((a) => structuredClone(a)); }
+    async updateArtifactState(consumerId: string, artifactId: string, ktState: string): Promise<any> { const a = this.artifacts.get(consumerId)?.get(artifactId); if (!a) return null; a.ktState = ktState; a.updatedAt = new Date().toISOString(); return structuredClone(a); }
+
 }
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
 import { ArtifactLifecycleService } from '../src/modules/knowledge/artifact-lifecycle.service.js';
 import { KnowledgeIndexService, listIndexableMarkdownFiles } from '../src/modules/knowledge/knowledge-index.service.js';
 import { ReconciliationScannerService } from '../src/modules/knowledge/reconciliation-scanner.service.js';
@@ -177,7 +189,7 @@ function seedFixtureWorkspace(root: string): void {
 
 describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Promotion', () => {
     test('detects GAP-A..E with canonical S8 API target, codeSnippet, noise filtering, and S1..S17 pipelineStages', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const root = tempRoot();
         const cid = 'recon-1';
         await store.insertConsumer(consumerRecord(cid, root));
@@ -301,7 +313,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
     });
 
     test('ignoreGap persists to .harness/reconcile-ignore.json and excludes gap on subsequent scans', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const root = tempRoot();
         const cid = 'recon-ignore';
         await store.insertConsumer(consumerRecord(cid, root));
@@ -335,7 +347,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
     });
 
     test('relockHash updates manifest SHA-256, resolves GAP-C, and blocks path traversal', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const root = tempRoot();
         const cid = 'recon-relock';
         await store.insertConsumer(consumerRecord(cid, root));
@@ -370,7 +382,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
     });
 
     test('scope: git-diff restricts scan to changed/untracked files and falls back cleanly outside git', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const nonGitRoot = tempRoot();
         const cidNonGit = 'recon-nongit';
         await store.insertConsumer(consumerRecord(cidNonGit, nonGitRoot));
@@ -410,7 +422,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
     });
 
     test('syncs gap status with proposed/approved artifacts and promotes reverse-extraction to disk + manifest', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const root = tempRoot();
         const cid = 'recon-2';
         await store.insertConsumer(consumerRecord(cid, root));
@@ -471,24 +483,14 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
         assert.equal(existsSync(join(root, '..', 'escape.md')), false);
     });
 
-    test('HTTP server: /reconciliation/scan, /gaps, /ignore, /relock, and /sync-index routes', async () => {
-        const store = new InMemoryKnowledgeStore();
+    qcTest('HTTP server: /reconciliation/scan, /gaps, /ignore, /relock, and /sync-index routes', async () => {
+        const fx = await openPgHttpApp();
+        servers.push(fx);
         const root = tempRoot();
         const cid = 'recon-http';
-        await store.insertConsumer(consumerRecord(cid, root));
+        await fx.ensureConsumer({ id: cid, root });
         seedFixtureWorkspace(root);
-
-        const auth = new AuthService({
-            user: 'operator',
-            password: 'secret',
-            token: 'token',
-        });
-
-        const app = await createPlatformServer({ store, auth });
-        await app.listen({ port: 0, host: '127.0.0.1' });
-        servers.push(app);
-        const address = app.server.address() as any;
-        const base = `http://127.0.0.1:${address.port}`;
+        const base = fx.baseUrl;
         const authHeaders = {
             authorization: 'Bearer token',
             'content-type': 'application/json',
@@ -660,7 +662,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
     });
 
     test('detects .on(METHOD, path) Fastify/Router routes and filters .on(GET, /health) noise', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const root = tempRoot();
         const cid = 'recon-on-route';
         await store.insertConsumer(consumerRecord(cid, root));
@@ -688,7 +690,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
     });
 
     test('S16/S17 are never covered from a filename, only from an approved artifact (BR-05)', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const root = tempRoot();
         const cid = 'recon-signoff';
         await store.insertConsumer(consumerRecord(cid, root));
@@ -760,7 +762,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
     });
 
     test('S17 accepts an approved artifact whose derivedFrom targets the stage canonical folder', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const root = tempRoot();
         const cid = 'recon-signoff-path';
         await store.insertConsumer(consumerRecord(cid, root));
@@ -794,7 +796,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
             'vendor/sdlc/12.phases/01.release-gate.md',
             './../sdlc/12.phases/01.release-gate.md',
         ];
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const root = tempRoot();
         const cid = 'recon-signoff-loose';
         await store.insertConsumer(consumerRecord(cid, root));
@@ -841,7 +843,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
     });
 
     test('S12 is covered by a phase plan kept under 08.wbs/ without swallowing S11 WBS docs', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const root = tempRoot();
         const cid = 'recon-phases';
         await store.insertConsumer(consumerRecord(cid, root));
@@ -866,7 +868,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
         // Any gap id on S11 is a REAL drift gap (unindexed docs here), never an invented one.
         assert.ok(s11.gapId === undefined || s11.gapId.includes('GAP_F_INDEX_DRIFT'));
 
-        // No "becomes covered after syncIndex()" assertion here: this test uses `MemoryPlatformStore`,
+        // No "becomes covered after syncIndex()" assertion here: this test scans without indexing into Postgres,
         // whose `replaceKnowledgeIndex` is a no-op and whose `knowledgeSummary` is hard-coded to
         // `docs: 0` (store.ts), so no doc can ever become indexed on this store and the assertion would
         // be unreachable-by-construction. The index -> covered path is covered elsewhere: the
@@ -950,7 +952,7 @@ describe('ReconciliationScannerService — Unified 3-Pillar Engine & Artifact Pr
     });
 
     test('reports truncated drop counts for GAP-A routes beyond MAX_GAPS_PER_CATEGORY', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryKnowledgeStore();
         const root = tempRoot();
         const cid = 'recon-truncated-a';
         await store.insertConsumer(consumerRecord(cid, root));

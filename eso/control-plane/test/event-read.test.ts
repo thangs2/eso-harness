@@ -4,10 +4,10 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createTestRunner } from './helpers/pg-test-db.js';
 
 import {
-    BunSqlPlatformStore,
-    MemoryPlatformStore,
+    PgPlatformStore,
     RegistryService,
     type Actor,
 } from '../src/platform/registry/index.js';
@@ -36,12 +36,23 @@ async function cleanup(sql: any, id: string): Promise<void> {
     await sql.unsafe(`DROP SCHEMA IF EXISTS "c_${id}" CASCADE`);
 }
 
+function makeFake(id: string) {
+    let nextId = 0;
+    const consumers = new Map<string, any>([[id, { id, status: 'ready' }]]);
+    const events: any[] = [];
+    const seedEvent = (event: any) => { events.push({ ...event, id: ++nextId }); };
+    seedEvent({ consumerId: id, eventType: 'created', actorKind: 'operator', actorLabel: 'operator@test', at: new Date().toISOString(), detail: {} });
+    return {
+        seedEvent,
+        setStatus: (consumerId: string, status: string) => { consumers.set(consumerId, { id: consumerId, status }); },
+        getConsumer: async (consumerId: string) => consumers.get(consumerId) ?? null,
+        listEvents: async (consumerId: string, limit = 100) => events.filter((event) => event.consumerId === consumerId).sort((a, b) => String(b.at).localeCompare(String(a.at)) || b.id - a.id).slice(0, limit).map((event) => structuredClone(event)),
+    };
+}
+
 describe('L1.3 — event read API', () => {
     test('SCN-14-1 · AC-14-1 — Event read API (append-only) · tdd-unit', async () => {
-        const store = new MemoryPlatformStore();
-        const registry = new RegistryService(store);
-        await registry.initialize();
-        await registry.createConsumer({ id: 'read-unit', name: 'Read unit', root, actor });
+        const store = makeFake('read-unit');
 
         const reader = new EventReader(store);
         const events = await reader.list('read-unit');
@@ -58,18 +69,8 @@ describe('L1.3 — event read API', () => {
     });
 
     test('SCN-14-1 · AC-14-1 — Event read API (append-only) · tdd-impl', async () => {
-        const store = new MemoryPlatformStore();
-        const registry = new RegistryService(store);
-        await registry.initialize();
-        await registry.createConsumer({ id: 'read-impl', name: 'Read impl', root, actor });
-        await store.appendEvent({
-            consumerId: 'read-impl',
-            eventType: 'updated',
-            actorKind: 'machine',
-            actorLabel: 'cli',
-            at: new Date(Date.now() + 1_000).toISOString(),
-            detail: { version: 2 },
-        });
+        const store = makeFake('read-impl');
+        store.seedEvent({ consumerId: 'read-impl', eventType: 'updated', actorKind: 'machine', actorLabel: 'cli', at: new Date(Date.now() + 1_000).toISOString(), detail: { version: 2 } });
 
         const reader = new EventReader(store);
         const first = await reader.timeline('read-impl');
@@ -102,22 +103,19 @@ describe('L1.3 — event read API', () => {
             assert.equal(match.status, 404);
         }
 
-        const store = new MemoryPlatformStore();
-        const registry = new RegistryService(store);
-        await registry.initialize();
-        await registry.createConsumer({ id: 'read-guard', name: 'Read guard', root, actor });
+        const store = makeFake('read-guard');
         const reader = new EventReader(store);
         assert.equal((await reader.list('read-guard')).length, 1);
 
         // Unknown and purged consumers are one 404, never a data leak.
         await assert.rejects(reader.list('missing-consumer'), (e: any) => e.code === 'CONSUMER_NOT_FOUND');
-        await store.setStatus('read-guard', 'purged', new Date().toISOString());
+        store.setStatus('read-guard', 'purged');
         await assert.rejects(reader.list('read-guard'), (e: any) => e.code === 'CONSUMER_NOT_FOUND');
     });
 
     qcTest('SCN-14-1 · AC-14-1 — Event read API (append-only) · tdd-qc', async () => {
-        const sql = new (globalThis as any).Bun.SQL(dbUrl());
-        const store = new BunSqlPlatformStore(sql);
+        const sql = createTestRunner(dbUrl());
+        const store = new PgPlatformStore(sql);
         const registry = new RegistryService(store);
         const reader = new EventReader(store);
         const id = `l13-${Date.now().toString(36)}`;

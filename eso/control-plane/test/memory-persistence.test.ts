@@ -16,15 +16,16 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createTestRunner } from './helpers/pg-test-db.js';
 
-import { BunScopedDb } from '../src/common/db/isolation.js';
+import { PgScopedDb } from '../src/common/db/isolation.js';
 import { AuthService } from '../src/common/auth/auth.js';
 import { createPlatformServer } from '../src/common/http/server.js';
 import { InMemoryMemoryFactStore, MemoryService } from '../src/modules/memory/memory.service.js';
 import { InMemoryTransferStore, TransferService } from '../src/modules/transfer/transfer.service.js';
 import { SqlMemoryFactStore, SqlTransferStore, ensureMemorySchema } from '../src/modules/store/postgres.store.js';
 import {
-    BunSqlPlatformStore,
+    PgPlatformStore,
     RegistryService,
     type Actor,
 } from '../src/platform/registry/index.js';
@@ -41,13 +42,13 @@ function dbUrl(): string {
 }
 
 async function makeConsumer(sql: any, id: string): Promise<void> {
-    const store = new BunSqlPlatformStore(sql);
+    const store = new PgPlatformStore(sql);
     const registry = new RegistryService(store);
     await registry.initialize();
     await store.dropSchema(id).catch(() => undefined);
     await sql.unsafe('DELETE FROM platform.consumer WHERE id = $1', [id]);
     await registry.createConsumer({ id, name: `G-74 ${id}`, root: '/tmp/eso-g74', actor: operator });
-    await ensureMemorySchema(new BunScopedDb(sql), id);
+    await ensureMemorySchema(new PgScopedDb(sql), id);
 }
 
 async function cleanup(sql: any, id: string): Promise<void> {
@@ -57,13 +58,12 @@ async function cleanup(sql: any, id: string): Promise<void> {
 
 describe('G-74 — memory + transfer persistence', () => {
     qcTest('SCN-G74-1 · memory facts survive a restart (new store, same DB)', async () => {
-        const BunRuntime = (globalThis as any).Bun;
-        const sql = new BunRuntime.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         const consumerId = 'g74-mem';
         try {
             await makeConsumer(sql, consumerId);
 
-            const before = new MemoryService(new SqlMemoryFactStore(new BunScopedDb(sql)));
+            const before = new MemoryService(new SqlMemoryFactStore(new PgScopedDb(sql)));
             const first = await before.propose(consumerId, { key: 'a', text: 'fact one', source: 'sdlc/a.md' }, agent);
             await new Promise((resolve) => setTimeout(resolve, 2));
             const second = await before.propose(consumerId, { key: 'b', text: 'fact two', source: 'sdlc/b.md', scope: 'architecture' }, operator);
@@ -73,7 +73,7 @@ describe('G-74 — memory + transfer persistence', () => {
             // in the same millisecond, in which case the order is the id tie-break rather than
             // insertion order — space them so the ordering assertion below is about behaviour.
             await new Promise((resolve) => setTimeout(resolve, 2));
-            const after = new MemoryService(new SqlMemoryFactStore(new BunScopedDb(sql)));
+            const after = new MemoryService(new SqlMemoryFactStore(new PgScopedDb(sql)));
             const restored = await after.list(consumerId);
             assert.equal(restored.length, 2, 'both facts must still be there');
             assert.equal(restored[0].id, first.id, 'ordering is created_at asc, id asc');
@@ -96,7 +96,7 @@ describe('G-74 — memory + transfer persistence', () => {
             // Rejection must persist too — it is the "kept for audit" half.
             const third = await before.propose(consumerId, { text: 'fact three', source: 'sdlc/c.md' }, agent);
             await before.reject(consumerId, third.id, operator, 'no source of record');
-            const rejected = await new MemoryService(new SqlMemoryFactStore(new BunScopedDb(sql))).get(consumerId, third.id);
+            const rejected = await new MemoryService(new SqlMemoryFactStore(new PgScopedDb(sql))).get(consumerId, third.id);
             assert.equal(rejected?.status, 'rejected');
             assert.equal(rejected?.rejectReason, 'no source of record');
         } finally {
@@ -106,13 +106,12 @@ describe('G-74 — memory + transfer persistence', () => {
     });
 
     qcTest('SCN-G74-2 · transfer proposals + KB entries survive a restart', async () => {
-        const BunRuntime = (globalThis as any).Bun;
-        const sql = new BunRuntime.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         const consumerId = 'g74-xfer';
         try {
             await makeConsumer(sql, consumerId);
 
-            const before = new TransferService(new SqlTransferStore(new BunScopedDb(sql)));
+            const before = new TransferService(new SqlTransferStore(new PgScopedDb(sql)));
             const proposal = await before.propose(
                 consumerId,
                 { from: 'kb-a', to: 'kb-b', kind: 'fact', content: 'transferable', source: 'sdlc/x.md' },
@@ -126,7 +125,7 @@ describe('G-74 — memory + transfer persistence', () => {
             );
             await before.reject(consumerId, rejectedOne.id, operator, 'out of scope');
 
-            const after = new TransferService(new SqlTransferStore(new BunScopedDb(sql)));
+            const after = new TransferService(new SqlTransferStore(new PgScopedDb(sql)));
             const proposals = await after.list(consumerId);
             assert.equal(proposals.length, 2);
             assert.equal(proposals[0].id, proposal.id);
@@ -148,15 +147,14 @@ describe('G-74 — memory + transfer persistence', () => {
     });
 
     qcTest('SCN-G74-3 · Postgres adapter matches the in-memory adapter exactly', async () => {
-        const BunRuntime = (globalThis as any).Bun;
-        const sql = new BunRuntime.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         const consumerId = 'g74-parity';
         try {
             await makeConsumer(sql, consumerId);
 
             const memoryAdapters = [
                 new InMemoryMemoryFactStore(),
-                new SqlMemoryFactStore(new BunScopedDb(sql)),
+                new SqlMemoryFactStore(new PgScopedDb(sql)),
             ];
             const written: string[] = [];
             for (const [index, adapter] of memoryAdapters.entries()) {
@@ -207,7 +205,7 @@ describe('G-74 — memory + transfer persistence', () => {
 
             const transferAdapters = [
                 new InMemoryTransferStore(),
-                new SqlTransferStore(new BunScopedDb(sql)),
+                new SqlTransferStore(new PgScopedDb(sql)),
             ];
             const transferred: string[] = [];
             for (const [index, adapter] of transferAdapters.entries()) {
@@ -265,16 +263,15 @@ describe('G-74 — memory + transfer persistence', () => {
     });
 
     qcTest('SCN-G74-6 · HTTP: /memory/working shows an unsigned fact while /memory/read stays signed-only', async () => {
-        const BunRuntime = (globalThis as any).Bun;
-        const sql = new BunRuntime.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         const consumerId = 'g74-http2';
         const servers: any[] = [];
         try {
             await makeConsumer(sql, consumerId);
             const app = await createPlatformServer({
-                store: new BunSqlPlatformStore(sql),
+                store: new PgPlatformStore(sql),
                 auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-                scoped: new BunScopedDb(sql),
+                scoped: new PgScopedDb(sql),
             });
             await app.listen({ port: 0, host: '127.0.0.1' });
             servers.push(app);
@@ -306,8 +303,7 @@ describe('G-74 — memory + transfer persistence', () => {
     });
 
     qcTest('SCN-G74-5 · the running server writes through Postgres, so an HTTP read after a restart sees the fact', async () => {
-        const BunRuntime = (globalThis as any).Bun;
-        const sql = new BunRuntime.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         const consumerId = 'g74-http';
         const servers: any[] = [];
         try {
@@ -315,9 +311,9 @@ describe('G-74 — memory + transfer persistence', () => {
             const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
             const boot = async () => {
                 const app = await createPlatformServer({
-                    store: new BunSqlPlatformStore(sql),
+                    store: new PgPlatformStore(sql),
                     auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-                    scoped: new BunScopedDb(sql),
+                    scoped: new PgScopedDb(sql),
                 });
                 await app.listen({ port: 0, host: '127.0.0.1' });
                 servers.push(app);
@@ -373,12 +369,11 @@ describe('idempotency — a replay is not a duplicate', () => {
     });
 
     qcTest('SCN-IDEM-2 · Postgres adapter (the unique index is the real guard)', async () => {
-        const BunRuntime = (globalThis as any).Bun;
-        const sql = new BunRuntime.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         const consumerId = 'idem-pg';
         try {
             await makeConsumer(sql, consumerId);
-            const service = new MemoryService(new SqlMemoryFactStore(new BunScopedDb(sql)));
+            const service = new MemoryService(new SqlMemoryFactStore(new PgScopedDb(sql)));
             const input = { text: 'buffered fact', source: 'sdlc/x.md', idempotencyKey: 'host:cursor:pg-1' };
             const first = await service.propose(consumerId, input, agent);
             const replay = await service.propose(consumerId, input, agent);
@@ -394,16 +389,15 @@ describe('idempotency — a replay is not a duplicate', () => {
     });
 
     qcTest('SCN-IDEM-3 · HTTP Idempotency-Key header replays instead of duplicating', async () => {
-        const BunRuntime = (globalThis as any).Bun;
-        const sql = new BunRuntime.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         const consumerId = 'idem-http';
         const servers: any[] = [];
         try {
             await makeConsumer(sql, consumerId);
             const app = await createPlatformServer({
-                store: new BunSqlPlatformStore(sql),
+                store: new PgPlatformStore(sql),
                 auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-                scoped: new BunScopedDb(sql),
+                scoped: new PgScopedDb(sql),
             });
             await app.listen({ port: 0, host: '127.0.0.1' });
             servers.push(app);

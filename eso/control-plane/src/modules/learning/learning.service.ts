@@ -57,8 +57,14 @@ function requireOperator(actor: Actor): void {
     if (actor.kind !== 'operator') fail('INVALID_STATE', 'only an operator can approve/apply/revert a learning proposal');
 }
 
+export interface LearningStore {
+    getConsumer(...args: any[]): any;
+    appendEvent(...args: any[]): any;
+    listObservations(...args: any[]): any;
+}
+
 export class LearningService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: LearningStore) {}
 
     async list(consumerId: string) {
         const consumer = await this.consumer(consumerId);

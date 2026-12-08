@@ -1,5 +1,6 @@
 import { PlatformError } from '../../platform/registry/errors.js';
-import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
+import { assertConsumerId } from '../../platform/registry/store.js';
+import type { ReceiptStore } from '../receipt/receipt.service.js';
 import {
     REQUEST_SPEC_REF,
     type EvidenceReceipt,
@@ -923,12 +924,16 @@ function buildRequest(consumerId: string, events: RequestEvent[]): RequestDetail
     };
 }
 
+export interface RequestStore extends ReceiptStore {
+    listScopeDecisionsByTrace(consumerId: string, traceId: string): any;
+}
+
 export class RequestService {
     private readonly verdict: VerdictService;
     private readonly receipt: ReceiptService;
 
     constructor(
-        private readonly store: PlatformStore,
+        private readonly store: RequestStore,
         private readonly configSnapshot?: ConfigSnapshotService,
         verdict?: VerdictService,
         receipt?: ReceiptService
@@ -957,7 +962,7 @@ export class RequestService {
             byTrace.get(event.traceId)!.push(event);
         }
         const receipts = await this.store.listReceipts(consumerId);
-        const sealedTraceIds = new Set(receipts.map((receipt) => receipt.traceId));
+        const sealedTraceIds = new Set<string>(receipts.map((receipt: any) => String(receipt.traceId)));
 
         // The thresholds the bands were produced under. Taken from the same snapshot the host read,
         // so the counts and the config they describe cannot disagree.

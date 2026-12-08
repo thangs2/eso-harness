@@ -39,8 +39,10 @@ function relativeTarget(root: string, target: string): string | null {
     return rel.replace(/\\/g, '/');
 }
 
+export interface ScopeStore { getConsumer(id: string): any; insertScopeDecision(decision: any): any; }
+
 export class ScopeService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: ScopeStore) {}
 
     async check(consumerId: string, input: ScopeCheckInput = {}): Promise<ScopeCheckResult> {
         const id = assertConsumerId(consumerId);

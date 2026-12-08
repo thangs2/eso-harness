@@ -1,29 +1,28 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
 import { BoundaryPolicyService, DEFAULT_POLICIES } from '../src/modules/boundaries/boundary-policy.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
-import { RegistryService } from '../src/platform/registry/service.js';
-import { RegistrationService } from '../src/modules/consumers/registration/registration.service.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 async function fixture() {
-    const store = new MemoryPlatformStore();
-    const registry = new RegistryService(store);
-    await registry.initialize();
-    const registration = new RegistrationService(registry, store);
     const root = mkdtempSync(join(tmpdir(), 'eso-boundary-'));
     roots.push(root);
-    await registration.register({
-        id: 'boundary-consumer', name: 'Boundary', root,
-        profile: { canonical: { agents: 'agents', harness: '.harness' }, observation: { consent: true } },
-        actor: { kind: 'operator', label: 'operator@test' },
-    });
+    mkdirSync(join(root, '.harness'), { recursive: true });
+    writeFileSync(join(root, '.harness', 'config.json'), JSON.stringify({ profile: { canonical: { agents: 'agents', harness: '.harness' }, observation: { consent: true } } }));
+    const record: any = { id: 'boundary-consumer', name: 'Boundary', root, sdlcRoot: 'sdlc', schemaName: 'c_boundary', status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const store: any = {
+        getConsumer: async (id: string) => id === record.id ? record : null,
+        listConsumers: async () => [record],
+        appendEvent: async (event: any) => event,
+        setMaterializedHash: async (_id: string, hash: string) => { record.materializedHash = hash; return record; },
+        setStatus: async (_id: string, status: string) => { record.status = status; return record; },
+        transaction: async (fn: any) => fn({ updateConsumer: async (_id: string, patch: any) => { Object.assign(record, patch); return record; }, appendEvent: async (event: any) => event }),
+    };
     return { store, root, service: new BoundaryPolicyService(store) };
 }
 

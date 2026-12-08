@@ -8,8 +8,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore, RegistryService } from '../src/platform/registry/index.js';
-import { RegistrationService } from '../src/modules/consumers/registration/registration.service.js';
 import { WorkerFileService } from '../src/modules/workers/worker-file.service.js';
 import { FlowFileService } from '../src/modules/flows/flow-file.service.js';
 
@@ -17,17 +15,8 @@ const actor = { kind: 'operator' as const, label: 'operator@test' };
 
 async function fixture() {
     const root = mkdtempSync(join(tmpdir(), 'eso-flow-'));
-    const store = new MemoryPlatformStore();
-    const registry = new RegistryService(store);
-    await registry.initialize();
-    const registration = new RegistrationService(registry, store);
-    await registration.register({
-        id: 'flow-test',
-        name: 'Flow Test',
-        root,
-        profile: { canonical: { agents: 'agents', harness: '.harness' } },
-        actor,
-    });
+    const record: any = { id: 'flow-test', name: 'Flow Test', root, sdlcRoot: 'sdlc', schemaName: 'c_flow_test', status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const store: any = { getConsumer: async (id: string) => id === 'flow-test' ? record : null, replaceWorkerIndex: async () => undefined, replaceFlowIndex: async () => undefined };
     const workers = new WorkerFileService(store);
     await workers.write('flow-test', {
         workers: [

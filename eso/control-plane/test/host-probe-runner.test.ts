@@ -3,20 +3,19 @@
  */
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
 import { buildCard, upload } from '../../../tools/host-probe-runner/probe-runner.mjs';
 
 const roots: string[] = [];
-const servers: any[] = [];
+const apps: any[] = [];
+const qcTest = hasTestDb() ? test : test.skip;
 afterEach(async () => {
     for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-    for (const app of servers.splice(0)) await app.close();
+    for (const app of apps.splice(0)) await app.close();
 });
 
 function root(files: Record<string, unknown>): string {
@@ -31,25 +30,22 @@ function root(files: Record<string, unknown>): string {
 
 const measured = (kind = 'session-event') => ({ status: 'measured', evidence: [{ kind, summary: 'captured' }] });
 
-async function server() {
-    const app = await createPlatformServer({
-        store: new MemoryPlatformStore(),
-        auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-    });
-    await app.listen({ port: 0, host: '127.0.0.1' });
-    servers.push(app);
-    return `http://127.0.0.1:${(app.server.address() as any).port}`;
+async function server(dir: string) {
+    const app = await openPgHttpApp({ auth: { user: 'operator', password: 'secret', token: 'token' } });
+    apps.push(app);
+    const consumer = await app.ensureConsumer({ prefix: 'probe', root: dir });
+    return { baseUrl: app.baseUrl, consumerId: consumer.id };
 }
 
 describe('CR-012 host probe runner', () => {
-    test('evidence observe+inject ⇒ L2 và upload 200', async () => {
+    qcTest('evidence observe+inject ⇒ L2 và upload 200', async () => {
         const dir = root({ observe: measured(), inject: measured('context-injected') });
         const card = buildCard({ hostId: 'cursor', hostVersion: '0.45.0', root: dir });
         assert.equal(card.levels.overall, 'L2');
         assert.equal(card.publishLevels, true);
 
-        const base = await server();
-        const result = await upload({ baseUrl: base, consumerId: 'demo', hostId: 'cursor', card, user: 'operator', password: 'secret' });
+        const base = await server(dir);
+        const result = await upload({ baseUrl: base.baseUrl, consumerId: base.consumerId, hostId: 'cursor', card, user: 'operator', password: 'secret' });
         assert.equal(result.status, 200);
         assert.equal((result.body as any).levels.overall, 'L2');
     });
@@ -67,15 +63,15 @@ describe('CR-012 host probe runner', () => {
         assert.ok(card.limitations.some((line: string) => line.includes('cross-session')));
     });
 
-    test('blocked ⇒ publishLevels=false, overall unknown, KHÔNG claim level', async () => {
+    qcTest('blocked ⇒ publishLevels=false, overall unknown, KHÔNG claim level', async () => {
         const dir = root({ observe: measured(), blocked: { reason: 'policy forbids probe' } });
         const card = buildCard({ hostId: 'cursor', hostVersion: '0.45.0', root: dir });
         assert.equal(card.publishLevels, false);
         assert.equal(card.levels.overall, 'unknown');
         assert.equal(card.reason, 'PROBE_BLOCKED');
 
-        const base = await server();
-        const result = await upload({ baseUrl: base, consumerId: 'demo', hostId: 'cursor', card, user: 'operator', password: 'secret' });
+        const base = await server(dir);
+        const result = await upload({ baseUrl: base.baseUrl, consumerId: base.consumerId, hostId: 'cursor', card, user: 'operator', password: 'secret' });
         assert.equal(result.status, 200);
     });
 

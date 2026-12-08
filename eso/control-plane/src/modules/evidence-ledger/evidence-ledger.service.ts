@@ -7,7 +7,7 @@
  * there is one source of truth. `EvidenceLedgerService` holds no state of its own.
  */
 import { PlatformError } from '../../platform/registry/errors.js';
-import { assertConsumerId, type EvidenceRow, type PlatformStore } from '../../platform/registry/store.js';
+import { assertConsumerId, type EvidenceAppended, type EvidenceOrigin, type EvidenceRow, type EvidenceWrite } from '../../platform/registry/store.js';
 
 export interface EvidenceRecord {
     id: string;
@@ -36,8 +36,14 @@ function toRecord(consumerId: string, row: EvidenceRow): EvidenceRecord {
     };
 }
 
+export interface EvidenceLedgerRecordStore {
+    appendEvidence(consumerId: string, items: EvidenceWrite[]): Promise<EvidenceAppended[]>;
+    getEvidence(consumerId: string, id: string, options?: { origin?: EvidenceOrigin }): Promise<EvidenceRow | null>;
+    listEvidence(consumerId: string, options?: { origin?: EvidenceOrigin }): Promise<EvidenceRow[]>;
+}
+
 export class EvidenceLedgerService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: EvidenceLedgerRecordStore) {}
 
     async append(
         consumerId: string,

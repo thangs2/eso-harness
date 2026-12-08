@@ -4,7 +4,7 @@
  *
  * The symptom was "the monitor freezes while ingest runs". The cause is not SQLite locking (WAL is
  * on, so readers do not block writers): it is that the ingest pass runs **on the HTTP server's
- * event loop**, and both `bun:sqlite` and `node:sqlite` block the thread that calls them. So the
+ * event loop**, and embedded SQL engines block the thread that calls them. So the
  * measure that matters is not ingest throughput — it is the **latency of a normal read request
  * while a cycle runs**, because that is what an operator sees.
  *

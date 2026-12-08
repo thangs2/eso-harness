@@ -1,16 +1,17 @@
+import { InMemoryRegistryRepo } from './helpers/in-memory-registry.repo.js';
 /**
  * L3.1 — register consumer.
  * RED names are pinned by sdlc/10.test/90..93.
  */
 import { describe, test } from 'node:test';
+import { createTestRunner } from './helpers/pg-test-db.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-    BunSqlPlatformStore,
-    MemoryPlatformStore,
+    PgPlatformStore,
     RegistryService,
     type Actor,
 } from '../src/platform/registry/index.js';
@@ -42,7 +43,7 @@ async function cleanup(sql: any, id: string): Promise<void> {
 
 describe('L3.1 — register consumer', () => {
     test('SCN-02-2 · AC-02-2 — Đăng ký consumer (transaction) · tdd-unit', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         const registry = new RegistryService(store);
         await registry.initialize();
         const service = new RegistrationService(registry, store);
@@ -75,7 +76,7 @@ describe('L3.1 — register consumer', () => {
     });
 
     test('SCN-02-2 · AC-02-2 — Đăng ký consumer (transaction) · tdd-impl', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         const registry = new RegistryService(store);
         await registry.initialize();
         const service = new RegistrationService(registry, store);
@@ -115,7 +116,7 @@ describe('L3.1 — register consumer', () => {
     });
 
     test('SCN-02-2 · AC-02-2 — Đăng ký consumer (transaction) · tdd-coverage', async () => {
-        const store = new MemoryPlatformStore();
+        const store = new InMemoryRegistryRepo();
         const registry = new RegistryService(store);
         await registry.initialize();
         const service = new RegistrationService(registry, store);
@@ -149,8 +150,8 @@ describe('L3.1 — register consumer', () => {
     });
 
     qcTest('SCN-02-2 · AC-02-2 — Đăng ký consumer (transaction) · tdd-qc', async () => {
-        const sql = new (globalThis as any).Bun.SQL(dbUrl());
-        const store = new BunSqlPlatformStore(sql);
+        const sql = createTestRunner(dbUrl());
+        const store = new PgPlatformStore(sql);
         const registry = new RegistryService(store);
         const service = new RegistrationService(registry, store);
         const id = `l31-${Date.now().toString(36)}`;

@@ -2,16 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { GraphImpactService } from '../src/modules/graph/application/services/graph-impact.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 async function store() {
-    const memory = new MemoryPlatformStore();
-    await memory.insertConsumer({
-        id: 'graph-consumer', name: 'Graph', root: '/tmp/graph', sdlcRoot: 'sdlc', schemaName: 'c_graph',
-        status: 'ready', version: 1, storageMode: 'schema', materializedHash: null,
-        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    });
-    return memory;
+    return { getConsumer: async (id: string) => id === 'graph-consumer' ? { id, name: 'Graph', root: '/tmp/graph', sdlcRoot: 'sdlc', schemaName: 'c_graph', status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() } : null };
 }
 
 function scopedWith(handler: (sql: string) => any[]) {

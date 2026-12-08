@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ProjectAccessPort } from '../../application/ports/project-access.port.js';
+import type { ProjectAccessPort } from '../../application/ports/project-access.port.js';
 
 /**
  * Default binding while the deployment has a single operator token and no

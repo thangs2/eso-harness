@@ -13,6 +13,7 @@
  */
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,13 +21,12 @@ import { join } from 'node:path';
 import { RequestService } from '../src/modules/requests/request.service.js';
 import { ReceiptService } from '../src/modules/receipt/receipt.service.js';
 import { VerdictService } from '../src/modules/verdict/verdict.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 async function fixture(id: string) {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryVerdictObsRepo();
     const root = mkdtempSync(join(tmpdir(), 'eso-stages-'));
     roots.push(root);
     const now = new Date().toISOString();
@@ -39,7 +39,7 @@ async function fixture(id: string) {
 }
 
 /** A trace whose packets/actions carry proof but which reports no recon adapters at all. */
-async function seed(store: MemoryPlatformStore, id: string, traceId: string, extra: Record<string, unknown> = {}) {
+async function seed(store: InMemoryVerdictObsRepo, id: string, traceId: string, extra: Record<string, unknown> = {}) {
     const base = { traceId, hostId: 'cursor', runtimeKey: 'cursor:cursor-agent', workerId: 'worker-scout' };
     const rows = [
         { observationId: `${traceId}-1`, ...base, event: 'prompt.submitted', outcome: 'SUBMITTED', evidence: { userQuery: 'summarise the architecture', workerId: 'worker-scout' } },

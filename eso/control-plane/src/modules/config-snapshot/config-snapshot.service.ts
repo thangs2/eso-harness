@@ -189,9 +189,14 @@ function normalizeHostBindings(bindings: any[]): any[] {
     });
 }
 
+export interface ConfigSnapshotStore {
+    getConsumer(id: string): any;
+    listStackVersions(consumerId: string): any;
+}
+
 export class ConfigSnapshotService {
     constructor(
-        private readonly store: PlatformStore,
+        private readonly store: ConfigSnapshotStore,
         private readonly flowFiles: FlowFileService,
         private readonly workerFiles: WorkerFileService,
         private readonly hostRuntime: HostRuntimeService,

@@ -4,10 +4,11 @@
  * Run: `cd eso/control-plane && bun test test/verdict.test.ts`
  */
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 import { randomUUID } from 'node:crypto';
 import { describe, test } from 'node:test';
 
-import { MemoryPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
+import {  RegistryService, type Actor } from '../src/platform/registry/index.js';
 import {
     TRACE_OBSERVATION_LIMIT,
     VERDICT_GAPS,
@@ -71,15 +72,15 @@ function action(withActor = true): Obs {
     };
 }
 
-async function setup(consumerId: string): Promise<MemoryPlatformStore> {
-    const store = new MemoryPlatformStore();
+async function setup(consumerId: string): Promise<InMemoryVerdictObsRepo> {
+    const store = new InMemoryVerdictObsRepo();
     const registry = new RegistryService(store);
     await registry.initialize();
     await registry.createConsumer({ id: consumerId, name: consumerId, root: `/tmp/eso-${consumerId}`, actor });
     return store;
 }
 
-async function observe(store: MemoryPlatformStore, consumerId: string, traceId: string, items: Obs[]): Promise<void> {
+async function observe(store: InMemoryVerdictObsRepo, consumerId: string, traceId: string, items: Obs[]): Promise<void> {
     for (const [index, item] of items.entries()) {
         await store.insertObservation(consumerId, {
             observationId: `${traceId}-obs-${index}`,
@@ -586,7 +587,7 @@ class HybridLedger implements EvidenceLedger {
 }
 
 /** The real S2 collector, over a temp root, reading the window the verdict hands it. */
-function realCollector(store: MemoryPlatformStore): HybridCollector {
+function realCollector(store: InMemoryVerdictObsRepo): HybridCollector {
     return new EvidenceCollectorService(store, new EvidenceIngestService(new HybridLedger()));
 }
 

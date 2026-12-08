@@ -13,13 +13,10 @@
  *   node scripts/verify.mjs --e2e-consumers
  *   node scripts/verify.mjs --qc
  *
- * `--qc` runs the `qc/` suite. Ten files need Bun + Postgres (they import `Bun.SQL`); running them
- * under `node --test` reports 40 phantom failures ("Bun is not defined"). The runner detects the
- * Bun-only files from their source and either runs them with `bun test` (when ESO_TEST_DB_URL is
- * set) or says why they were skipped — it never runs them under node.
+ * `--qc` runs the `qc/` suite with node:test; Postgres files use pg and skip when ESO_TEST_DB_URL is absent.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -75,25 +72,14 @@ if (runTests) {
 
 if (qc) {
     const qcDir = join(root, 'qc');
-    const files = readdirSync(qcDir).filter((file) => file.endsWith('.test.mjs')).sort();
-    const needsBun = (file) =>
-        /\bBun\.SQL\b|test-pg-db|from 'bun:test'/.test(readFileSync(join(qcDir, file), 'utf8'));
-    const bunFiles = files.filter(needsBun).map((file) => join('qc', file));
-    const nodeFiles = files.filter((file) => !needsBun(file)).map((file) => join('qc', file));
+    const files = readdirSync(qcDir)
+        .filter((file) => file.endsWith('.test.mjs'))
+        .sort()
+        .map((file) => join('qc', file));
 
-    run('qc (node)', 'node', ['--test', ...nodeFiles]);
-
-    if (bunFiles.length) {
-        if (process.env.ESO_TEST_DB_URL) {
-            run('qc (bun + Postgres)', 'bun', ['test', ...bunFiles]);
-        } else {
-            process.stdout.write(
-                `\nSKIP qc (bun + Postgres): ${bunFiles.length} files need ESO_TEST_DB_URL\n` +
-                `     ${bunFiles.map((file) => file.replace('qc/', '')).join(', ')}\n` +
-                '     These are Bun.SQL tests; running them under node would report phantom failures.\n',
-            );
-        }
-    }
+    // qc tests are node:test. Postgres-backed files use pg and skip themselves
+    // when ESO_TEST_DB_URL is absent, so one runner is enough.
+    run('qc (node)', 'node', ['--test', ...files]);
 }
 
 process.stdout.write('\nverify PASS\n');

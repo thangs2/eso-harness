@@ -1,6 +1,6 @@
 import { quoteSchema, schemaNameFor, CONSUMER_ID_PATTERN } from '../../platform/registry/ddl.js';
 import { fail } from '../../platform/registry/errors.js';
-import type { PlatformStore } from '../../platform/registry/store.js';
+import { PgPlatformStore, type PlatformStore } from '../../platform/registry/store.js';
 import type { ConsumerRecord } from '../../platform/registry/types.js';
 
 /**
@@ -37,9 +37,14 @@ export interface ScopedDb {
     withConsumer<T>(consumerId: string, fn: (session: ScopedSession) => Promise<T>): Promise<T>;
 }
 
+export interface IsolationStore {
+    getConsumer(...args: any[]): any;
+    withSearchPath(...args: any[]): any;
+}
+
 export class IsolationService {
     constructor(
-        private readonly store: PlatformStore,
+        private readonly store: IsolationStore,
         private readonly scoped?: ScopedDb
     ) {}
 
@@ -69,8 +74,11 @@ export class IsolationService {
     }
 }
 
-/** Bun.SQL implementation used by the running server and the qc scenario. */
-export class BunScopedDb implements ScopedDb {
+/**
+ * Transaction-scoped adapter over either pg (PgSqlRunner) or the legacy Bun SQL
+ * driver during the 0A-0.3 strangler.
+ */
+export class PgScopedDb implements ScopedDb {
     constructor(private readonly sql: any) {}
 
     async withConsumer<T>(consumerId: string, fn: (session: ScopedSession) => Promise<T>): Promise<T> {
@@ -79,7 +87,7 @@ export class BunScopedDb implements ScopedDb {
             await tx.unsafe(`SET LOCAL search_path = ${quoteSchema(schema)}, platform, public`);
             return fn({
                 searchPath: schema,
-                tx: null as any,
+                tx: new PgPlatformStore(tx),
                 query: (text: string, params?: unknown[]) => tx.unsafe(text, params ?? []),
             });
         });

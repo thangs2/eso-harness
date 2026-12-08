@@ -1,4 +1,4 @@
-import type { PlatformStore } from '../../registry/store.js';
+import type { PlatformStore, RegistryStore } from '../../registry/store.js';
 import type { Actor, ConsumerEvent, ConsumerStatus } from '../../registry/types.js';
 import { assertConsumerId } from '../../registry/store.js';
 import { fail } from '../../registry/errors.js';
@@ -31,7 +31,7 @@ export interface WriteEventInput {
 }
 
 export class EventWriter {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: RegistryStore) {}
 
     async append(input: WriteEventInput): Promise<ConsumerEvent> {
         const consumerId = assertConsumerId(input.consumerId);

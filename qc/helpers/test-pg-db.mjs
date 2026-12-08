@@ -10,8 +10,8 @@ export async function createTestPgDb(envNames = ['ESO_TEST_DB_URL', 'ESO_GRAPH_D
         throw new Error('TEST_DB_URL_REQUIRED: set ESO_TEST_DB_URL/ESO_GRAPH_DB_URL/ESO_CTX_DB_URL (PostgreSQL only)');
     }
     const schema = `test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const admin = new Bun.SQL(url);
-    await admin.unsafe(`CREATE SCHEMA ${schema}`);
+    const admin = createDbAdapter(url);
+    await admin.exec(`CREATE SCHEMA ${schema}`);
     await admin.close();
 
     const db = createDbAdapter(url, { schema });
@@ -30,8 +30,8 @@ export async function createTestPgDb(envNames = ['ESO_TEST_DB_URL', 'ESO_GRAPH_D
         async cleanup() {
             try { await db.close(); } catch {}
             try {
-                const cleanupAdmin = new Bun.SQL(url);
-                await cleanupAdmin.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+                const cleanupAdmin = createDbAdapter(url);
+                await cleanupAdmin.exec(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
                 await cleanupAdmin.close();
             } catch {}
         },

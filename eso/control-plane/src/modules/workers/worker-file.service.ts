@@ -227,8 +227,13 @@ function parseWorker(text: string, fallbackId: string): WorkerFile | null {
     };
 }
 
+export interface WorkerFileStore {
+    getConsumer(...args: any[]): any;
+    replaceWorkerIndex(...args: any[]): any;
+}
+
 export class WorkerFileService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: WorkerFileStore) {}
 
     private defaultFlow(root: string): { id: string; name: string; version: number; edges: WorkerEdgeFile[] } | null {
         const index = this.readJson(join(harnessDir(root), 'flows', 'index.json'), null as any);

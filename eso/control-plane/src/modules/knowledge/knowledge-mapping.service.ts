@@ -11,8 +11,12 @@ import { fail } from '../../platform/registry/errors.js';
 import { assertConsumerId, type PlatformStore } from '../../platform/registry/store.js';
 import { collectDocuments } from '../../../../knowledge/src/artifact-contract.mjs';
 
+export interface KnowledgeMappingStore {
+    getConsumer(...args: any[]): any;
+}
+
 export class KnowledgeMappingService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: KnowledgeMappingStore) {}
 
     async mapping(consumerId: string) {
         const id = assertConsumerId(consumerId);

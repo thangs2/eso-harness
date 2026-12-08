@@ -47,6 +47,8 @@ export const BRD_ERROR_CODES: ReadonlySet<string> = new Set([
     'AUTH_REQUIRED',
     'AUTH_INVALID',
     'AUTH_NOT_CONFIGURED',
+    'VALIDATION_FAILED',
+    'METHOD_NOT_ALLOWED',
     'INVALID_STATE',
     'MATERIALIZE_FAILED',
     'MATERIAL_FAILED',
@@ -101,7 +103,9 @@ export function toErrorResponse(error: unknown): ErrorResponse {
         return { status: error.status, body };
     }
 
-    const status = Number((error as any)?.status) || 500;
+    // Fastify sets `statusCode` on its own errors (bodyLimit, content-type parser); platform
+    // errors already use `status`. Honouring both keeps 413/415 from collapsing into 500.
+    const status = Number((error as any)?.status ?? (error as any)?.statusCode) || 500;
     const code = typeof (error as any)?.code === 'string' ? (error as any).code : 'INTERNAL_ERROR';
     const message =
         code === 'INTERNAL_ERROR'

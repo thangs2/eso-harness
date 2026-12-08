@@ -4,19 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { TeamObservatoryService } from '../src/modules/observatory/team-observatory.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 async function fixture() {
-    const store = new MemoryPlatformStore();
     const root = mkdtempSync(join(tmpdir(), 'eso-teamobs-'));
     roots.push(root);
-    await store.insertConsumer({
-        id: 'team-consumer', name: 'Team', root, sdlcRoot: 'sdlc', schemaName: 'c_team', status: 'ready', version: 1,
-        storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    });
+    const record = { id: 'team-consumer', name: 'Team', root, sdlcRoot: 'sdlc', schemaName: 'c_team', status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const observations: any[] = [];
+    const store = { getConsumer: async (id: string) => id === record.id ? record : null, insertObservation: async (_id: string, row: any) => { observations.push(row); return { observation: row, created: true }; }, listObservations: async () => observations };
     return { service: new TeamObservatoryService(store), store };
 }
 

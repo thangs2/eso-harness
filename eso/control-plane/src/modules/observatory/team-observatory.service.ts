@@ -42,8 +42,13 @@ function groupTraces(observations: any[]) {
     }));
 }
 
+export interface TeamObservatoryStore {
+    getConsumer(...args: any[]): any;
+    listObservations(...args: any[]): any;
+}
+
 export class TeamObservatoryService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: TeamObservatoryStore) {}
 
     async summary(consumerId: string, limit = 500) {
         const id = assertConsumerId(consumerId);

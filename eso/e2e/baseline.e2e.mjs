@@ -38,7 +38,7 @@ async function startServer() {
         ESO_DB_URL: process.env.ESO_TEST_DB_URL,
     };
     if (!env.ESO_TEST_DB_URL) throw new Error('ESO_TEST_DB_URL must be set (source eso/.env)');
-    const child = spawn('bun', ['src/common/http/server.ts'], {
+    const child = spawn('bun', [process.env.ESO_E2E_ENTRYPOINT || 'src/common/http/server.ts'], {
         cwd: CONTROL_PLANE,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -105,22 +105,12 @@ function rawGet(base, path) {
 }
 
 function cleanupDb() {
-    const code = `
-const sql = new Bun.SQL(process.env.ESO_TEST_DB_URL);
-const id = process.env.CLEAN_ID;
-await sql.unsafe('DELETE FROM platform.consumer_event WHERE consumer_id = $1', [id]);
-await sql.unsafe('DELETE FROM platform.consumer WHERE id = $1', [id]);
-await sql.unsafe('DROP SCHEMA IF EXISTS "c_' + id + '" CASCADE');
-await sql.close();
-`;
     try {
-        execFileSync('bun', ['-e', code], {
-            env: { ...process.env, CLEAN_ID: ID },
+        execFileSync('node', [join(HERE, '..', '..', 'scripts', 'pg-cleanup-consumer.mjs'), ID], {
+            env: { ...process.env },
             stdio: 'ignore',
         });
-    } catch {
-        // Best effort: the E2E result is already known; a leftover row is visible in the DB.
-    }
+    } catch {}
 }
 
 test('SCN-13-1 · AC-13-1 — 404 thống nhất + E2E + smoke · tdd-unit', async ({ base }) => {

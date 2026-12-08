@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 
+import { Inject, Injectable } from '@nestjs/common';
+
 import { PlatformError } from '../../platform/registry/errors.js';
-import type { PlatformStore } from '../../platform/registry/store.js';
+import { HOST_TOKEN_STORE, type HostTokenStore } from './host-token-store.port.js';
 
 /**
  * Scoped host bearer tokens (P2).
@@ -21,8 +23,9 @@ export function hashHostToken(token: string): string {
     return createHash('sha256').update(String(token ?? ''), 'utf8').digest('hex');
 }
 
+@Injectable()
 export class HostTokenService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(@Inject(HOST_TOKEN_STORE) private readonly store: HostTokenStore) {}
 
     /** Issue a host token scoped to host runtime + consumer. Plaintext token is returned once. */
     async issue(hostId: string, runtimeId: string, consumerId: string): Promise<any> {

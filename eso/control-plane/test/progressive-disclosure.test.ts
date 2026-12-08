@@ -5,17 +5,16 @@
  * A single `budgetTokens` shapes every tier; 1 token ≈ 4 chars.
  */
 import assert from 'node:assert/strict';
+import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, test } from 'node:test';
 
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
 import { KnowledgeRetrievalService } from '../src/modules/knowledge/knowledge-retrieval.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
+const qcTest = hasTestDb() ? test : test.skip;
 const servers: any[] = [];
 
 afterEach(async () => {
@@ -30,10 +29,8 @@ function consumerRoot(): string {
     return root;
 }
 
-class StubStore extends MemoryPlatformStore {
-    constructor(private readonly root: string, private readonly docs: any[]) {
-        super();
-    }
+class StubStore {
+    constructor(private readonly root: string, private readonly docs: any[]) {}
 
     async getConsumer(id: string): Promise<any> {
         return {
@@ -212,39 +209,36 @@ describe('P3 progressive disclosure — applies_when and validation', () => {
 });
 
 describe('P3 progressive disclosure — HTTP route', () => {
-    test('existing retrieve/search routes expose tier + budget and map unknown tier to 422', async () => {
+    qcTest('existing retrieve/search routes expose tier + budget and map unknown tier to 422', async () => {
         const root = consumerRoot();
-        for (const doc of documents()) writeFileSync(join(root, doc.path), doc.body ?? '', 'utf8');
-        const store = new StubStore(root, documents());
-        const app = await createPlatformServer({
-            store,
-            auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-        });
-        await app.listen({ port: 0, host: '127.0.0.1' });
-        servers.push(app);
-        const address = app.server.address() as any;
-        const base = `http://127.0.0.1:${address.port}`;
-        const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
-        const call = (path: string, init: any = {}) =>
-            fetch(`${base}${path}`, { ...init, headers: { authorization: auth, 'content-type': 'application/json', ...(init.headers || {}) } });
-
-        const index = await call('/api/v1/consumers/tier-consumer/knowledge/retrieve', {
+        for (const doc of documents()) {
+            const md = `---\nid: ${doc.doc_id}\ntitle: ${doc.title}\ntype: ${doc.type}\nstatus: ${doc.status}\n---\n# ${doc.title}\n\n${doc.body ?? ''}\n`;
+            writeFileSync(join(root, doc.path), md, 'utf8');
+        }
+        const fx = await openPgHttpApp();
+        servers.push({ close: () => fx.close() });
+        const consumer = await fx.ensureConsumer({ prefix: 'p3', root });
+        const idxRes = await fx.call(`/api/v1/consumers/${consumer.id}/knowledge/index`, { method: 'POST', body: '{}' });
+        assert.ok(idxRes.ok);
+        const call = (path: string, init: any = {}) => fx.call(path, init);
+        const index = await call(`/api/v1/consumers/${consumer.id}/knowledge/retrieve`, {
             method: 'POST',
             body: JSON.stringify({ query: 'alpha', tier: 'index' }),
         });
         assert.equal(index.status, 200);
         const indexBody = await index.json();
         assert.equal(indexBody.tier, 'index');
+        assert.ok(indexBody.results.length > 0);
         assert.equal('body' in indexBody.results[0], false);
 
-        const bad = await call('/api/v1/consumers/tier-consumer/knowledge/retrieve', {
+        const bad = await call(`/api/v1/consumers/${consumer.id}/knowledge/retrieve`, {
             method: 'POST',
             body: JSON.stringify({ query: 'alpha', tier: 'everything' }),
         });
         assert.equal(bad.status, 422);
         assert.equal((await bad.json()).code, 'INVALID_STATE');
 
-        const search = await call('/api/v1/consumers/tier-consumer/knowledge/search?q=alpha&tier=summary&budgetTokens=10');
+        const search = await call(`/api/v1/consumers/${consumer.id}/knowledge/search?q=alpha&tier=summary&budgetTokens=10`);
         assert.equal(search.status, 200);
         const searchBody = await search.json();
         assert.equal(searchBody.tier, 'summary');

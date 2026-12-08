@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { fail } from '../../../platform/registry/errors.js';
 import { RegistryService } from '../../../platform/registry/service.js';
-import { assertConsumerId, type PlatformStore } from '../../../platform/registry/store.js';
+import { assertConsumerId, type PlatformStore, type RegistryStore } from '../../../platform/registry/store.js';
 import type { Actor, ConsumerRecord } from '../../../platform/registry/types.js';
 
 /**
@@ -187,7 +187,7 @@ export function materializeGeneratedProfile(root: string, profile: GeneratedProf
 export class RegistrationService {
     constructor(
         private readonly registry: RegistryService,
-        private readonly store: PlatformStore
+        private readonly store: RegistryStore
     ) {}
 
     async register(input: RegisterConsumerInput): Promise<ConsumerRecord> {

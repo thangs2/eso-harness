@@ -21,11 +21,12 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createTestRunner } from './helpers/pg-test-db.js';
 
 import { AuthService } from '../src/common/auth/auth.js';
-import { BunScopedDb } from '../src/common/db/isolation.js';
+import { PgScopedDb } from '../src/common/db/isolation.js';
 import { createPlatformServer } from '../src/common/http/server.js';
-import { BunSqlPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
+import { PgPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
 
 const qcTest = process.env.ESO_TEST_DB_URL ? test : test.skip;
 const operator: Actor = { kind: 'operator', label: 'operator@test' };
@@ -38,13 +39,12 @@ function dbUrl(): string {
 
 describe('G-35-a — sufficiency accepts a scoped host token', () => {
     qcTest('host asks about its own consumer → 200, and the judgement is recorded as host', async () => {
-        const BunRuntime = (globalThis as any).Bun;
-        const sql = new BunRuntime.SQL(dbUrl());
+        const sql = createTestRunner(dbUrl());
         const consumerA = 'g35a-own';
         const consumerB = 'g35a-other';
         const servers: any[] = [];
         try {
-            const store = new BunSqlPlatformStore(sql);
+            const store = new PgPlatformStore(sql);
             const registry = new RegistryService(store);
             await registry.initialize();
             for (const id of [consumerA, consumerB]) {
@@ -60,7 +60,7 @@ describe('G-35-a — sufficiency accepts a scoped host token', () => {
             const app = await createPlatformServer({
                 store,
                 auth: new AuthService({ user: 'operator', password: 'secret', token: 'operator-token' }),
-                scoped: new BunScopedDb(sql),
+                scoped: new PgScopedDb(sql),
             });
             await app.listen({ port: 0, host: '127.0.0.1' });
             servers.push(app);

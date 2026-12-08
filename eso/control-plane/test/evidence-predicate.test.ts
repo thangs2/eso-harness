@@ -4,13 +4,14 @@
  * Run: `cd eso/control-plane && bun test test/evidence-predicate.test.ts`
  */
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
-import { MemoryPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
+import {  RegistryService, type Actor } from '../src/platform/registry/index.js';
 import { EvidencePredicateService } from '../src/modules/judgment/evidence-predicate.service.js';
 import { ObservationService } from '../src/modules/observations/observation.service.js';
 import { VerdictService } from '../src/modules/verdict/verdict.service.js';
@@ -21,8 +22,8 @@ function sha256(content: string): string {
     return createHash('sha256').update(content).digest('hex');
 }
 
-async function setupConsumer(consumerId: string, root: string): Promise<MemoryPlatformStore> {
-    const store = new MemoryPlatformStore();
+async function setupConsumer(consumerId: string, root: string): Promise<InMemoryVerdictObsRepo> {
+    const store = new InMemoryVerdictObsRepo();
     const registry = new RegistryService(store);
     await registry.initialize();
     await registry.createConsumer({ id: consumerId, name: consumerId, root, actor });

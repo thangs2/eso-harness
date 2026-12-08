@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,13 +15,12 @@ import { join } from 'node:path';
 import { RequestService } from '../src/modules/requests/request.service.js';
 import { ReceiptService } from '../src/modules/receipt/receipt.service.js';
 import { VerdictService } from '../src/modules/verdict/verdict.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 async function fixture(id: string) {
-    const store = new MemoryPlatformStore();
+    const store = new InMemoryVerdictObsRepo();
     const root = mkdtempSync(join(tmpdir(), 'eso-summary-jev-'));
     roots.push(root);
     mkdirSync(join(root, '.harness'), { recursive: true });
@@ -36,7 +36,7 @@ async function fixture(id: string) {
     return { store, service };
 }
 
-async function seed(store: MemoryPlatformStore, id: string, traceId: string, jev?: Record<string, unknown>) {
+async function seed(store: InMemoryVerdictObsRepo, id: string, traceId: string, jev?: Record<string, unknown>) {
     const base = { traceId, hostId: 'agy', runtimeKey: 'agy:agy', workerId: 'worker-build' };
     await store.insertObservation(id, {
         observationId: `${traceId}-prompt`, ...base, event: 'prompt.submitted', outcome: 'SUBMITTED',

@@ -105,8 +105,13 @@ function jevConfig(root: string): any {
     }
 }
 
+export interface JevStore {
+    getConsumer(...args: any[]): any;
+    appendEvent(...args: any[]): any;
+}
+
 export class JevService {
-    constructor(private readonly store: PlatformStore) {}
+    constructor(private readonly store: JevStore) {}
 
     async decide(consumerId: string, input: any, actor: Actor = { kind: 'operator', label: 'jev' }): Promise<JevDecision> {
         const id = assertConsumerId(consumerId);

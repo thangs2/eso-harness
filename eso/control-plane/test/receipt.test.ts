@@ -4,10 +4,11 @@
  * Run: `cd eso/control-plane && bun test test/receipt.test.ts`
  */
 import assert from 'node:assert/strict';
+import { InMemoryVerdictObsRepo } from './helpers/in-memory-verdict-obs.repo.js';
 import { randomUUID } from 'node:crypto';
 import { describe, test } from 'node:test';
 
-import { MemoryPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
+import {  RegistryService, type Actor } from '../src/platform/registry/index.js';
 import { RECEIPT_SPEC_VERSION, REQUEST_SPEC_REF } from '../src/platform/registry/types.js';
 import {
     GENESIS_HASH,
@@ -62,15 +63,15 @@ function turn(): Obs[] {
     ];
 }
 
-async function setup(consumerId: string): Promise<MemoryPlatformStore> {
-    const store = new MemoryPlatformStore();
+async function setup(consumerId: string): Promise<InMemoryVerdictObsRepo> {
+    const store = new InMemoryVerdictObsRepo();
     const registry = new RegistryService(store);
     await registry.initialize();
     await registry.createConsumer({ id: consumerId, name: consumerId, root: `/tmp/eso-${consumerId}`, actor });
     return store;
 }
 
-async function observe(store: MemoryPlatformStore, consumerId: string, traceId: string, items: Obs[]): Promise<void> {
+async function observe(store: InMemoryVerdictObsRepo, consumerId: string, traceId: string, items: Obs[]): Promise<void> {
     for (const [index, item] of items.entries()) {
         await store.insertObservation(consumerId, {
             observationId: `${traceId}-obs-${index}`,
@@ -87,8 +88,8 @@ async function observe(store: MemoryPlatformStore, consumerId: string, traceId: 
     }
 }
 
-function tamper(store: MemoryPlatformStore, receiptId: string): void {
-    const row = (store as any).receipts.get(receiptId);
+function tamper(store: InMemoryVerdictObsRepo, receiptId: string): void {
+    const row = store.receipts.get(receiptId);
     assert.ok(row, 'receipt must be stored before it can be tampered with');
     row.payload.verdict.basis = 'tampered: no rule was cited';
 }
@@ -124,7 +125,7 @@ describe('P4 — receipt issue', () => {
         assert.equal(again.receiptId, first.receiptId);
         assert.equal(again.hash, first.hash);
         assert.equal(again.createdAt, first.createdAt);
-        assert.equal((store as any).receipts.size, 1);
+        assert.equal(store.receipts.size, 1);
         assert.equal((await store.getReceiptByTrace(consumerId, 'trace-idem'))?.receiptId, first.receiptId);
     });
 
@@ -247,7 +248,7 @@ describe('P4 — receipt verify', () => {
         const receipt = await service.issue(consumerId, 'trace-legacy-spec');
 
         // Simulate a row written before the field existed: drop the key and re-seal the old bytes.
-        const row = (store as any).receipts.get(receipt.receiptId);
+        const row = store.receipts.get(receipt.receiptId);
         delete row.payload.specRef;
         row.hash = hashPayload(row.payload);
 
@@ -281,7 +282,7 @@ describe('P4 — receipt verify', () => {
             const service = new ReceiptService(store);
             const receipt = await service.issue(consumerId, 'trace-hmac');
 
-            (store as any).receipts.get(receipt.receiptId).hash = 'f'.repeat(64);
+            store.receipts.get(receipt.receiptId).hash = 'f'.repeat(64);
 
             const result = await service.verify(consumerId, receipt.receiptId);
             assert.equal(result.hashMatches, false);
@@ -359,7 +360,7 @@ describe('P4 — receipt verify', () => {
         const receipt = await service.issue(consumerId, 'trace-v1-legacy');
 
         // Simulate a v1 receipt sealed before S5 added sources[] and bumped specVersion to 2.
-        const row = (store as any).receipts.get(receipt.receiptId);
+        const row = store.receipts.get(receipt.receiptId);
         row.specVersion = 1;
         row.payload.specVersion = 1;
         delete row.payload.sources;

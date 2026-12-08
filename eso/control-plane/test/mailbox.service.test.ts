@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 
 import { MailboxService } from '../src/modules/mailbox/mailbox.service.js';
-import { MemoryPlatformStore } from '../src/platform/registry/store.js';
 import { PlatformError } from '../src/platform/registry/errors.js';
 
 /**
  * `P2.1`–`P2.2` — passive mailbox contract.
  *
- * These tests run against `MemoryPlatformStore`. The Postgres store is exercised by the
+ * These tests run against `an inline fake store`. The Postgres store is exercised by the
  * database-gated suites; when no database is available those are skipped, so a green run here does
  * NOT prove the SQL. That debt is recorded as `P2.1-sql-verify`.
  */
@@ -25,14 +24,36 @@ const actorFor = (runtimeKey: string) => {
 const envelope = (dispatchId: number) => ({ envelope: { dispatchId }, signature: 'a'.repeat(64) });
 
 async function makeService(): Promise<MailboxService> {
-    const store = new MemoryPlatformStore();
-    // `MemoryPlatformStore` creates consumers through the port's `insertConsumer`, not through
-    // `RegistryService.createConsumer`. `as any` here previously hid a missing method from `tsc`.
-    await store.insertConsumer({
-        id: CONSUMER, name: 'Mailbox', root: '/tmp/eso-mailbox', sdlcRoot: 'sdlc', schemaName: 'c_mailbox',
-        status: 'ready', version: 1, storageMode: 'schema', materializedHash: null,
-        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-    });
+    const record: any = { id: CONSUMER, name: 'Mailbox', root: '/tmp/eso-mailbox', sdlcRoot: 'sdlc', schemaName: 'c_mailbox', status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    const rowsByConsumer = new Map<string, any[]>();
+    const clone = (value: any) => structuredClone(value);
+    const store: any = {
+        getConsumer: async (id: string) => id === CONSUMER ? record : null,
+        insertMailboxMessage: async (consumerId: string, message: any) => {
+            const rows = rowsByConsumer.get(consumerId) ?? [];
+            const existing = rows.find((row) => row.from_runtime_key === message.fromRuntimeKey && row.trace_id === message.traceId && String(row.dispatch_id) === String(message.dispatchId) && row.kind === message.kind);
+            if (existing) return { message: clone(existing), created: false };
+            const row = { msg_id: message.msgId, consumer_id: consumerId, from_runtime_key: message.fromRuntimeKey, to_runtime_key: message.toRuntimeKey, trace_id: message.traceId, dispatch_id: message.dispatchId, kind: message.kind, signed_envelope: clone(message.signedEnvelope ?? {}), status: 'pending', created_at: new Date().toISOString(), acked_at: null, ttl_at: message.ttlAt };
+            rows.push(row); rowsByConsumer.set(consumerId, rows);
+            return { message: clone(row), created: true };
+        },
+        listMailboxMessages: async (consumerId: string, toRuntimeKey: string, options: any = {}) => {
+            const cap = Math.max(1, Math.min(Number(options.limit) || 100, 500));
+            const status = options.status === undefined ? null : String(options.status);
+            const now = Date.now();
+            return (rowsByConsumer.get(consumerId) ?? [])
+                .filter((row) => row.to_runtime_key === toRuntimeKey)
+                .filter((row) => Date.parse(String(row.ttl_at)) > now)
+                .filter((row) => status === null || row.status === status)
+                .slice().sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.msg_id).localeCompare(String(b.msg_id))).slice(0, cap).map(clone);
+        },
+        ackMailboxMessage: async (consumerId: string, toRuntimeKey: string, msgId: string) => {
+            const row = (rowsByConsumer.get(consumerId) ?? []).find((item) => item.msg_id === msgId && item.to_runtime_key === toRuntimeKey);
+            if (!row || row.status !== 'pending') return null;
+            row.status = 'acked'; row.acked_at = new Date().toISOString();
+            return clone(row);
+        },
+    };
     return new MailboxService(store);
 }
 
