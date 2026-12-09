@@ -13,7 +13,7 @@ const REQ = readFileSync(new URL('../eso/control-plane/src/modules/requests/requ
 test('§0.3 documents the 8 interaction rules the operator asked about', () => {
   for (const needle of [
     'Default consumer', 'Live pulse — Play', 'Grid `Stream`', 'Group by conversation',
-    'IDE selection color', 'Graph `Workers` / `3D offices`', 'Collapse / expand', 'Source types',
+    'IDE selection color', 'Graph `Workers` / `Office 2.5D`', 'Collapse / expand', 'Source types',
   ]) assert.ok(DOC.includes(needle), `doc thiếu: ${needle}`);
 });
 

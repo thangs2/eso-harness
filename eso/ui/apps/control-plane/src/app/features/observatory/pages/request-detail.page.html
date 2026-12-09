@@ -7,7 +7,6 @@
         <nav class="detail-nav">
             <div class="crumb"><a routerLink="/observatory" [queryParams]="{ consumer: consumerId() }">← Requests</a><span class="crumb-sep">/</span><code>{{ shortId(detail.request.id) }}</code></div>
             <div class="detail-actions">
-                <a class="pill" routerLink="/office" [queryParams]="{ consumer: consumerId() }">Office 3D</a>
                 <a class="pill" routerLink="/observatory" [queryParams]="{ consumer: consumerId() }">Observatory</a>
             </div>
         </nav>

@@ -62,7 +62,6 @@ export class ShellComponent {
         return path === '/observatory' || path.startsWith('/observatory/') || path.startsWith('/work-overview');
     });
     readonly onGraph = computed(() => this.url().startsWith('/event-graph'));
-    readonly onOffice = computed(() => this.url().startsWith('/office'));
     readonly onRequests = computed(() => this.url().startsWith('/observatory/requests'));
     readonly activeConsumer = computed(() => this.consumers().find((item) => item.id === this.consumerId()) ?? null);
     readonly paletteOpen = signal(false);
@@ -72,7 +71,6 @@ export class ShellComponent {
         const pages = [
             { label: 'Consumers', path: '/consumers', group: 'Operate' },
             { label: 'Observatory', path: '/observatory', group: 'Operate' },
-            { label: 'Office 3D', path: '/office', group: 'Operate' },
             { label: 'Hosts', path: '/hosts', group: 'System' },
             { label: 'Registry', path: '/plugins', group: 'System' },
         ];
@@ -86,7 +84,6 @@ export class ShellComponent {
                 { label: 'Providers', path: `/consumers/${id}/plugins`, group: 'Consumer' },
                 { label: 'Architecture', path: `/consumers/${id}/architecture`, group: 'Consumer' },
                 { label: 'Learning', path: `/consumers/${id}/learning`, group: 'Consumer' },
-                { label: 'Office 3D', path: `/office?consumer=${id}`, group: 'Consumer' },
             ]
             : [];
         const consumers = this.consumers().map((item) => ({ label: `Consumer · ${item.name || item.id}`, path: `/consumers/${item.id}`, group: 'Consumers' }));

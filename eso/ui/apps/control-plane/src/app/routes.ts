@@ -37,8 +37,10 @@ export const APP_ROUTES: Routes = [
         redirectTo: 'observatory/requests/:requestId',
     },
     {
+        // legacy bookmarks: /office was the Three.js office page, now the Observatory owns the 2.5D view.
         path: 'office',
-        loadChildren: () => import('./features/observatory/office.routes.js').then((m) => m.OFFICE_ROUTES),
+        redirectTo: 'observatory',
+        pathMatch: 'full',
     },
     {
         path: 'event-graph',

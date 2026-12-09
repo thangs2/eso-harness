@@ -6,7 +6,6 @@
             <p class="subtitle">Live surface for a consumer: worker graph, traces, requests, and failures. Select a node or trace to drill in.</p>
         </div>
         <div class="header-actions">
-            <a mat-stroked-button [routerLink]="['/office']" [queryParams]="{ consumer: consumerId() }">3D graph</a>
             <button mat-stroked-button type="button" [disabled]="loading()" (click)="load()">{{ loading() ? 'Refreshing…' : 'Refresh' }}</button>
         </div>
     </header>
@@ -65,10 +64,10 @@
     <section class="top-grid">
         <article class="panel graph-panel">
             <header class="panel-head">
-                <div><p class="eyebrow">Worker graph</p><h2>{{ flow()?.name || 'No published flow' }}</h2><p class="panel-sub">{{ graphView() === 'workers' ? 'Flow · processing path from the Seven-Star Formation' : 'Office floor · Lead brain at the center' }}</p></div>
+                <div><p class="eyebrow">Worker graph</p><h2>{{ flow()?.name || 'No published flow' }}</h2><p class="panel-sub">{{ graphView() === 'workers' ? 'Flow · processing path from the Seven-Star Formation' : 'Office 2.5D · Lead brain at the center' }}</p></div>
                 <div class="view-actions"><div class="view-switch" role="group" aria-label="Worker graph view mode">
                     <button type="button" [class.active]="graphView() === 'workers'" (click)="graphView.set('workers')">Workers</button>
-                    <button type="button" [class.active]="graphView() === 'offices'" (click)="graphView.set('offices')">3D offices</button>
+                    <button type="button" [class.active]="graphView() === 'offices'" (click)="graphView.set('offices')">Office 2.5D</button>
                 </div></div>
             </header>
             @if (!flow() || graph().nodes.length === 0) {

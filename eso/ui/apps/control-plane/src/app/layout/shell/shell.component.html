@@ -48,7 +48,6 @@
                     <p class="side-group">Operate</p>
                     <a routerLink="/consumers" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" class="side-link">Consumers</a>
                     <a routerLink="/observatory" class="side-link" [class.active]="onObservatory()">Observatory</a>
-                    <a routerLink="/office" class="side-link" [class.active]="onOffice()">Office 3D</a>
 
                     @if (consumerId(); as id) {
                         <p class="side-group side-group-consumer">Consumer <span>{{ id }}</span></p>
@@ -64,7 +63,6 @@
                         <a [routerLink]="['/consumers', id, 'plugins']" routerLinkActive="active" class="side-link">Providers</a>
                         <a [routerLink]="['/consumers', id, 'architecture']" routerLinkActive="active" class="side-link">Architecture</a>
                         <a [routerLink]="['/consumers', id, 'learning']" routerLinkActive="active" class="side-link">Learning</a>
-                        <a [routerLink]="['/office']" [queryParams]="{ consumer: id }" class="side-link" [class.active]="onOffice()">Office 3D</a>
                     }
 
                     <p class="side-group">System</p>
