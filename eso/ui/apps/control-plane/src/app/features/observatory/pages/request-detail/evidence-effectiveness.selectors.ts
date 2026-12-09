@@ -130,6 +130,8 @@ export interface EvidenceEffectivenessView {
 export interface EvidenceFetchFailures {
     receiptFailed?: boolean;
     kbFailed?: boolean;
+    /** The server answered 422 because the consumer has no knowledge template — not a transport failure. */
+    kbTemplateMissing?: boolean;
 }
 
 export interface BuildEvidenceEffectivenessParams {
@@ -209,6 +211,17 @@ export function extractTraceVerifiedSources(detail: RequestDetailWithVerdict | n
     return out;
 }
 
+
+/** The server answers 422 when the consumer has no .harness/knowledge-template.json. */
+export function isKnowledgeTemplateMissingError(error: unknown): boolean {
+    const e = error as { status?: number; code?: string; detail?: string; message?: string } | null | undefined;
+    if (e?.status !== 422) return false;
+    const detail = `${e?.code ?? ''} ${e?.detail ?? e?.message ?? ''}`;
+    return e?.code === 'INVALID_TASK'
+        || e?.code === 'INVALID_STATE'
+        || /template not found|knowledge-template\.json/i.test(detail);
+}
+
 /** BR-18: Deterministically enumerate every missing or unverified evidence dimension. */
 export function collectExplicitUnknowns(
     detail: RequestDetailWithVerdict,
@@ -254,7 +267,14 @@ export function collectExplicitUnknowns(
         });
     }
 
-    if (fetchFailures.kbFailed && !kbSufficiency) {
+    if (fetchFailures.kbTemplateMissing && !kbSufficiency) {
+        unknowns.push({
+            id: 'kb-template-missing',
+            area: 'knowledge',
+            label: 'Knowledge template not declared',
+            detail: 'Knowledge sufficiency cannot be evaluated because .harness/knowledge-template.json is not declared for this consumer.',
+        });
+    } else if (fetchFailures.kbFailed && !kbSufficiency) {
         unknowns.push({
             id: 'kb-sufficiency-unavailable',
             area: 'knowledge',
@@ -306,7 +326,7 @@ export function collectExplicitUnknowns(
         });
     }
 
-    if (!kbSufficiency && !fetchFailures.kbFailed) {
+    if (!kbSufficiency && !fetchFailures.kbFailed && !fetchFailures.kbTemplateMissing) {
         // Quiet absence: the snapshot was not loaded, but the request did not fail either. When the call
         // actually failed, the `kb-sufficiency-unavailable` item above is the precise report — never both.
         unknowns.push({

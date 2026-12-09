@@ -8,17 +8,9 @@
  */
 import '@angular/compiler';
 
-// Legacy exports for compatibility (built from `src/`, hence the `dist/src/…` prefix).
-export { S1WorkOverviewComponent } from '../dist/src/app/modules/s1-work-overview/s1-work-overview.component.js';
-export { S1WorkOverviewClient } from '../dist/src/app/modules/s1-work-overview/s1-work-overview.service.js';
 
 // Angular 22 Standard Architecture (D-72 / SKILL.md)
 export * from '../dist/apps/control-plane/src/app/core/index.js';
 export * from '../dist/apps/control-plane/src/app/shared/index.js';
 export * from '../dist/apps/control-plane/src/app/layout/index.js';
-export * from '../dist/apps/control-plane/src/app/features/work-overview/index.js';
-export * from '../dist/apps/control-plane/src/app/features/diagnosis/index.js';
-export * from '../dist/apps/control-plane/src/app/features/declaration/index.js';
-export * from '../dist/apps/control-plane/src/app/features/risk/index.js';
-export * from '../dist/apps/control-plane/src/app/features/audit/index.js';
 export * from '../dist/libs/api-client/index.js';

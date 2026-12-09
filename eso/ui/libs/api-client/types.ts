@@ -3,21 +3,6 @@
  * NEVER hand-write DTOs in feature code.
  */
 
-export interface WorkOverviewTurnDto {
-    turn_id: string;
-    work: string;
-    level: 'sufficient' | 'partial' | 'missing' | 'none';
-    missing_count: number;
-    distinct_styling: string;
-    timestamp?: string;
-}
-
-export interface WorkOverviewResponse {
-    project: string;
-    total: number;
-    items: WorkOverviewTurnDto[];
-}
-
 export interface ConfigPreviewDto {
     config: Record<string, unknown>;
     hash: string;

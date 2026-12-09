@@ -15,7 +15,7 @@ import { RulesPanelComponent } from './request-detail/components/rules-panel.com
 import { TelemetryPanelComponent } from './request-detail/components/telemetry-panel.component.js';
 import { VerdictPanelComponent } from './request-detail/components/verdict-panel.component.js';
 import { WaterfallPanelComponent } from './request-detail/components/waterfall-panel.component.js';
-import { buildEvidenceEffectivenessView, type EvidenceEffectivenessView, type EvidenceFetchFailures } from './request-detail/evidence-effectiveness.selectors.js';
+import { buildEvidenceEffectivenessView, isKnowledgeTemplateMissingError, type EvidenceEffectivenessView, type EvidenceFetchFailures } from './request-detail/evidence-effectiveness.selectors.js';
 import {
     TAB_GLYPH,
     shortIdOf,
@@ -230,7 +230,11 @@ export class RequestDetailPage implements OnInit {
             const [detailRes, receiptRes, kbRes] = await Promise.all([
                 this.api.getRequestDetail(this.consumerId(), this.requestId()),
                 this.api.getRequestReceipt(this.consumerId(), this.requestId()).catch(() => { failures.receiptFailed = true; return null; }),
-                this.api.getConsumerKnowledgeSufficiency(this.consumerId()).catch(() => { failures.kbFailed = true; return null; }),
+                this.api.getConsumerKnowledgeSufficiency(this.consumerId()).catch((error: unknown) => {
+                    if (isKnowledgeTemplateMissingError(error)) failures.kbTemplateMissing = true;
+                    else failures.kbFailed = true;
+                    return null;
+                }),
             ]);
             loaded = detailRes;
             if (seq !== this.loadSeq) return;

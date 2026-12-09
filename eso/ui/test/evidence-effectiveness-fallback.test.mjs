@@ -15,6 +15,7 @@ import test from 'node:test';
 import {
     buildEvidenceEffectivenessView,
     collectExplicitUnknowns,
+    isKnowledgeTemplateMissingError,
 } from '../apps/control-plane/src/app/features/observatory/pages/request-detail/evidence-effectiveness.selectors.ts';
 
 const VERIFIED_SOURCES = [
@@ -110,4 +111,20 @@ test('#2 a quiet absence (no call attempted / field absent) is NOT reported as a
 test('#2 a failed receipt call is disclosed, not silently swallowed', () => {
     const unknowns = collectExplicitUnknowns(makeDetail(), null, null, null, { receiptFailed: true });
     assert.ok(unknowns.some((u) => u.id === 'receipt-fetch-failed'), 'receipt failure must be named');
+});
+
+test('#2 a 422 missing knowledge template is named separately from a failed request', () => {
+    const unknowns = collectExplicitUnknowns(makeDetail(), null, null, null, { kbTemplateMissing: true });
+    assert.ok(unknowns.some((u) => u.id === 'kb-template-missing'), 'template absence must be explicit');
+    assert.ok(!unknowns.some((u) => u.id === 'kb-sufficiency-unavailable'), 'template absence is not a transport failure');
+    const ok = collectExplicitUnknowns(makeDetail(), null, null, null, { kbFailed: true });
+    assert.ok(ok.some((u) => u.id === 'kb-sufficiency-unavailable'));
+    assert.ok(!ok.some((u) => u.id === 'kb-template-missing'));
+});
+
+test('#2 422 INVALID_TASK is recognised as a missing template, not a transport failure', () => {
+    assert.equal(isKnowledgeTemplateMissingError({ status: 422, code: 'INVALID_TASK', message: 'Invalid task' }), true);
+    assert.equal(isKnowledgeTemplateMissingError({ status: 422, code: 'INVALID_STATE', message: 'template not found' }), true);
+    assert.equal(isKnowledgeTemplateMissingError({ status: 500, code: 'INVALID_TASK' }), false);
+    assert.equal(isKnowledgeTemplateMissingError({ status: 422, code: 'OTHER', message: 'nope' }), false);
 });

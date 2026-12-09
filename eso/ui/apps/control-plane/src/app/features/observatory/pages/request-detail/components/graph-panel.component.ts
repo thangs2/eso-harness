@@ -241,7 +241,7 @@ export class GraphPanelComponent implements OnDestroy {
                 autoResize: true,
                 autoFit: 'view',
                 animation: false,
-                padding: [24, 24, 24, 24],
+                padding: [40, 40, 40, 40],
                 data: g6Data,
                 combo: {
                     type: 'rect',

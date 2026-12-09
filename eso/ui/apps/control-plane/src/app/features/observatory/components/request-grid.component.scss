@@ -256,6 +256,8 @@
 
     &.grouped {
         table-layout: fixed;
+        width: max-content;
+        min-width: 82rem;
 
         th:nth-child(1) { width: 4.5rem; }
         th:nth-child(2) { width: 4.5rem; }

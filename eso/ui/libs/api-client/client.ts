@@ -1,5 +1,4 @@
 import type {
-    WorkOverviewResponse,
     ConfigPreviewDto,
     ProblemDetailsDto,
     ConsumerProfile,
@@ -107,40 +106,6 @@ export class ControlPlaneApiClient {
             headers['Authorization'] = /^(Basic|Bearer)\s/i.test(token) ? token : `Bearer ${token}`;
         }
         return headers;
-    }
-
-    async getWorkOverview(project: string = 'default'): Promise<WorkOverviewResponse> {
-        const url = `${this.baseUrl}/api/v1/work-overview?project=${encodeURIComponent(project)}`;
-        const res = await this.fetchImpl(url, {
-            method: 'GET',
-            headers: this.getHeaders(),
-        });
-
-        if (!res.ok) {
-            let errorDetail: ProblemDetailsDto;
-            try {
-                errorDetail = await res.json() as ProblemDetailsDto;
-            } catch {
-                errorDetail = {
-                    title: 'HTTP Error',
-                    status: res.status,
-                    detail: res.statusText,
-                };
-            }
-            throw errorDetail;
-        }
-
-        return await res.json() as WorkOverviewResponse;
-    }
-
-    async getWorkOverviewHtml(project: string = 'default'): Promise<{ html: string; status: number }> {
-        const url = `${this.baseUrl}/work-overview?project=${encodeURIComponent(project)}`;
-        const res = await this.fetchImpl(url, {
-            method: 'GET',
-            headers: this.getHeaders(),
-        });
-        const html = await res.text();
-        return { html, status: res.status };
     }
 
     async previewConfig(consumerId: string): Promise<ConfigPreviewDto> {
