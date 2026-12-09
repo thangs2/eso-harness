@@ -3,6 +3,7 @@ import type {
     ProblemDetailsDto,
     ConsumerProfile,
     ConsumerListResponse,
+    ConsumerSummary,
     ConsumerPlan,
     SetupConsumerPayload,
     ProvisionConsumerOptions,
@@ -144,6 +145,44 @@ export class ControlPlaneApiClient {
         if (!res.ok) throw await this.problem(res);
         const data = await res.json();
         return (Array.isArray(data) ? { items: data } : data) as ConsumerListResponse;
+    }
+
+
+    async listDeletedConsumers(): Promise<ConsumerListResponse> {
+        const res = await this.fetchImpl(`${this.baseUrl}/api/v1/consumers?include_deleted=true&status=deleted`, { headers: this.getHeaders() });
+        if (!res.ok) throw await this.problem(res);
+        const data = await res.json();
+        return (Array.isArray(data) ? { items: data } : data) as ConsumerListResponse;
+    }
+
+    async retireConsumer(id: string): Promise<ConsumerSummary> {
+        return this.lifecycleConsumer(id, 'retire');
+    }
+
+    async reactivateConsumer(id: string): Promise<ConsumerSummary> {
+        return this.lifecycleConsumer(id, 'reactivate');
+    }
+
+    async deleteConsumer(id: string): Promise<ConsumerSummary> {
+        return this.lifecycleConsumer(id, 'delete');
+    }
+
+    async restoreConsumer(id: string): Promise<ConsumerSummary> {
+        return this.lifecycleConsumer(id, 'restore');
+    }
+
+    async purgeConsumer(id: string, confirmId: string): Promise<ConsumerSummary> {
+        return this.lifecycleConsumer(id, 'purge', { confirm_id: confirmId });
+    }
+
+    private async lifecycleConsumer(id: string, action: 'retire' | 'reactivate' | 'delete' | 'restore' | 'purge', body?: unknown): Promise<ConsumerSummary> {
+        const res = await this.fetchImpl(`${this.baseUrl}/api/v1/consumers/${encodeURIComponent(id)}/${action}`, {
+            method: 'POST',
+            headers: { ...this.getHeaders(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        if (!res.ok) throw await this.problem(res);
+        return (await res.json()) as ConsumerSummary;
     }
 
     async getConsumer(project: string): Promise<ConsumerProfile> {

@@ -72,3 +72,13 @@
 .recon-banner-btn:hover {
     background: #0284c7;
 }
+
+.danger-zone {
+    margin-top: var(--space-3);
+    border-color: var(--danger-ink, #f87171);
+}
+.danger-actions {
+    display: flex;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}

@@ -79,6 +79,15 @@
             }
         </section>
     </div>
+    <section class="panel danger-zone">
+        <h2>Lifecycle</h2>
+        <p class="muted">Retire keeps the schema and data. Delete is a soft delete; data remains until Purge from the consumers list.</p>
+        @if (actionError(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
+        <div class="danger-actions">
+            <button mat-stroked-button type="button" [disabled]="busy()" (click)="retire()">Retire</button>
+            <button mat-stroked-button color="warn" type="button" [disabled]="busy()" (click)="softDelete()">Delete (soft)</button>
+        </div>
+    </section>
 } @else if (error(); as message) {
     <p class="form-error" role="alert">@if (errorCode()) { <strong>{{ errorCode() }}</strong> — }{{ message }}</p>
 } @else {

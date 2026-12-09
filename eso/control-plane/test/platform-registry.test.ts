@@ -137,6 +137,7 @@ describe('L1.1 — platform registry', () => {
         const store = new PgPlatformStore(sql);
         const service = new RegistryService(store);
         const id = `l11-${Date.now().toString(36)}`;
+        let failId: string | null = null;
 
         try {
             await service.initialize();
@@ -164,7 +165,7 @@ describe('L1.1 — platform registry', () => {
             assert.equal(events[0].eventType, 'created');
 
             // Failure after CREATE SCHEMA rolls the whole transaction back.
-            const failId = `${id}-rb`;
+            failId = `${id}-rb`;
             await sql.unsafe(`CREATE SCHEMA "c_${failId}"`);
             await assert.rejects(
                 service.createConsumer({ id: failId, name: 'Rollback', root, actor }),
@@ -173,8 +174,8 @@ describe('L1.1 — platform registry', () => {
             assert.equal((await store.getConsumer(failId)), null);
             assert.equal((await store.listEvents(failId)).length, 0);
         } finally {
+            if (failId) await cleanup(sql, failId);
             await cleanup(sql, id);
-            await sql.unsafe(`DROP SCHEMA IF EXISTS "c_${id}-rb" CASCADE`);
             await sql.close();
         }
     });

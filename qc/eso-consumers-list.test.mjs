@@ -89,3 +89,14 @@ test('SCN-15-3 · AC-15-3 — server lỗi ⇒ UI hiện mã + message, không t
         assert.match(FRD, new RegExp(code), `FRD thiếu ${code}`);
     }
 });
+
+test('F-04 · lifecycle actions + purge typed-id guard tồn tại trên /consumers', () => {
+    assert.match(PAGE, /listDeleted\(\)/);
+    assert.match(PAGE, /confirmAndAct/);
+    assert.match(PAGE, /openPurge/);
+    assert.match(PAGE, /purgeConfirmed/);
+    assert.match(PAGE, /PURGE_CONFIRM_MISMATCH/);
+    assert.match(SERVICE, /retire\(/);
+    assert.match(SERVICE, /purge\(/);
+    assert.match(CLIENT, /include_deleted=true&status=deleted/);
+});

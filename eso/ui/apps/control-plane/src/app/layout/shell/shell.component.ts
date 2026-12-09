@@ -101,6 +101,7 @@ export class ShellComponent {
     constructor() {
         effect(() => {
             if (this.auth.isAuthenticated()) {
+                this.profiles.consumersVersion();
                 this.loadConsumers();
             }
         });

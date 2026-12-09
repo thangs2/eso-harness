@@ -10,13 +10,14 @@
 <div class="filters">
     <mat-form-field appearance="outline" subscriptSizing="dynamic" density="-4" class="status-filter">
         <mat-label>Status</mat-label>
-        <mat-select [value]="statusFilter()" (selectionChange)="statusFilter.set($event.value)" aria-label="Filter by status">
+        <mat-select [value]="statusFilter()" (selectionChange)="onFilterChange($event.value)" aria-label="Filter by status">
             <mat-option value="all">All</mat-option>
             <mat-option value="ready">Ready</mat-option>
             <mat-option value="retired">Retired</mat-option>
+            <mat-option value="deleted">Deleted</mat-option>
         </mat-select>
     </mat-form-field>
-    <span class="filter-count">{{ visible().length }} / {{ items().length }}</span>
+    <span class="filter-count">{{ visible().length }} / {{ statusFilter() === 'deleted' ? deletedItems().length : items().length }}</span>
 </div>
 
 <div class="stats-row">
@@ -28,7 +29,10 @@
 @if (error(); as message) {
     <p class="form-error" role="alert">@if (errorCode()) { <strong>{{ errorCode() }}</strong> — }{{ message }}</p>
 }
-@if (loading()) {
+@if (actionError(); as message) {
+    <p class="form-error" role="alert">{{ message }}</p>
+}
+@if (loading() || (statusFilter() === 'deleted' && loadingDeleted())) {
     <section class="panel"><p class="loading-label">Loading consumers…</p></section>
 } @else if (visible().length === 0) {
     <section class="panel empty-panel">
@@ -52,12 +56,39 @@
                         <td data-label="Version">v{{ item.version }}</td>
                         <td data-label="Updated">{{ item.updatedAt | date: 'dd/MM/yyyy HH:mm' }}</td>
                         <td class="col-actions" data-label="Actions">
-                            <a class="btn-why" [routerLink]="['/consumers', item.id]">Details</a>
-                            <a class="btn-why" [routerLink]="['/observatory']" [queryParams]="{ consumer: item.id }">Observatory</a>
+                            @if (item.status === 'ready') {
+                                <a class="btn-why" [routerLink]="['/consumers', item.id]">Details</a>
+                                <a class="btn-why" [routerLink]="['/observatory']" [queryParams]="{ consumer: item.id }">Observatory</a>
+                                <button type="button" class="btn-why" [disabled]="busyId() === item.id" (click)="confirmAndAct(item, 'retire')">Retire</button>
+                                <button type="button" class="btn-danger" [disabled]="busyId() === item.id" (click)="confirmAndAct(item, 'remove')">Delete</button>
+                            } @else if (item.status === 'retired') {
+                                <button type="button" class="btn-why" [disabled]="busyId() === item.id" (click)="confirmAndAct(item, 'reactivate')">Reactivate</button>
+                                <button type="button" class="btn-danger" [disabled]="busyId() === item.id" (click)="confirmAndAct(item, 'remove')">Delete</button>
+                                <button type="button" class="btn-danger" [disabled]="busyId() === item.id" (click)="openPurge(item)">Purge</button>
+                            } @else if (item.status === 'deleted') {
+                                <button type="button" class="btn-why" [disabled]="busyId() === item.id" (click)="confirmAndAct(item, 'restore')">Restore</button>
+                                <button type="button" class="btn-danger" [disabled]="busyId() === item.id" (click)="openPurge(item)">Purge</button>
+                            }
                         </td>
                     </tr>
                 }
             </tbody>
         </table>
     </section>
+}
+
+@if (purgeTarget(); as target) {
+    <div class="modal-backdrop" role="presentation">
+        <section class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="purge-title">
+            <h2 id="purge-title">Purge {{ target.id }}</h2>
+            <p>This permanently drops <code>c_{{ target.id }}</code> with <code>CASCADE</code> and removes <code>.harness/config.json</code> only when ESO generated it. The source repository on disk is <strong>not</strong> deleted. The registry keeps a <code>purged</code> audit record.</p>
+            <label for="purge-confirm">Type <strong>{{ target.id }}</strong> to confirm</label>
+            <input id="purge-confirm" [value]="purgeConfirm()" (input)="purgeConfirm.set($any($event.target).value)" autocomplete="off">
+            @if (purgeError(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
+            <div class="modal-actions">
+                <button type="button" mat-stroked-button (click)="closePurge()">Cancel</button>
+                <button type="button" mat-flat-button color="warn" [disabled]="purgeConfirm() !== target.id || busyId() === target.id" (click)="confirmPurge()">Purge permanently</button>
+            </div>
+        </section>
+    </div>
 }
