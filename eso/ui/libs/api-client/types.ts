@@ -888,6 +888,9 @@ export interface LearningProposalDto {
     createdBy?: string;
     createdAt?: string;
     approvedBy?: string;
+    approvedAt?: string;
+    rejectedAt?: string;
+    rejectReason?: string | null;
     applied_at?: string | null;
     reverted_at?: string;
 }

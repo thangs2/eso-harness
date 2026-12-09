@@ -11,14 +11,16 @@ const read = (ext) => readFileSync(new URL(`${base.href}${ext}`), 'utf8');
 const TS = read('.ts');
 const HTML = read('.html');
 const CLIENT = readFileSync(new URL('../libs/api-client/client.ts', import.meta.url), 'utf8');
+const STORE = readFileSync(new URL('../apps/control-plane/src/app/features/consumers/state/learning-proposals.store.ts', import.meta.url), 'utf8');
+const SERVICE = readFileSync(new URL('../apps/control-plane/src/app/features/consumers/data/learning-proposals.service.ts', import.meta.url), 'utf8');
 
 test('UI-2 · discover calls the dedicated route and never applies on its own', () => {
     assert.match(CLIENT, /learning\/jev-band\/discover/);
-    assert.match(TS, /discoverJevBandProposals\(this\.consumerId\)/);
+    assert.match(SERVICE, /discoverJevBandProposals\(consumerId\)/);
     // Scanning only creates proposals; approve/apply stay separate human actions.
-    const discoverBody = TS.slice(TS.indexOf('discover(): void {'), TS.indexOf('createdCount(): number'));
+    const discoverBody = STORE.slice(STORE.indexOf('async discover('), STORE.indexOf('async act('));
     assert.ok(discoverBody.length > 0, 'discover() must exist');
-    assert.doesNotMatch(discoverBody, /learningAction\(|'approve'|'apply'/);
+    assert.doesNotMatch(discoverBody, /learningAction\(|act\(|'approve'|'apply'/);
 });
 
 test('UI-2 · the page reports what the scan produced instead of a silent refresh', () => {

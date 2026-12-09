@@ -2,51 +2,121 @@
     <header class="page-header">
         <div><p class="eyebrow">Consumer · learning</p><h1>Learning proposals</h1><p class="subtitle">Proposal only applies after human approval.</p></div>
         <div class="header-actions">
-            <button mat-flat-button color="primary" type="button" (click)="discover()" [disabled]="discovering()">
+            <button mat-flat-button color="primary" type="button" class="focus-ring" (click)="discover()" [disabled]="discovering()">
                 {{ discovering() ? 'Scanning…' : 'Scan JEV open-module' }}
             </button>
-            <button mat-stroked-button type="button" (click)="load()">Refresh</button>
+            <button mat-stroked-button type="button" class="focus-ring" (click)="load()" [disabled]="loading()">Refresh</button>
         </div>
     </header>
-    @if (error(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
-    @if (discovered(); as result) {
-        <p class="discover-note" role="status">
-            Scanned {{ result.outcomes.length }} module(s): <strong>{{ createdCount() }}</strong> proposal(s) created.
-            @for (outcome of result.outcomes; track outcome.module) {
-                <span class="discover-outcome">{{ outcome.module }} — {{ outcome.proposal ? outcome.risks + ' risk(s)' : (outcome.skipped || 'no proposal') }}</span>
-            }
-        </p>
+
+    <div class="status-chips" role="group" aria-label="Filter proposals by status">
+        @for (option of statusOptions; track option.value) {
+            <button type="button" class="chip" [class.active]="statusFilter() === option.value" [attr.aria-pressed]="statusFilter() === option.value" (click)="onStatusChange(option.value)">
+                {{ option.label }} <span class="chip-count">{{ countFor(option.value) }}</span>
+            </button>
+        }
+    </div>
+
+    @if (error(); as message) {
+        <div class="state-panel" role="alert">
+            <p class="form-error">{{ message }}</p>
+            <button mat-stroked-button type="button" class="focus-ring" (click)="load()">Retry</button>
+        </div>
     }
-    @if (proposals().length === 0) {
-        <p class="muted">No learning proposal yet.</p>
-    } @else {
-        <section class="proposal-list">
-            @for (proposal of proposals(); track proposal.proposal_id) {
-                <article class="proposal-row">
-                    <div class="proposal-copy">
-                        <code>{{ proposal.risk_kind }}</code>
-                        <strong>{{ proposal.expected_effect }}</strong>
-                        <span>{{ proposal.evidence.length }} evidence · version {{ proposal.version }} · {{ proposal.createdBy || 'system' }}</span>
-                        @if (proposal.evidence.length) {
-                            <details class="proposal-evidence">
-                                <summary>Evidence ({{ proposal.evidence.length }})</summary>
-                                <ul>
-                                    @for (item of proposal.evidence; track item) { <li><code>{{ item }}</code></li> }
-                                </ul>
-                            </details>
-                        }
-                    </div>
-                    <span class="badge" [class.badge-warn]="proposal.status === 'proposed'">{{ proposal.status }}</span>
-                    <div class="proposal-actions">
-                        @if (proposal.status === 'proposed') {
-                            <button mat-flat-button color="primary" type="button" (click)="act(proposal, 'approve')">Approve</button>
-                            <button mat-stroked-button type="button" (click)="act(proposal, 'reject')">Reject</button>
-                        }
-                        @if (proposal.status === 'approved') { <button mat-flat-button color="primary" type="button" (click)="act(proposal, 'apply')">Apply</button> }
-                        @if (proposal.status === 'applied') { <button mat-stroked-button type="button" (click)="act(proposal, 'revert')">Revert</button> }
-                    </div>
-                </article>
-            }
+
+    <p class="sr-only" aria-live="polite">{{ actionNotice() || error() }}</p>
+
+    @if (loading()) {
+        <section class="state-panel" aria-busy="true">
+            <div class="skeleton-block" aria-hidden="true"></div>
+            <p class="loading-label">Loading learning proposals…</p>
         </section>
+    } @else {
+        @if (discovered(); as result) {
+            <p class="discover-note" role="status">
+                Scanned {{ result.outcomes.length }} module(s): <strong>{{ createdCount() }}</strong> proposal(s) created.
+                @for (outcome of result.outcomes; track outcome.module) {
+                    <span class="discover-outcome">{{ outcome.module }} — {{ outcome.proposal ? outcome.risks + ' risk(s)' : (outcome.skipped || 'no proposal') }}</span>
+                }
+            </p>
+        }
+
+        @if (proposals().length === 0) {
+            <section class="state-panel empty-panel">
+                <h2>No learning proposal yet.</h2>
+                <p>Run the JEV open-module scan to file a proposal; approval and apply remain human actions.</p>
+            </section>
+        } @else if (visible().length === 0) {
+            <section class="state-panel empty-panel">
+                <h2>No proposals match this filter</h2>
+                <button mat-stroked-button type="button" class="focus-ring" (click)="onStatusChange('all')">Clear filter</button>
+            </section>
+        } @else {
+            <section class="proposal-list">
+                @for (proposal of visible(); track proposal.proposal_id) {
+                    <article class="proposal-row">
+                        <div class="proposal-copy">
+                            <code>{{ proposal.risk_kind }}</code>
+                            <strong>{{ proposal.expected_effect }}</strong>
+                            <span>{{ proposal.evidence.length }} evidence · version {{ proposal.version }} · {{ proposal.createdBy || 'system' }} · {{ formatDate(proposal.createdAt) }}</span>
+                            @if (proposal.approvedBy) {
+                                <span>Approved by {{ proposal.approvedBy }} · {{ formatDate(proposal.approvedAt) }}</span>
+                            }
+                            @if (proposal.applied_at) { <span>Applied {{ formatDate(proposal.applied_at) }}</span> }
+                            @if (proposal.reverted_at) { <span>Reverted {{ formatDate(proposal.reverted_at) }}</span> }
+                            @if (proposal.rejectReason) { <span>Rejected: {{ proposal.rejectReason }}</span> }
+                            <span class="rollback">Rollback: <strong>{{ revertLabel(proposal) }}</strong></span>
+                            @if (proposal.evidence.length) {
+                                <details class="proposal-evidence">
+                                    <summary>Evidence ({{ proposal.evidence.length }})</summary>
+                                    <ul>
+                                        @for (item of proposal.evidence; track item) { <li><code>{{ item }}</code></li> }
+                                    </ul>
+                                </details>
+                            }
+                        </div>
+                        <span class="badge" [class]="'badge ' + statusClass(proposal.status)">{{ proposal.status }}</span>
+                        <div class="proposal-actions">
+                            @if (proposal.status === 'proposed') {
+                                <button mat-flat-button color="primary" type="button" class="focus-ring" [disabled]="busyProposalId() === proposal.proposal_id" (click)="act(proposal, 'approve')">Approve</button>
+                                <button mat-stroked-button type="button" class="focus-ring" [disabled]="busyProposalId() === proposal.proposal_id" (click)="act(proposal, 'reject')">Reject</button>
+                            }
+                            @if (proposal.status === 'approved') {
+                                <button mat-flat-button color="primary" type="button" class="focus-ring" [disabled]="busyProposalId() === proposal.proposal_id" (click)="act(proposal, 'apply')">Apply</button>
+                            }
+                            @if (proposal.status === 'applied') {
+                                <button mat-stroked-button type="button" class="focus-ring" [disabled]="busyProposalId() === proposal.proposal_id" (click)="act(proposal, 'revert')">Revert</button>
+                            }
+                        </div>
+                    </article>
+                }
+            </section>
+        }
     }
 </div>
+
+<dialog #actionDialog class="eso-sheet" aria-labelledby="action-title" aria-describedby="action-body" (cancel)="closeDialog()">
+    @if (pending(); as pending) {
+        <div class="eso-sheet-panel action-dialog">
+            <h2 id="action-title">{{ pendingTitle() }}</h2>
+            <p id="action-body">
+                {{ pending.action === 'apply'
+                    ? 'This applies the proposal to the harness for its measurement window (default 30 days). Rollback: ' + revertLabel(pending.proposal) + '.'
+                    : pending.action === 'reject'
+                        ? 'Rejecting closes this proposal; it cannot be approved later.'
+                        : 'This reverts the applied proposal. Provide a reason for the audit trail if useful.' }}
+            </p>
+            <p>Proposal <code>{{ pending.proposal.proposal_id }}</code></p>
+            @if (pending.action !== 'apply') {
+                <label for="action-reason">Reason (optional)</label>
+                <textarea id="action-reason" rows="3" [formControl]="reason"></textarea>
+            }
+            <div class="dialog-actions">
+                <button mat-stroked-button type="button" class="focus-ring" (click)="closeDialog()">Cancel</button>
+                <button mat-flat-button [color]="confirmColor()" type="button" class="focus-ring" [disabled]="busyProposalId() !== null" (click)="confirmPending()">
+                    {{ pending.action === 'apply' ? 'Apply proposal' : pending.action === 'reject' ? 'Reject proposal' : 'Revert proposal' }}
+                </button>
+            </div>
+        </div>
+    }
+</dialog>
