@@ -99,3 +99,24 @@ Sai >1px ⇒ defect Layout/grid/responsive; không duyệt bằng mắt.
 ## 8. Rubric
 
 Layout/grid/responsive = 25 điểm. Page frame sai, section margin sai, gutter lệch, tràn ngang ⇒ trừ tối thiểu 10 và ghi defect.
+
+
+## 9. Shell vs page gutter (hard)
+
+- Shell `.eso-content` sở hữu gutter, padding **đối xứng** ở mọi breakpoint.
+- Page chỉ sở hữu `display: grid; gap: var(--space-5)`; **không** tự padding (tránh double gutter).
+- Table luôn có `.table-wrap { overflow-x: auto }` bên trong panel; panel không bị page scroll ngang.
+- `<900px`: card layout cho table nhiều cột/actions; `<360px` không tràn.
+
+## 10. Live DOM gate (bắt buộc trước khi audit)
+
+Đo ở `360 / 768 / 1440`:
+
+```js
+document.documentElement.scrollWidth <= innerWidth
+document.body.scrollWidth <= innerWidth
+document.querySelector('main, .eso-content').scrollWidth <= innerWidth
+```
+
+Và với mỗi `<tr>` desktop: `max(td.height) - min(td.height) <= 1px`. Không có browser runner
+trong repo ⇒ ghi rõ đây là browser-subagent checklist, không phải `npm run gate`.

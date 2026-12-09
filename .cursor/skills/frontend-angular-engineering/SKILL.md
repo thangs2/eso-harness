@@ -46,3 +46,22 @@ bun test test/
 Build fail hoặc typecheck fail ⇒ CRITICAL.
 
 Angular code quality = 15 điểm trong rubric tổng.
+
+
+## 6. SOLID + bounded context (Angular idiomatic)
+
+- **SRP theo bounded context**, không theo số dòng. Một service chỉ sở hữu một nhóm use case
+  (profile, lifecycle, reconciliation…). Không thêm method domain mới vào service đã gánh ≥2 domain.
+- **ISP**: consumer chỉ inject gateway/service nó dùng. Không inject God service để lấy 1 method.
+- **DIP**: HTTP gateway là `InjectionToken`/interface; store và page không gọi `fetch`/`HttpClient`.
+- **OCP/LSP**: mở rộng bằng strategy/input, không sửa switch trung tâm cho từng consumer đặc thù.
+- Không hard cap LOC; hard cap tạo split giả và che coupling thật.
+
+## 7. Signals, forms, routing
+
+- input/output mới dùng `input()`, `output()`, `model()`; state dẫn xuất dùng `computed()`.
+- Form mới dùng typed reactive form; **cấm** `$any($event.target)` — viết handler có type.
+- **Cấm** `globalThis.confirm|alert|prompt` và `window.confirm|alert|prompt`; dùng dialog component.
+- Route nặng dùng `loadComponent`; đổi route phải sync QC test đang assert shape cũ.
+- URL state (`?status=`, `?consumer=`) sync qua `Router.navigate(..., { queryParamsHandling: 'merge', replaceUrl: true })`.
+- Store/domain thuần có unit test `bun test`; mock gateway theo DIP.

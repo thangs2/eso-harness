@@ -69,3 +69,20 @@ screenshot 360/768/1440
 ```
 
 Component consistency = 20 điểm; states = 10 điểm trong rubric tổng.
+
+
+## 8. Table action column (hard)
+
+- **Không đổi `display` của `<td>`/`<th>`** trong table desktop; giữ `table-cell` để row stretching
+  và border đúng. Luôn bọc `<div class="cell-actions">` bên trong.
+- Cột actions có **≥2 lifecycle/destructive actions**: dùng primary link + `mat-menu` overflow
+  (`aria-label`, `aria-expanded`, keyboard). Không nhồi 4 nút inline.
+- Mobile/tablet `<900px`: chuyển sang card layout; touch target `>=2.75rem`, `.pill { width: fit-content; justify-self: start; }`.
+- Link-button phải `text-decoration: none`; không trộn raw `.btn-*` với Material button trong cùng nhóm.
+
+## 9. Dialog (hard)
+
+- Dùng `<dialog class="eso-sheet">` (native `showModal()`, `(cancel)`, trả focus về trigger,
+  `aria-labelledby`/`aria-describedby`), hoặc MatDialog nếu cần service.
+- **Cấm** `globalThis.confirm/alert/prompt`; confirm destructive phải có dialog + typed input.
+- Mutation feedback đặt trong `aria-live="polite"`; lỗi API hiển thị `code — message` nguyên văn.
