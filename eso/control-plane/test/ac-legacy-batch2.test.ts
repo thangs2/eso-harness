@@ -280,9 +280,10 @@ describe('AC legacy batch 2', () => {
         assert.throws(() => (ledger as any).update(), (e: any) => e.code === 'INVALID_STATE');
         await assert.rejects(ledger.get('ev-1', 'nope'), (e: any) => e.code === 'NOT_FOUND');
         assert.equal((await ledger.list('ev-1')).length, 1);
-        const routes = readFileSync(new URL('../src/common/http/server.ts', import.meta.url), 'utf8');
-        assert.match(routes, /app\.put\('\/api\/v1\/consumers\/:id\/evidence\/:evidenceId'[\s\S]{0,160}405/);
-        assert.match(routes, /app\.delete\('\/api\/v1\/consumers\/:id\/evidence\/:evidenceId'[\s\S]{0,160}405/);
+        const routes = readFileSync(new URL('../src/modules/evidence-ledger/platform/platform-evidence.controller.ts', import.meta.url), 'utf8');
+        assert.match(routes, /@Controller\('api\/v1\/consumers\/:id'\)/);
+        assert.match(routes, /@Put\('evidence\/:evidenceId'\)[\s\S]{0,80}@HttpCode\(405\)/);
+        assert.match(routes, /@Delete\('evidence\/:evidenceId'\)[\s\S]{0,80}@HttpCode\(405\)/);
     });
 
     test('SCN-21-1 · AC-21-1 — task khớp 2 entry: selected 2 + lý do nạp/loại', () => {

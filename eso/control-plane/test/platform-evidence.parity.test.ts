@@ -10,8 +10,6 @@ import { PgSqlRunner } from '../src/common/infrastructure/persistence/pg-sql-run
 import { PgPlatformStore } from '../src/platform/registry/store.js';
 import { PgScopedDb } from '../src/common/db/isolation.js';
 import { RegistryService } from '../src/platform/registry/index.js';
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
 import { createPlatformControlPlane } from '../src/main.js';
 import { ensureMemorySchema } from '../src/modules/store/postgres.store.js';
 
@@ -25,15 +23,13 @@ qcTest('Evidence routes parity', async () => {
     await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]);
     await registry.createConsumer({ id, name: id, root, actor: { kind: 'operator', label: 'evidence@test' } });
     await store.ensureKnowledgeSchema(id); await ensureMemorySchema(new PgScopedDb(runner), id);
-    const basic = `Basic ${Buffer.from('operator:secret').toString('base64')}`; let oracle: any; let platform: any;
+    const basic = `Basic ${Buffer.from('operator:secret').toString('base64')}`; let platform: any;
     try {
-        oracle = await createPlatformServer({ store, auth: new AuthService({ user: 'operator', password: 'secret', token: 't' }), scoped: new PgScopedDb(runner) });
-        await oracle.listen({ port: 0, host: '127.0.0.1' });
         platform = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 't' } });
         await platform.listen({ port: 0, host: '127.0.0.1' });
-        const o = `http://127.0.0.1:${oracle.server.address().port}`; const p = `http://127.0.0.1:${platform.getHttpServer().address().port}`;
+        const p = `http://127.0.0.1:${platform.getHttpServer().address().port}`;
         const evidence = { id: 'ev-parity', kind: 'note', contentHash: 'a'.repeat(64), sourceHash: 'a'.repeat(64) };
-        for (const [index, base] of [o, p].entries()) {
+        for (const [index, base] of [[0, p]] as const) {
             const ev = { ...evidence, id: `ev-parity-${index}` };
             const create = await read(await fetch(`${base}/api/v1/consumers/${id}/evidence`, { method: 'POST', headers: { authorization: basic, 'content-type': 'application/json' }, body: JSON.stringify(ev) }));
             assert.equal(create.status, 201);
@@ -66,7 +62,7 @@ qcTest('Evidence routes parity', async () => {
             assert.equal(score.status, 200);
         }
     } finally {
-        try { await platform?.close(); } catch {} try { await oracle?.close(); } catch {}
+        try { await platform?.close(); } catch {}
         await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]).catch(() => undefined);
         await pool.onModuleDestroy(); rmSync(root, { recursive: true, force: true });
     }

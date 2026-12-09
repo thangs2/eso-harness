@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const HOST_RUNTIME = join(ROOT, 'host-runtime');
-const ESO_SERVER = join(ROOT, 'eso', 'control-plane', 'src', 'common', 'http', 'server.ts');
+const ESO_SERVER = join(ROOT, 'eso', 'control-plane', 'src', 'main.ts');
 const ORCH = join(ROOT, 'scripts', 'flow-orchestrate.mjs');
 
 const DB_URL = process.env.ESO_TEST_DB_URL || '';
@@ -71,6 +71,7 @@ function waitExit(child, timeoutMs) {
 
 async function startEso() {
     const child = track(spawn('bun', [ESO_SERVER], {
+        cwd: join(ROOT, 'eso', 'control-plane'),
         env: {
             ...process.env,
             ESO_DB_URL: DB_URL,

@@ -78,7 +78,7 @@ function startStatic() {
 
 async function startControlPlane() {
     const env = { ...process.env, ESO_PORT: '8787', ESO_DB_URL: process.env.ESO_TEST_DB_URL };
-    const child = spawn('bun', [process.env.ESO_E2E_ENTRYPOINT || 'src/common/http/server.ts'], {
+    const child = spawn('bun', [process.env.ESO_E2E_ENTRYPOINT || 'src/main.ts'], {
         cwd: CONTROL_PLANE,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],

@@ -19,8 +19,7 @@ import assert from 'node:assert/strict';
 import { createTestRunner } from './helpers/pg-test-db.js';
 
 import { PgScopedDb } from '../src/common/db/isolation.js';
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
+import { createPlatformControlPlane } from '../src/main.js';
 import { InMemoryMemoryFactStore, MemoryService } from '../src/modules/memory/memory.service.js';
 import { InMemoryTransferStore, TransferService } from '../src/modules/transfer/transfer.service.js';
 import { SqlMemoryFactStore, SqlTransferStore, ensureMemorySchema } from '../src/modules/store/postgres.store.js';
@@ -34,6 +33,8 @@ const qcTest = process.env.ESO_TEST_DB_URL ? test : test.skip;
 
 const operator: Actor = { kind: 'operator', label: 'operator@test' };
 const agent: Actor = { kind: 'machine', label: 'agent@test' };
+
+process.env.ESO_DB_URL ||= process.env.ESO_TEST_DB_URL || '';
 
 function dbUrl(): string {
     const url = process.env.ESO_TEST_DB_URL;
@@ -268,14 +269,10 @@ describe('G-74 — memory + transfer persistence', () => {
         const servers: any[] = [];
         try {
             await makeConsumer(sql, consumerId);
-            const app = await createPlatformServer({
-                store: new PgPlatformStore(sql),
-                auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-                scoped: new PgScopedDb(sql),
-            });
+            const app = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 'token' } });
             await app.listen({ port: 0, host: '127.0.0.1' });
             servers.push(app);
-            const base = `http://127.0.0.1:${(app.server.address() as any).port}`;
+            const base = `http://127.0.0.1:${(app.getHttpServer().address() as any).port}`;
             const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
             const created = await fetch(`${base}/api/v1/consumers/${consumerId}/memory/facts`, {
                 method: 'POST',
@@ -310,14 +307,10 @@ describe('G-74 — memory + transfer persistence', () => {
             await makeConsumer(sql, consumerId);
             const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
             const boot = async () => {
-                const app = await createPlatformServer({
-                    store: new PgPlatformStore(sql),
-                    auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-                    scoped: new PgScopedDb(sql),
-                });
+                const app = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 'token' } });
                 await app.listen({ port: 0, host: '127.0.0.1' });
                 servers.push(app);
-                return `http://127.0.0.1:${(app.server.address() as any).port}`;
+                return `http://127.0.0.1:${(app.getHttpServer().address() as any).port}`;
             };
             const first = await boot();
             const created = await fetch(`${first}/api/v1/consumers/${consumerId}/memory/facts`, {
@@ -394,14 +387,10 @@ describe('idempotency — a replay is not a duplicate', () => {
         const servers: any[] = [];
         try {
             await makeConsumer(sql, consumerId);
-            const app = await createPlatformServer({
-                store: new PgPlatformStore(sql),
-                auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-                scoped: new PgScopedDb(sql),
-            });
+            const app = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 'token' } });
             await app.listen({ port: 0, host: '127.0.0.1' });
             servers.push(app);
-            const base = `http://127.0.0.1:${(app.server.address() as any).port}`;
+            const base = `http://127.0.0.1:${(app.getHttpServer().address() as any).port}`;
             const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
             const send = (key?: string) =>
                 fetch(`${base}/api/v1/consumers/${consumerId}/memory/facts`, {

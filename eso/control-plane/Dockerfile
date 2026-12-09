@@ -22,4 +22,4 @@ USER bun
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD wget -q -O /dev/null http://127.0.0.1:8787/health || exit 1
-CMD ["sh", "-c", "socat TCP-LISTEN:8787,fork,reuseaddr TCP:127.0.0.1:8788 & exec bun src/common/http/server.ts"]
+CMD ["sh", "-c", "socat TCP-LISTEN:8787,fork,reuseaddr TCP:127.0.0.1:8788 & exec bun src/main.ts"]

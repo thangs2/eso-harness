@@ -5,7 +5,7 @@
  * root on the answer; citations stay relative to it. The legacy `/api/v1/arch/ask` is repo-scoped
  * backward compatibility only.
  */
-import { afterEach, describe, test } from 'node:test';
+import { after, afterEach, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +17,9 @@ import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
 const roots: string[] = [];
 const qcTest = hasTestDb() ? test : test.skip;
 const servers: any[] = [];
+let sharedFx: any;
+before(async () => { if (hasTestDb()) sharedFx = await openPgHttpApp(); });
+after(async () => { await sharedFx?.close(); });
 
 afterEach(async () => {
     for (const app of servers.splice(0)) await app.close();
@@ -47,8 +50,7 @@ const GRAPH_B = {
 };
 
 async function fixture() {
-    const fx = await openPgHttpApp();
-    servers.push({ close: () => fx.close() });
+    const fx = sharedFx;
     return {
         call: fx.call,
         register: async (id: string, root: string) => { await fx.ensureConsumer({ id, prefix: 'bug47', root }); },
@@ -142,7 +144,7 @@ describe('BUG-47 — architecture answers are per consumer root', () => {
         const { call } = await fixture();
         const res = await call('/api/v1/arch/ask', {
             method: 'POST',
-            body: JSON.stringify({ kind: 'monolith', module: 'src/common/http/server.ts' }),
+            body: JSON.stringify({ kind: 'monolith', module: 'src/main.ts' }),
         });
         assert.equal(res.status, 200);
         const answer = await res.json() as any;

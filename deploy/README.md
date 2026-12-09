@@ -64,7 +64,7 @@ cd eso/control-plane
 ESO_DB_URL='postgres://eso:eso-dev-only-password@127.0.0.1:55432/eso' \
 ESO_PORT=8787 ESO_AUTH_USER=operator ESO_AUTH_PASSWORD=eso-dev-only-token \
 ESO_API_TOKEN=eso-dev-only-token ESO_AUTH_PROJECT=eso ESO_FS_ROOT="$HOME" \
-bun src/common/http/server.ts
+bun src/main.ts
 
 # 4. UI on the host (port 4200), in another terminal.
 cd eso/ui
@@ -126,7 +126,7 @@ on 8787 through socat. Compose maps `ESO_AUTH_TOKEN` to `ESO_API_TOKEN` and the 
 Basic username defaults to `operator`. Keep one secret in the env file and rotate it there.
 
 In **host-native mode**, pass `ESO_DB_URL`, `ESO_PORT`, `ESO_AUTH_USER`, `ESO_AUTH_PASSWORD`,
-`ESO_API_TOKEN`, `ESO_AUTH_PROJECT`, and `ESO_FS_ROOT` directly to `bun src/common/http/server.ts`.
+`ESO_API_TOKEN`, `ESO_AUTH_PROJECT`, and `ESO_FS_ROOT` directly to `bun src/main.ts`.
 `ESO_FS_ROOT` defaults to the host user home and bounds the `/api/v1/fs/list` directory browser.
 
 ## Script and command reference

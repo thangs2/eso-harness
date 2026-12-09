@@ -61,6 +61,8 @@ const TOMBSTONES = [
     { prefix: 'qc/links.test.mjs', why: 'thay bằng gate X11/X15' },
     { prefix: 'qc/provision-storage.test.mjs', why: 'xoá cùng qc/acceptance' },
     { prefix: 'eso/harness/', why: 'planned per D-119, chưa tạo' },
+    { prefix: 'eso/control-plane/src/common/http/server.ts', why: 'decommissioned Phase 5 (MP-7.5)' },
+    { prefix: 'eso/control-plane/test/provisioning-api.test.ts', why: 'deleted with legacy provisioning API (MP-7.4)' },
 ];
 const x11 = () => {
     const cited = [];

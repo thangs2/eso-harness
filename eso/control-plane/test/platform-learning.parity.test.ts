@@ -9,8 +9,6 @@ import { PgSqlRunner } from '../src/common/infrastructure/persistence/pg-sql-run
 import { PgPlatformStore } from '../src/platform/registry/store.js';
 import { PgScopedDb } from '../src/common/db/isolation.js';
 import { RegistryService } from '../src/platform/registry/index.js';
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
 import { createPlatformControlPlane } from '../src/main.js';
 
 const qcTest = process.env.ESO_TEST_DB_URL ? test : test.skip;
@@ -20,20 +18,18 @@ const input = { risk_kind: 'missing_test', risks: [{ risk_id: 'r1' }, { risk_id:
 qcTest('Learning routes parity', async () => {
     const pool = new PgPoolService(); const runner = new PgSqlRunner(pool.getPool()); const store = new PgPlatformStore(runner);
     await store.ensurePlatformSchema(); const registry = new RegistryService(store); await registry.initialize();
-    const idO = testConsumerId('learn-o'); const idP = testConsumerId('learn-p');
-    const rootO = mkdtempSync(join(tmpdir(), 'eso-learn-o-')); const rootP = mkdtempSync(join(tmpdir(), 'eso-learn-p-'));
-    for (const [id, root] of [[idO, rootO], [idP, rootP]] as const) {
+    const idP = testConsumerId('learn-p');
+    const rootP = mkdtempSync(join(tmpdir(), 'eso-learn-p-'));
+    for (const [id, root] of [[idP, rootP]] as const) {
         await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]);
         await registry.createConsumer({ id, name: id, root, actor: { kind: 'operator', label: 'learn@test' } });
     }
     const basic = `Basic ${Buffer.from('operator:secret').toString('base64')}`; const bearer = 'Bearer t';
-    let oracle: any; let platform: any;
+    let platform: any;
     try {
-        oracle = await createPlatformServer({ store, auth: new AuthService({ user: 'operator', password: 'secret', token: 't' }), scoped: new PgScopedDb(runner) });
-        await oracle.listen({ port: 0, host: '127.0.0.1' });
         platform = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 't' } });
         await platform.listen({ port: 0, host: '127.0.0.1' });
-        const bases = [[`http://127.0.0.1:${oracle.server.address().port}`, idO], [`http://127.0.0.1:${platform.getHttpServer().address().port}`, idP]] as const;
+        const bases = [[`http://127.0.0.1:${platform.getHttpServer().address().port}`, idP]] as const;
         for (const [base, id] of bases) {
             const list = await read(await fetch(`${base}/api/v1/consumers/${id}/learning/proposals`, { headers: { authorization: basic } }));
             assert.equal(list.status, 200); assert.ok(Array.isArray(list.body.proposals));
@@ -70,8 +66,8 @@ qcTest('Learning routes parity', async () => {
             assert.notEqual(machineApprove.status, 200); assert.match(machineApprove.text, /operator/i);
         }
     } finally {
-        try { await platform?.close(); } catch {} try { await oracle?.close(); } catch {}
-        for (const id of [idO, idP]) { await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]).catch(() => undefined); }
-        await pool.onModuleDestroy(); rmSync(rootO, { recursive: true, force: true }); rmSync(rootP, { recursive: true, force: true });
+        try { await platform?.close(); } catch {}
+        for (const id of [idP]) { await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]).catch(() => undefined); }
+        await pool.onModuleDestroy(); rmSync(rootP, { recursive: true, force: true });
     }
 });

@@ -23,9 +23,8 @@ import { beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestRunner } from './helpers/pg-test-db.js';
 
-import { AuthService } from '../src/common/auth/auth.js';
 import { PgScopedDb } from '../src/common/db/isolation.js';
-import { createPlatformServer } from '../src/common/http/server.js';
+import { createPlatformControlPlane } from '../src/main.js';
 import { InMemoryMemoryFactStore, MemoryService } from '../src/modules/memory/memory.service.js';
 import { SqlMemoryFactStore, ensureMemorySchema } from '../src/modules/store/postgres.store.js';
 import {
@@ -38,6 +37,7 @@ const operator: Actor = { kind: 'operator', label: 'operator@test' };
 const machine: Actor = { kind: 'machine', label: 'agent@test' };
 const hostActor = { kind: 'host', label: 'ht-test', hostId: 'cursor', runtimeId: 'cursor-agent', consumerId: 'g78-host' };
 
+process.env.ESO_DB_URL ||= process.env.ESO_TEST_DB_URL || '';
 const qcTest = process.env.ESO_TEST_DB_URL ? test : test.skip;
 
 function dbUrl(): string {
@@ -103,14 +103,10 @@ describe('G-78 — over HTTP', () => {
             await store.upsertHost({ hostId, hostType: 'cli', label: hostId });
             await store.upsertHostRuntime({ hostId, runtimeId, runtimeKind: 'cli' });
 
-            const app = await createPlatformServer({
-                store,
-                auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-                scoped: new PgScopedDb(sql),
-            });
+            const app = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 'token' } });
             await app.listen({ port: 0, host: '127.0.0.1' });
             servers.push(app);
-            const base = `http://127.0.0.1:${(app.server.address() as any).port}`;
+            const base = `http://127.0.0.1:${(app.getHttpServer().address() as any).port}`;
             const operatorAuth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
             const json = { 'content-type': 'application/json' };
 
@@ -203,19 +199,18 @@ describe('G-78 — over HTTP', () => {
         }
     });
 
-    test('without a scoped DB the memory routes still accept operator auth', async () => {
+    test('a registered consumer accepts operator auth without an explicit scoped DB', async () => {
         const sql = createTestRunner(dbUrl());
         const store = new PgPlatformStore(sql);
         await new RegistryService(store).initialize();
-        const app = await createPlatformServer({
-            store,
-            auth: new AuthService({ user: 'operator', password: 'secret', token: 'token' }),
-        });
+        const cid = `mem-auth-${Date.now().toString(36)}`;
+        await new RegistryService(store).createConsumer({ id: cid, name: cid, root: `/tmp/${cid}`, actor: { kind: 'operator', label: 'test@eso' } });
+        const app = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 'token' } });
         await app.listen({ port: 0, host: '127.0.0.1' });
         try {
-            const base = `http://127.0.0.1:${(app.server.address() as any).port}`;
+            const base = `http://127.0.0.1:${(app.getHttpServer().address() as any).port}`;
             const auth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
-            const res = await fetch(`${base}/api/v1/consumers/whatever/memory/facts`, {
+            const res = await fetch(`${base}/api/v1/consumers/${cid}/memory/facts`, {
                 method: 'POST',
                 headers: { authorization: auth, 'content-type': 'application/json' },
                 body: JSON.stringify({ text: 't', source: 's' }),
@@ -224,6 +219,9 @@ describe('G-78 — over HTTP', () => {
             assert.equal((await res.json()).authority, 'human');
         } finally {
             await app.close().catch(() => undefined);
+            await store.dropSchema(cid).catch(() => undefined);
+            await sql.query('DELETE FROM platform.consumer_event WHERE consumer_id = $1', [cid]).catch(() => undefined);
+            await sql.query('DELETE FROM platform.consumer WHERE id = $1', [cid]).catch(() => undefined);
             await sql.close();
         }
     });

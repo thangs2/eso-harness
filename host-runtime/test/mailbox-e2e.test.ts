@@ -68,9 +68,10 @@ function repoRoot(): string {
  * never read, the only symptom was an empty "did not report LISTEN" message.
  */
 async function startEso(): Promise<EsoProc> {
-    const serverPath = `${repoRoot()}/eso/control-plane/src/common/http/server.ts`;
+    const serverPath = `${repoRoot()}/eso/control-plane/src/main.ts`;
     mkdirSync(CONSUMER_ROOT, { recursive: true });
     const child = spawn('bun', [serverPath], {
+        cwd: `${repoRoot()}/eso/control-plane`,
         env: {
             ...process.env,
             ESO_DB_URL: DB_URL,

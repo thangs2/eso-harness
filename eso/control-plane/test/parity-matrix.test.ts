@@ -24,9 +24,7 @@ import {
 } from './helpers/parity-matrix.js';
 import { PgPoolService } from '../src/common/infrastructure/persistence/pg-pool.service.js';
 import { PgSqlRunner } from '../src/common/infrastructure/persistence/pg-sql-runner.js';
-import { PgScopedDb } from '../src/common/db/isolation.js';
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
+import { createPlatformControlPlane } from '../src/main.js';
 import { PgPlatformStore } from '../src/platform/registry/store.js';
 import { RegistryService } from '../src/platform/registry/index.js';
 
@@ -59,6 +57,8 @@ function bodies(route: RouteEntry): unknown {
 function authlessCases(routes: RouteEntry[], consumerId: string): ParityCase[] {
     const publicStatus: Record<string, number[]> = {
         'GET /health': [200],
+        'GET /health/live': [200],
+        'GET /health/ready': [200],
         'GET /api/v1/auth/dev-credential': [200],
         'POST /api/v1/telemetry/ui': [202, 422],
     };
@@ -115,14 +115,10 @@ before(async () => {
     await store.upsertHost({ hostId: HOST, hostType: 'cli', label: HOST });
     await store.upsertHostRuntime({ hostId: HOST, runtimeId: RUNTIME, runtimeKind: 'cli' });
 
-    app = await createPlatformServer({
-        store,
-        auth: new AuthService({ user: 'operator', password: 'secret', token: 'operator-token' }),
-        scoped: new PgScopedDb(runner),
-    });
+    app = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 'operator-token' } });
     await app.listen({ port: 0, host: '127.0.0.1' });
-    baseUrl = `http://127.0.0.1:${(app.server.address() as any).port}`;
-    inventory = discoverRouteInventory(app);
+    baseUrl = `http://127.0.0.1:${(app.getHttpServer().address() as any).port}`;
+    inventory = discoverRouteInventory(app.getHttpAdapter().getInstance());
 
     const basicHeader = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
     const issued = await fetch(`${baseUrl}/api/v1/hosts/${HOST}/runtimes/${RUNTIME}/tokens`, {
@@ -138,7 +134,6 @@ before(async () => {
 after(async () => {
     if (!app) return;
     try {
-        app.server.closeAllConnections?.();
         await app.close();
     } catch {}
     try {
@@ -153,8 +148,8 @@ after(async () => {
 });
 
 describe('Phase 0C — parity matrix', () => {
-    qcTest('inventory is the 176 Fastify route-method pairs, and every one is covered', async () => {
-        assert.equal(inventory.length, 176, 'Fastify oracle must expose exactly 176 non-wildcard route-method pairs');
+    qcTest('inventory is the 178 PlatformAppModule route-method pairs, and every one is covered', async () => {
+        assert.equal(inventory.length, 178, 'PlatformAppModule must expose 176 + 2 health routes');
         const cases = [
             ...authlessCases(inventory, probeId),
             ...basicCases(inventory, probeId),
@@ -275,6 +270,7 @@ describe('Phase 0C — parity matrix', () => {
             path: '/api/v1/telemetry/ui',
             auth: 'none',
             body: { surface: 'surface.observatory.open', pad: 'a'.repeat(1_800_000) },
+            headers: { connection: 'close' },
             expectedStatus: 202,
         });
         assert.equal(under.status, 202);
@@ -285,6 +281,7 @@ describe('Phase 0C — parity matrix', () => {
             path: '/api/v1/telemetry/ui',
             auth: 'none',
             body: { surface: 'surface.observatory.open', pad: 'a'.repeat(2_000_100) },
+            headers: { connection: 'close' },
             expectedStatus: 413,
         });
         assert.equal(over.status, 413);

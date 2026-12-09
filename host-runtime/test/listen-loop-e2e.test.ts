@@ -57,7 +57,8 @@ afterAll(killEso);
 
 async function startEso(): Promise<EsoProc> {
     mkdirSync(CONSUMER_ROOT, { recursive: true });
-    const child = spawn('bun', [`${repoRoot()}/eso/control-plane/src/common/http/server.ts`], {
+    const child = spawn('bun', [`${repoRoot()}/eso/control-plane/src/main.ts`], {
+        cwd: `${repoRoot()}/eso/control-plane`,
         env: {
             ...process.env,
             ESO_DB_URL: DB_URL,

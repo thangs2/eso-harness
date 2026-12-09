@@ -75,7 +75,7 @@ cd "$REPO_ROOT/eso/control-plane" && \\
   ESO_DB_URL='$DB_URL' ESO_PORT=$CP_PORT \\
   ESO_AUTH_USER='$AUTH_USER' ESO_AUTH_PASSWORD='$AUTH_PASSWORD' \\
   ESO_API_TOKEN='$API_TOKEN' ESO_AUTH_PROJECT='$AUTH_PROJECT' ESO_FS_ROOT='$FS_ROOT' \\
-  bun src/common/http/server.ts
+  bun src/main.ts
 
 cd "$REPO_ROOT/eso/ui" && bun run serve   # port $UI_PORT
 DRY_EOF
@@ -105,7 +105,7 @@ trap cleanup EXIT INT TERM
     ESO_AUTH_USER="$AUTH_USER" ESO_AUTH_PASSWORD="$AUTH_PASSWORD" \
     ESO_API_TOKEN="$API_TOKEN" ESO_AUTH_PROJECT="$AUTH_PROJECT" \
     ESO_FS_ROOT="$FS_ROOT" \
-    exec bun src/common/http/server.ts
+    exec bun src/main.ts
 ) >"$CP_LOG" 2>&1 &
 CP_PID=$!
 

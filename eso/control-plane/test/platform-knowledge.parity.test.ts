@@ -10,8 +10,6 @@ import { PgSqlRunner } from '../src/common/infrastructure/persistence/pg-sql-run
 import { PgPlatformStore } from '../src/platform/registry/store.js';
 import { PgScopedDb } from '../src/common/db/isolation.js';
 import { RegistryService } from '../src/platform/registry/index.js';
-import { AuthService } from '../src/common/auth/auth.js';
-import { createPlatformServer } from '../src/common/http/server.js';
 import { createPlatformControlPlane } from '../src/main.js';
 
 const qcTest = process.env.ESO_TEST_DB_URL ? test : test.skip;
@@ -20,8 +18,8 @@ async function read(response: Response) { const text = await response.text(); le
 qcTest('Knowledge/artifacts/arch routes parity', async () => {
     const pool = new PgPoolService(); const runner = new PgSqlRunner(pool.getPool()); const store = new PgPlatformStore(runner);
     await store.ensurePlatformSchema(); const registry = new RegistryService(store); await registry.initialize();
-    const idO = testConsumerId('knw-o'); const idP = testConsumerId('knw-p'); const rootO = mkdtempSync(join(tmpdir(), 'eso-knw-o-')); const rootP = mkdtempSync(join(tmpdir(), 'eso-knw-p-'));
-    for (const [id, root] of [[idO, rootO], [idP, rootP]] as const) {
+    const idP = testConsumerId('knw-p'); const rootP = mkdtempSync(join(tmpdir(), 'eso-knw-p-'));
+    for (const [id, root] of [[idP, rootP]] as const) {
         writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'probe' }));
         mkdirSync(join(root, 'sdlc'), { recursive: true }); writeFileSync(join(root, 'sdlc', '01.md'), '# Probe');
         await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]);
@@ -29,13 +27,11 @@ qcTest('Knowledge/artifacts/arch routes parity', async () => {
         await store.ensureKnowledgeSchema(id);
     }
     const noRoot = testConsumerId('knw-noroot');
-    const basic = `Basic ${Buffer.from('operator:secret').toString('base64')}`; let oracle: any; let platform: any;
+    const basic = `Basic ${Buffer.from('operator:secret').toString('base64')}`; let platform: any;
     try {
-        oracle = await createPlatformServer({ store, auth: new AuthService({ user: 'operator', password: 'secret', token: 't' }), scoped: new PgScopedDb(runner) });
-        await oracle.listen({ port: 0, host: '127.0.0.1' });
         platform = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 't' } });
         await platform.listen({ port: 0, host: '127.0.0.1' });
-        const bases = [[`http://127.0.0.1:${oracle.server.address().port}`, idO], [`http://127.0.0.1:${platform.getHttpServer().address().port}`, idP]] as const;
+        const bases = [[`http://127.0.0.1:${platform.getHttpServer().address().port}`, idP]] as const;
         for (const [base, id] of bases) {
             for (const path of ['knowledge', 'knowledge/flows', 'knowledge/edge-claims', 'knowledge/coverage', 'knowledge/inventory?kinds=spec', 'knowledge/sufficiency?kinds=spec', 'knowledge/docs', 'knowledge/findings', 'knowledge/mapping', 'knowledge/mapping/check', 'reconciliation/gaps']) {
                 const response = await read(await fetch(`${base}/api/v1/consumers/${id}/${path}`, { headers: { authorization: basic } }));
@@ -69,9 +65,9 @@ qcTest('Knowledge/artifacts/arch routes parity', async () => {
             const external = await read(await fetch(`${base}/api/v1/consumers/${id}/knowledge/external-refs`, { headers: { authorization: basic } })); assert.equal(external.status, 200);
             const scopedArch = await read(await fetch(`${base}/api/v1/consumers/${id}/arch/ask`, { method: 'POST', headers: { authorization: basic, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'monolith', task: 'impact', module: 'src/core.ts' }) })); assert.equal(scopedArch.status, 200, JSON.stringify(scopedArch.body)); assert.ok(scopedArch.body.root);
         }
-        const impactO = await read(await fetch(`${bases[0][0]}/api/v1/consumers/${idO}/graph/impact?target=x&kind=file`, { headers: { authorization: basic } }));
-        const impactP = await read(await fetch(`${bases[1][0]}/api/v1/consumers/${idP}/graph/impact?target=x&kind=file`, { headers: { authorization: basic } }));
-        assert.equal(impactP.status, impactO.status); assert.equal(typeof impactP.body, typeof impactO.body);
+        const impactP = await read(await fetch(`${bases[0][0]}/api/v1/consumers/${idP}/graph/impact?target=x&kind=file`, { headers: { authorization: basic } }));
+        assert.equal(impactP.status, 200);
+        assert.equal(typeof impactP.body, 'object');
         for (const [base] of bases) {
             const legacy = await read(await fetch(`${base}/api/v1/arch/ask`, { method: 'POST', headers: { authorization: basic, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'monolith', task: 'impact', module: 'src/core.ts' }) }));
             assert.equal(legacy.status, 200);
@@ -79,28 +75,26 @@ qcTest('Knowledge/artifacts/arch routes parity', async () => {
         await store.insertConsumer({ id: noRoot, name: noRoot, root: '', sdlcRoot: null, schemaName: `c_${noRoot}`, status: 'ready', version: 1, storageMode: 'schema', materializedHash: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
         for (const [base] of bases) { const response = await read(await fetch(`${base}/api/v1/consumers/${noRoot}/arch/ask`, { method: 'POST', headers: { authorization: basic, 'content-type': 'application/json' }, body: JSON.stringify({ question: 'q' }) })); assert.equal(response.status, 422); assert.equal(response.body.code, 'ROOT_NOT_FOUND'); }
     } finally {
-        try { await platform?.close(); } catch {} try { await oracle?.close(); } catch {}
-        for (const id of [idO, idP, noRoot]) { await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]).catch(() => undefined); }
-        await pool.onModuleDestroy(); rmSync(rootO, { recursive: true, force: true }); rmSync(rootP, { recursive: true, force: true });
+        try { await platform?.close(); } catch {}
+        for (const id of [idP, noRoot]) { await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]).catch(() => undefined); }
+        await pool.onModuleDestroy(); rmSync(rootP, { recursive: true, force: true });
     }
 });
 
 qcTest('Knowledge embed/evaluate/reconciliation and graph impact parity', async () => {
     const pool = new PgPoolService(); const runner = new PgSqlRunner(pool.getPool()); const store = new PgPlatformStore(runner);
     await store.ensurePlatformSchema(); const registry = new RegistryService(store); await registry.initialize();
-    const idO = testConsumerId('knw2-o'); const idP = testConsumerId('knw2-p'); const rootO = mkdtempSync(join(tmpdir(), 'eso-knw2-o-')); const rootP = mkdtempSync(join(tmpdir(), 'eso-knw2-p-'));
-    for (const [id, root] of [[idO, rootO], [idP, rootP]] as const) {
+    const idP = testConsumerId('knw2-p'); const rootP = mkdtempSync(join(tmpdir(), 'eso-knw2-p-'));
+    for (const [id, root] of [[idP, rootP]] as const) {
         writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'probe' })); mkdirSync(join(root, 'sdlc'), { recursive: true }); writeFileSync(join(root, 'sdlc', '01.md'), '# Probe');
         await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]);
         await registry.createConsumer({ id, name: id, root, actor: { kind: 'operator', label: 'knw2@test' } }); await store.ensureKnowledgeSchema(id);
     }
-    const basic = `Basic ${Buffer.from('operator:secret').toString('base64')}`; let oracle: any; let platform: any;
+    const basic = `Basic ${Buffer.from('operator:secret').toString('base64')}`; let platform: any;
     try {
-        oracle = await createPlatformServer({ store, auth: new AuthService({ user: 'operator', password: 'secret', token: 't' }), scoped: new PgScopedDb(runner) });
-        await oracle.listen({ port: 0, host: '127.0.0.1' });
         platform = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 't' } });
         await platform.listen({ port: 0, host: '127.0.0.1' });
-        const bases = [[`http://127.0.0.1:${oracle.server.address().port}`, idO], [`http://127.0.0.1:${platform.getHttpServer().address().port}`, idP]] as const;
+        const bases = [[`http://127.0.0.1:${platform.getHttpServer().address().port}`, idP]] as const;
         const ignoreResponses: any[] = []; const relockResponses: any[] = [];
         for (const [base, id] of bases) {
             const emptyEmbed = await read(await fetch(`${base}/api/v1/consumers/${id}/knowledge/embed`, { method: 'POST', headers: { authorization: basic, 'content-type': 'application/json' }, body: JSON.stringify({ batchSize: 4 }) }));
@@ -113,16 +107,14 @@ qcTest('Knowledge embed/evaluate/reconciliation and graph impact parity', async 
             const relock = await read(await fetch(`${base}/api/v1/consumers/${id}/reconciliation/relock`, { method: 'POST', headers: { authorization: basic, 'content-type': 'application/json' }, body: JSON.stringify({ filePath: 'sdlc/01.md' }) })); relockResponses.push(relock);
             const sync = await read(await fetch(`${base}/api/v1/consumers/${id}/reconciliation/sync-index`, { method: 'POST', headers: { authorization: basic, 'content-type': 'application/json' }, body: '{}' })); assert.equal(sync.status, 200);
         }
-        assert.equal(ignoreResponses[1].status, ignoreResponses[0].status); assert.equal(relockResponses[1].status, relockResponses[0].status);
-        const impactO = await read(await fetch(`${bases[0][0]}/api/v1/consumers/${idO}/graph/impact?target=x&kind=file`, { headers: { authorization: basic } }));
-        const impactP = await read(await fetch(`${bases[1][0]}/api/v1/consumers/${idP}/graph/impact?target=x&kind=file`, { headers: { authorization: basic } }));
-        assert.equal(impactP.status, impactO.status);
-        const normalize = (body: any) => ({ ...body, consumerId: 'c', project: 'c' });
-        assert.deepEqual(normalize(impactP.body), normalize(impactO.body));
+        assert.equal(ignoreResponses[0].status, 400, `ignore=${ignoreResponses[0].status}`); assert.equal(relockResponses[0].status, 400, `relock=${relockResponses[0].status}`);
+        const impactP = await read(await fetch(`${bases[0][0]}/api/v1/consumers/${idP}/graph/impact?target=x&kind=file`, { headers: { authorization: basic } }));
+        assert.equal(impactP.status, 200);
+        assert.equal(impactP.body.consumerId, idP);
     } finally {
-        try { await platform?.close(); } catch {} try { await oracle?.close(); } catch {}
-        for (const id of [idO, idP]) { await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]).catch(() => undefined); }
-        await pool.onModuleDestroy(); rmSync(rootO, { recursive: true, force: true }); rmSync(rootP, { recursive: true, force: true });
+        try { await platform?.close(); } catch {}
+        for (const id of [idP]) { await store.dropSchema(id).catch(() => undefined); await runner.query('DELETE FROM platform.consumer WHERE id = $1', [id]).catch(() => undefined); }
+        await pool.onModuleDestroy(); rmSync(rootP, { recursive: true, force: true });
     }
 });
 

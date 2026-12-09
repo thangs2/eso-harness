@@ -23,11 +23,11 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestRunner } from './helpers/pg-test-db.js';
 
-import { AuthService } from '../src/common/auth/auth.js';
 import { PgScopedDb } from '../src/common/db/isolation.js';
-import { createPlatformServer } from '../src/common/http/server.js';
+import { createPlatformControlPlane } from '../src/main.js';
 import { PgPlatformStore, RegistryService, type Actor } from '../src/platform/registry/index.js';
 
+process.env.ESO_DB_URL ||= process.env.ESO_TEST_DB_URL || '';
 const qcTest = process.env.ESO_TEST_DB_URL ? test : test.skip;
 const operator: Actor = { kind: 'operator', label: 'operator@test' };
 
@@ -57,14 +57,10 @@ describe('G-35-a — sufficiency accepts a scoped host token', () => {
             await store.upsertHost({ hostId, hostType: 'cli', label: hostId });
             await store.upsertHostRuntime({ hostId, runtimeId, runtimeKind: 'cli' });
 
-            const app = await createPlatformServer({
-                store,
-                auth: new AuthService({ user: 'operator', password: 'secret', token: 'operator-token' }),
-                scoped: new PgScopedDb(sql),
-            });
+            const app = await createPlatformControlPlane({ auth: { user: 'operator', password: 'secret', token: 'operator-token' } });
             await app.listen({ port: 0, host: '127.0.0.1' });
             servers.push(app);
-            const base = `http://127.0.0.1:${(app.server.address() as any).port}`;
+            const base = `http://127.0.0.1:${(app.getHttpServer().address() as any).port}`;
             const operatorAuth = `Basic ${Buffer.from('operator:secret').toString('base64')}`;
             const json = { 'content-type': 'application/json' };
 

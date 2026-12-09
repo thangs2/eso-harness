@@ -30,7 +30,8 @@ test('no UI link points at /events any more', () => {
 });
 
 test('the observations API the page used still exists for other surfaces', () => {
-  const server = read('eso/control-plane/src/common/http/server.ts');
-  assert.match(server, /consumers\/:id\/observations/);
-  assert.match(server, /consumers\/:id\/observations\/stream/);
+  const server = read('eso/control-plane/src/modules/observations/platform/platform-observations.controller.ts');
+  assert.match(server, /@Controller\('api\/v1\/consumers\/:id'\)/);
+  assert.match(server, /@Get\('observations'\)/);
+  assert.match(server, /@Get\('observations\/stream'\)/);
 });

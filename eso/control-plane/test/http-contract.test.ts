@@ -2,7 +2,7 @@
  * HTTP contract for the routes added by CR-010/CR-011.
  * These assert the status codes that AC-19/AC-20/AC-36 name, not just service behavior.
  */
-import { afterEach, describe, test } from 'node:test';
+import { after, afterEach, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -15,6 +15,9 @@ import { REQUEST_SPEC_REF } from '../src/platform/registry/types.js';
 
 const qcTest = hasTestDb() ? test : test.skip;
 const servers: any[] = [];
+let sharedFx: any;
+before(async () => { if (hasTestDb()) sharedFx = await openPgHttpApp(); });
+after(async () => { await sharedFx?.close(); });
 const roots: string[] = [];
 function tempRoot(): string { const root = mkdtempSync(join(tmpdir(), 'eso-http-')); roots.push(root); return root; }
 afterEach(async () => {
@@ -25,7 +28,7 @@ afterEach(async () => {
 
 describe('HTTP contract — CR-010/011 routes', () => {
     qcTest('AC-36-1/2/3 — ingest 202, duplicate, UNKNOWN_SCHEMA 400', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         const c = await fx.ensureConsumer({ prefix: 'hc-ing', root: tempRoot() });
         const { call } = fx;
         const event = { event_id: randomUUID(), occurred_at: new Date().toISOString(), kind: 'turn', schema: 'eso.event.v1', payload: { a: 1 } };
@@ -43,7 +46,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('AC-19-1/3 — evidence 201, PUT 405, unknown 404', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         const c = await fx.ensureConsumer({ prefix: 'hc-ev', root: tempRoot() });
         const { call } = fx;
         const created = await call(`/api/v1/consumers/${c.id}/evidence`, {
@@ -64,7 +67,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('AC-20-1 — memory propose trả 201 + status proposed', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         const c = await fx.ensureConsumer({ prefix: 'hc-mem', root: tempRoot() });
         const { call } = fx;
         const res = await call(`/api/v1/consumers/${c.id}/memory/facts`, {
@@ -76,7 +79,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('AC-38 — capability card hợp lệ 200; L4 thiếu cross-session bị từ chối', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         const c = await fx.ensureConsumer({ prefix: 'hc-cap', root: tempRoot() });
         const { call } = fx;
         const baseCard = {
@@ -113,9 +116,8 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('BUG-13 — config preview 200 + save stale 409 + save ok 200', async () => {
-        const fx = await openPgHttpApp();
+        const fx = sharedFx;
         const cid = testConsumerId('hc-cfg');
-        servers.push({ close: async () => { await fx.cleanupConsumer(cid).catch(() => undefined); await fx.close(); } });
         await fx.cleanupConsumer(cid);
         const { call } = fx;
         const root = tempRoot();
@@ -141,18 +143,18 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('self-upgrade list + arch ask reachable', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         const { call } = fx;
         const list = await call('/api/v1/self-upgrade/proposals');
         assert.equal(list.status, 200);
         assert.ok(Array.isArray(await list.json()));
 
-        const ask = await call('/api/v1/arch/ask', { method: 'POST', body: JSON.stringify({ kind: 'monolith', module: 'src/common/http/server.ts' }) });
+        const ask = await call('/api/v1/arch/ask', { method: 'POST', body: JSON.stringify({ kind: 'monolith', module: 'src/main.ts' }) });
         assert.equal(ask.status, 200);
     });
 
     qcTest('V2 telemetry — POST 202, unknown surface 422, summary counts', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         const { call } = fx;
         const cid = testConsumerId('hc-tel');
 
@@ -188,7 +190,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('P1 — observations accept decision.recorded, invalid payload is 422 OBSERVATION_INVALID', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         await fx.ensureConsumer({ id: 'fineso', root: tempRoot() });
         const { call } = fx;
 
@@ -233,7 +235,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('P6a — detail.signals: null for a legacy decision, echoes seeded signals, no back-fill', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         await fx.ensureConsumer({ id: 'signalo', root: tempRoot() });
         const { call } = fx;
 
@@ -286,7 +288,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('P2 — detail carries verdict; verdict route matches; silent trace ⇒ unknown + HOST_SILENT', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         await fx.ensureConsumer({ id: 'verdicto', root: tempRoot() });
         const { call } = fx;
 
@@ -356,7 +358,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('P4 — receipt route returns the id; verify route returns ok true', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         await fx.ensureConsumer({ id: 'receipto', root: tempRoot() });
         const { call } = fx;
 
@@ -430,7 +432,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('Q2 — scope/check with traceId then GET detail shows writeGate', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         const root = tempRoot();
         mkdirSync(join(root, 'src'), { recursive: true });
         mkdirSync(join(root, 'docs'), { recursive: true });
@@ -490,7 +492,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('P8 — detail has the 8 pipeline-v2 stages in fixed order + effectiveness', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         await fx.ensureConsumer({ id: 'pipelineo', root: tempRoot() });
         const { call } = fx;
 
@@ -578,7 +580,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('P8 — detail.jev: null for a legacy decision, echo + match, mismatch ⇒ JEV_BAND_MISMATCH', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         await fx.ensureConsumer({ id: 'jevvo', root: tempRoot() });
         const { call } = fx;
 
@@ -667,7 +669,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
     });
 
     qcTest('V2 telemetry — summary requires auth', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         const res = await fetch(`${fx.baseUrl}/api/v1/telemetry/summary`);
         assert.equal(res.status, 401);
     });
@@ -678,7 +680,7 @@ describe('HTTP contract — CR-010/011 routes', () => {
 // the UI button cannot call a route that was never registered.
 describe('HTTP contract — learning jev-band discovery', () => {
     qcTest('requires auth, and rejects an unknown consumer instead of returning an empty list', async () => {
-        const fx = await openPgHttpApp(); servers.push(fx);
+        const fx = sharedFx;
         const { call } = fx;
         const anonymous = await call('/api/v1/consumers/nobody/learning/jev-band/discover', {
             method: 'POST',

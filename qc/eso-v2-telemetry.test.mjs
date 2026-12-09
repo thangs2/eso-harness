@@ -31,7 +31,8 @@ const VERDICT = src('eso/ui/apps/control-plane/src/app/features/observatory/page
 // The raw-evidence <details> moved into the waterfall panel; the page keeps the telemetry emit.
 const WATERFALL = src('eso/ui/apps/control-plane/src/app/features/observatory/pages/request-detail/components/waterfall-panel.component.ts');
 const CLIENT = src('eso/ui/libs/api-client/client.ts');
-const SERVER = src('eso/control-plane/src/common/http/server.ts');
+const SERVER = src('eso/control-plane/src/modules/telemetry/platform/platform-telemetry.controller.ts');
+const APP_MODULE = src('eso/control-plane/src/app.module.ts');
 const SERVICE = src('eso/control-plane/src/modules/telemetry/telemetry.service.ts');
 const DDL = src('eso/control-plane/src/platform/registry/ddl.ts');
 const TYPES = src('eso/control-plane/src/platform/registry/types.ts');
@@ -91,18 +92,20 @@ test('SCN-V2-4 — the beacon body carries only surface/consumerId/session (no p
     }
 
     // The server passes the same three fields into the service, nothing else.
-    const routeStart = SERVER.indexOf("app.post('/api/v1/telemetry/ui'");
+    const routeStart = SERVER.indexOf("@Post('ui')");
     assert.ok(routeStart > 0, 'POST /api/v1/telemetry/ui not wired');
-    const route = SERVER.slice(routeStart, SERVER.indexOf("app.get('/api/v1/telemetry/summary'", routeStart));
+    const route = SERVER.slice(routeStart, SERVER.indexOf("@Get('summary')", routeStart));
     assert.match(route, /surface: body\?\.surface/);
     assert.match(route, /consumerId: body\?\.consumerId/);
     assert.match(route, /session: body\?\.session/);
-    assert.match(route, /reply\.code\(202\)/);
+    assert.match(route, /@HttpCode\(202\)/);
     assert.doesNotMatch(route, /body\?\.(prompt|userQuery|evidence|payload)/);
 });
 
 test('SCN-V2-5 — summary is authenticated and computes the documented ratio', () => {
-    assert.match(SERVER, /app\.get\('\/api\/v1\/telemetry\/summary', \{ preHandler: requireAuth \}/);
+    assert.match(SERVER, /@Get\('summary'\)/);
+    assert.doesNotMatch(SERVER, /@Public\(\)[\s\S]{0,80}@Get\('summary'\)/);
+    assert.match(APP_MODULE, /APP_GUARD, useClass: UnifiedAuthGuard/);
     assert.match(SERVICE, /ratio: denominator === 0 \? 0 : surface_views \/ denominator/);
     assert.match(SERVICE, /UI_SURFACE_SET\.has\(surface\)/);
     assert.match(SERVICE, /unknown ui surface/);

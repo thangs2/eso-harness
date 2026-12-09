@@ -1,4 +1,4 @@
-import { afterEach, describe, test } from 'node:test';
+import { after, afterEach, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hasTestDb, openPgHttpApp } from './helpers/pg-http-test.js';
 import { createTestRunner, testConsumerId } from './helpers/pg-test-db.js';
@@ -13,6 +13,10 @@ import { KnowledgeIndexService } from '../src/modules/knowledge/knowledge-index.
 const qcTest = hasTestDb() ? test : test.skip;
 const servers: any[] = [];
 const roots: string[] = [];
+let httpFx: any; let httpCid = ''; let httpBase = '';
+const httpHeaders = { 'content-type': 'application/json', authorization: 'Bearer token' };
+before(async () => { if (!hasTestDb()) return; const root = tempRoot(); httpFx = await openPgHttpApp(); httpCid = (await httpFx.ensureConsumer({ prefix: 'art4', root })).id; httpBase = httpFx.baseUrl; }, 15000);
+after(async () => { await httpFx?.close(); }, 15000);
 
 afterEach(async () => {
     for (const app of servers.splice(0)) await app.close();
@@ -208,70 +212,41 @@ describe('Slice 1 & Slice 2 — Artifacts & Knowledge Governance', () => {
         } finally { await close(); }
     });
 
-    qcTest('HTTP server: endpoints ingest, list, promote, and get artifact', async () => {
-        const root = tempRoot();
-        const fx = await openPgHttpApp();
-        servers.push({ close: () => fx.close() });
-        const consumer = await fx.ensureConsumer({ prefix: 'art4', root });
-        const cid = consumer.id;
-        const base = fx.baseUrl;
-        const headers = {
-            'content-type': 'application/json',
-            authorization: 'Bearer token',
-        };
-
-        // 1. Ingest
-        const ingestRes = await fetch(`${base}/api/v1/consumers/${cid}/artifacts`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-                title: 'Architecture Review',
-                origin: 'agent',
-                custodian: 'staging',
-                body: 'Review text',
-                metadata: { priority: 'high' },
-            }),
+    qcTest('HTTP server: ingest, list, and get artifact', async () => {
+        const ingestRes = await fetch(`${httpBase}/api/v1/consumers/${httpCid}/artifacts`, {
+            method: 'POST', headers: httpHeaders,
+            body: JSON.stringify({ title: 'Architecture Review', origin: 'agent', custodian: 'staging', body: 'Review text', metadata: { priority: 'high' } }),
         });
-
         assert.equal(ingestRes.status, 201);
         const ingested = await ingestRes.json() as any;
         assert.equal(ingested.title, 'Architecture Review');
         assert.equal(ingested.ktState, 'proposed');
         const artId = ingested.id;
 
-        // 2. List
-        const listRes = await fetch(`${base}/api/v1/consumers/${cid}/artifacts?ktState=proposed`, {
-            method: 'GET',
-            headers,
-        });
+        const listRes = await fetch(`${httpBase}/api/v1/consumers/${httpCid}/artifacts?ktState=proposed`, { headers: httpHeaders });
         assert.equal(listRes.status, 200);
         const listBody = await listRes.json() as any[];
         assert.equal(listBody.length, 1);
         assert.equal(listBody[0].id, artId);
 
-        // 3. Get single
-        const getRes = await fetch(`${base}/api/v1/consumers/${cid}/artifacts/${artId}`, {
-            method: 'GET',
-            headers,
-        });
+        const getRes = await fetch(`${httpBase}/api/v1/consumers/${httpCid}/artifacts/${artId}`, { headers: httpHeaders });
         assert.equal(getRes.status, 200);
-        const singleBody = await getRes.json() as any;
-        assert.equal(singleBody.id, artId);
+        assert.equal((await getRes.json() as any).id, artId);
+    });
 
-        // 4. Promote
-        const promoteRes = await fetch(`${base}/api/v1/consumers/${cid}/artifacts/${artId}/promote`, {
-            method: 'POST',
-            headers: { authorization: 'Bearer token' },
+    qcTest('HTTP server: promote artifact and 404 for missing artifact', async () => {
+        const created = await fetch(`${httpBase}/api/v1/consumers/${httpCid}/artifacts`, {
+            method: 'POST', headers: httpHeaders,
+            body: JSON.stringify({ title: 'Promote Me', origin: 'agent', custodian: 'staging', body: 'x', metadata: {} }),
+        });
+        assert.equal(created.status, 201);
+        const artId = (await created.json() as any).id;
+        const promoteRes = await fetch(`${httpBase}/api/v1/consumers/${httpCid}/artifacts/${artId}/promote`, {
+            method: 'POST', headers: { authorization: 'Bearer token' },
         });
         assert.equal(promoteRes.status, 200);
-        const promotedBody = await promoteRes.json() as any;
-        assert.equal(promotedBody.ktState, 'approved');
-
-        // 5. Get non-existent
-        const notFoundRes = await fetch(`${base}/api/v1/consumers/${cid}/artifacts/non-existent`, {
-            method: 'GET',
-            headers,
-        });
+        assert.equal((await promoteRes.json() as any).ktState, 'approved');
+        const notFoundRes = await fetch(`${httpBase}/api/v1/consumers/${httpCid}/artifacts/non-existent`, { headers: httpHeaders });
         assert.equal(notFoundRes.status, 404);
     });
 });

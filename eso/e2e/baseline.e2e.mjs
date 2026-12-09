@@ -3,7 +3,7 @@
  * L6.2 — baseline E2E: unified 404 + the whole Sprint 1 surface on a running control plane.
  *
  * Run (with eso/.env sourced): node eso/e2e/baseline.e2e.mjs
- * The harness starts `bun src/common/http/server.ts` on an ephemeral port, drives HTTP, and
+ * The harness starts `bun src/main.ts` on an ephemeral port, drives HTTP, and
  * removes its own consumer/schema afterwards.
  */
 import assert from 'node:assert/strict';
@@ -38,7 +38,7 @@ async function startServer() {
         ESO_DB_URL: process.env.ESO_TEST_DB_URL,
     };
     if (!env.ESO_TEST_DB_URL) throw new Error('ESO_TEST_DB_URL must be set (source eso/.env)');
-    const child = spawn('bun', [process.env.ESO_E2E_ENTRYPOINT || 'src/common/http/server.ts'], {
+    const child = spawn('bun', [process.env.ESO_E2E_ENTRYPOINT || 'src/main.ts'], {
         cwd: CONTROL_PLANE,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
