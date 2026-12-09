@@ -1,33 +1,16 @@
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { CONTROL_PLANE_API_CLIENT } from '../tokens.js';
-import type { ConsumerSummary, ConsumerListResponse, ConsumerPlan, ConsumerProfile, FsBrowseResponse, FsResolveDirectoryResponse, HostDiscoveryDto, McpDiscoveryDto, SetupConsumerPayload, StackVersionsDto, WorkerConfigDto, WorkerPolicyResultDto, WorkerImportPreviewDto, WorkerImportRecordDto, RuleFileDto, RuleImportPreviewDto, MaterialSummaryDto, FlowDefinitionDto, FlowSummaryDto, FlowValidationDto, FlowProposalDto, WorkerSourceStatusDto, PluginManifestDto, ConsumerPluginDto, ProviderRecordDto, JiraProjectDto, KnowledgeSummaryDto, KnowledgeDocDto, KnowledgeFindingDto, KnowledgeSufficiencyDto, KnowledgeDocDetailDto, KnowledgeCheckDto, KnowledgeRetrievalDto, KnowledgeEmbeddingStatusDto, KnowledgeEmbeddingResultDto, HostRuntimeDto, HostDto, WorkerPlacementDto, ObservationDto, LegacyHarnessReportDto, LegacyHarnessArchiveDto, HarnessMigrationPreviewDto, HarnessMigrationResultDto, ConflictResolutionResultDto, JudgmentResponseDto, JevDecisionDto, GraphImpactResponseDto, LearningProposalDto, JevBandDiscoverResultDto, ProvisionConsumerResponse, BoundaryViewDto, FolderPolicyDto, BoundaryGrantDto, ConsumerArtifactDto, ReconciliationScanScope, SdlcPipelineStageCoverageDto, PostgresKnowledgeStatsDto, ReconciliationGapDto, ReconciliationScanResultDto, ReconciliationGapsResponseDto } from '../../../../../../libs/api-client/types.js';
+import { ConsumerRegistryStore } from '../../shared/consumer-registry/consumer-registry.store.js';
+import type { ConsumerListResponse, ConsumerPlan, ConsumerProfile, FsBrowseResponse, FsResolveDirectoryResponse, HostDiscoveryDto, McpDiscoveryDto, SetupConsumerPayload, StackVersionsDto, WorkerConfigDto, WorkerPolicyResultDto, WorkerImportPreviewDto, WorkerImportRecordDto, RuleFileDto, RuleImportPreviewDto, MaterialSummaryDto, FlowDefinitionDto, FlowSummaryDto, FlowValidationDto, FlowProposalDto, WorkerSourceStatusDto, PluginManifestDto, ConsumerPluginDto, ProviderRecordDto, JiraProjectDto, KnowledgeSummaryDto, KnowledgeDocDto, KnowledgeFindingDto, KnowledgeSufficiencyDto, KnowledgeDocDetailDto, KnowledgeCheckDto, KnowledgeRetrievalDto, KnowledgeEmbeddingStatusDto, KnowledgeEmbeddingResultDto, HostRuntimeDto, HostDto, WorkerPlacementDto, ObservationDto, LegacyHarnessReportDto, LegacyHarnessArchiveDto, HarnessMigrationPreviewDto, HarnessMigrationResultDto, ConflictResolutionResultDto, JudgmentResponseDto, JevDecisionDto, GraphImpactResponseDto, LearningProposalDto, JevBandDiscoverResultDto, ProvisionConsumerResponse, BoundaryViewDto, FolderPolicyDto, BoundaryGrantDto, ConsumerArtifactDto, ReconciliationScanScope, SdlcPipelineStageCoverageDto, PostgresKnowledgeStatsDto, ReconciliationGapDto, ReconciliationScanResultDto, ReconciliationGapsResponseDto } from '../../../../../../libs/api-client/types.js';
 
 @Injectable({ providedIn: 'root' })
 export class ConsumerProfileService {
     private readonly client = inject(CONTROL_PLANE_API_CLIENT, { optional: true });
-    /** Bumped after any lifecycle/create action so the shell and list reload. */
-    readonly consumersVersion = signal(0);
-    private readonly bump = () => this.consumersVersion.update((value) => value + 1);
+    private readonly registry = inject(ConsumerRegistryStore);
 
     list(): Promise<ConsumerListResponse> {
         if (!this.client) return Promise.resolve({ items: [] });
         return this.client.listConsumers();
-    }
-
-    listDeleted(): Promise<ConsumerListResponse> {
-        if (!this.client) return Promise.resolve({ items: [] });
-        return this.client.listDeletedConsumers();
-    }
-
-    async retire(id: string): Promise<ConsumerSummary> { const result = await this.requireClient().retireConsumer(id); this.bump(); return result; }
-    async reactivate(id: string): Promise<ConsumerSummary> { const result = await this.requireClient().reactivateConsumer(id); this.bump(); return result; }
-    async remove(id: string): Promise<ConsumerSummary> { const result = await this.requireClient().deleteConsumer(id); this.bump(); return result; }
-    async restore(id: string): Promise<ConsumerSummary> { const result = await this.requireClient().restoreConsumer(id); this.bump(); return result; }
-    async purge(id: string, confirmId: string): Promise<ConsumerSummary> { const result = await this.requireClient().purgeConsumer(id, confirmId); this.bump(); return result; }
-
-    private requireClient() {
-        if (!this.client) throw new Error('API client is not configured');
-        return this.client;
     }
 
     async get(project: string): Promise<ConsumerProfile> {
@@ -421,7 +404,7 @@ export class ConsumerProfileService {
     async createSetup(payload: SetupConsumerPayload): Promise<{ id: string }> {
         if (!this.client) throw new Error('API client is not configured');
         const result = await this.client.createConsumerSetup(payload);
-        this.bump();
+        this.registry.bump();
         return result;
     }
 

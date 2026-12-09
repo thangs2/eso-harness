@@ -41,7 +41,7 @@
                     <span class="workbench-code">{{ flow.id }}</span>
                     @if (renaming()) {
                         <div class="rename-row">
-                            <input class="rename-input" [value]="renameDraft()" (input)="renameDraft.set($any($event.target).value)" (keydown.enter)="saveRename()" (keydown.escape)="cancelRename()" aria-label="Flow name" autofocus>
+                            <input class="rename-input" [value]="renameDraft()" (input)="onRenameInput($event)" (keydown.enter)="saveRename()" (keydown.escape)="cancelRename()" aria-label="Flow name" autofocus>
                             <button mat-flat-button color="primary" type="button" (click)="saveRename()" [disabled]="renameSaving() || !renameDraft().trim()">{{ renameSaving() ? 'Saving…' : 'Save' }}</button>
                             <button mat-stroked-button type="button" (click)="cancelRename()" [disabled]="renameSaving()">Cancel</button>
                         </div>

@@ -18,7 +18,7 @@ function scanDir(dir) {
         const stat = statSync(fullPath);
         if (stat.isDirectory()) {
             scanDir(fullPath);
-        } else if (stat.isFile() && (entry.endsWith('.ts') || entry.endsWith('.js'))) {
+        } else if (stat.isFile() && (entry.endsWith('.ts') || entry.endsWith('.js') || entry.endsWith('.html'))) {
             validateFile(fullPath);
         }
     }
@@ -29,7 +29,25 @@ function validateFile(filePath) {
     const content = readFileSync(filePath, 'utf-8');
 
     // Strip comments for code check
-    const codeOnly = content.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '');
+    const codeOnly = content.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '').replace(/<!--[\s\S]*?-->/g, '');
+
+    // Forbidden interaction/Template escapes. Ratchet: enforce on the consumer slice now; legacy
+    // pages outside it are migrated separately rather than silently grandfathered by this gate.
+    const guarded = rel === 'features/consumers/pages/consumers.page.ts'
+        || rel === 'features/consumers/pages/consumers.page.html'
+        || rel === 'features/consumers/pages/consumer-detail.page.ts'
+        || rel === 'features/consumers/pages/consumer-detail.page.html'
+        || /^core\/consumers\//.test(rel)
+        || rel === 'layout/shell/shell.component.html';
+    if (guarded) {
+        if (/\b(?:globalThis|window)\.(?:confirm|alert|prompt)\s*\(/.test(codeOnly)) {
+            errors.push(`[Rule] ${rel} uses native confirm/alert/prompt — use a dialog component`);
+        }
+        if (/\$any\s*\(/.test(content)) {
+            errors.push(`[Rule] ${rel} uses $any( — type the event handler instead`);
+        }
+    }
+    if (filePath.endsWith('.html')) return;
 
     // Rule INV-UI-03: Never import packages/harness-*
     if (content.includes('packages/harness-')) {

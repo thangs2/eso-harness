@@ -84,8 +84,8 @@
         <p class="muted">Retire keeps the schema and data. Delete is a soft delete; data remains until Purge from the consumers list.</p>
         @if (actionError(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
         <div class="danger-actions">
-            <button mat-stroked-button type="button" [disabled]="busy()" (click)="retire()">Retire</button>
-            <button mat-stroked-button color="warn" type="button" [disabled]="busy()" (click)="softDelete()">Delete (soft)</button>
+            <button mat-stroked-button type="button" [disabled]="busy()" (click)="openLifecycle('retire')">Retire</button>
+            <button mat-stroked-button color="warn" type="button" [disabled]="busy()" (click)="openLifecycle('remove')">Delete (soft)</button>
         </div>
     </section>
 } @else if (error(); as message) {
@@ -93,3 +93,18 @@
 } @else {
     <section class="panel"><p class="loading-label">Loading consumer…</p></section>
 }
+
+<dialog #lifecycleDialog class="eso-sheet" aria-labelledby="lifecycle-title" aria-describedby="lifecycle-body" (cancel)="closeLifecycle()">
+    <div class="eso-sheet-panel dialog-panel">
+        <h2 id="lifecycle-title">{{ pending() === 'retire' ? 'Retire consumer?' : 'Delete consumer?' }}</h2>
+        <p id="lifecycle-body">
+            {{ pending() === 'retire'
+                ? 'Retire keeps the schema and data. The consumer becomes read-only and leaves the active list.'
+                : 'This is a soft delete. Data is retained; restore it from the Deleted filter on /consumers.' }}
+        </p>
+        <div class="dialog-actions">
+            <button mat-stroked-button type="button" (click)="closeLifecycle()">Cancel</button>
+            <button mat-flat-button color="warn" type="button" [disabled]="busy()" (click)="confirmLifecycle()">Confirm</button>
+        </div>
+    </div>
+</dialog>

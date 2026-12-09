@@ -83,7 +83,7 @@
         @if (paletteOpen()) {
             <div class="palette-backdrop" (click)="paletteOpen.set(false)">
                 <section class="palette" role="dialog" aria-modal="true" aria-label="Command palette" (click)="$event.stopPropagation()">
-                    <input class="palette-input" autofocus type="search" placeholder="Search pages or consumers…" [value]="paletteQuery()" (input)="paletteQuery.set($any($event.target).value)" (keydown.escape)="paletteOpen.set(false)" aria-label="Search pages or consumers">
+                    <input class="palette-input" autofocus type="search" placeholder="Search pages or consumers…" [value]="paletteQuery()" (input)="setPaletteQuery($event)" (keydown.escape)="paletteOpen.set(false)" aria-label="Search pages or consumers">
                     <div class="palette-results">
                         @for (item of paletteResults(); track item.path) {
                             <button type="button" class="palette-item" (click)="go(item.path)">

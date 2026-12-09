@@ -23,6 +23,7 @@ const SCN = doc('06.analysis/03.scn/SCN-04.md');
 const RTM = doc('06.analysis/04.rtm/RTM-CON-01.md');
 const UI = doc('08.ui-design/20.pages/02.consumers.md');
 const PAGE = src('eso/ui/apps/control-plane/src/app/features/consumers/pages/consumers.page.ts');
+const STORE = src('eso/ui/apps/control-plane/src/app/features/consumers/state/consumers-list.store.ts');
 
 test('AC-04-1…3 · API list có test thật và dòng RTM', () => {
     assert.ok(existsSync(new URL('../eso/control-plane/test/registry.test.ts', import.meta.url)), 'registry.test.ts phải tồn tại');
@@ -38,8 +39,10 @@ test('AC-04-4 · 3 số tính từ danh sách đã tải', () => {
 });
 
 test('AC-04-5 · filter client-side + empty khi không khớp', () => {
-    assert.match(PAGE, /statusFilter\s*=\s*signal/);
-    assert.match(PAGE, /visible\s*=\s*computed/);
+    assert.match(PAGE, /statusFilter = this\.store\.filter/);
+    assert.match(STORE, /filter = signal/);
+    assert.match(PAGE, /visible = this\.store\.visible/);
+    assert.match(STORE, /visible = computed/);
     assert.match(PAGE, /No consumers match this filter/);
     assert.match(UI, /Status.*All|\bAll\b.*Ready/);
 });
@@ -52,8 +55,8 @@ test('AC-04-6 · Details / Observatory / Create điều hướng đúng', () => 
 });
 
 test('AC-04-7 · lỗi có mã, SRS định nghĩa cả hai', () => {
-    assert.match(PAGE, /CONS_DENIED/);
-    assert.match(PAGE, /CONS_UPSTREAM_FAILED/);
+    assert.match(STORE, /CONS_DENIED/);
+    assert.match(STORE, /CONS_UPSTREAM_FAILED/);
     for (const code of ['CONS_DENIED', 'CONS_UPSTREAM_FAILED']) {
         assert.match(SRS_IF, new RegExp(code), `SRS thiếu ${code}`);
     }

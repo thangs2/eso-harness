@@ -46,4 +46,8 @@ export class BoundariesSimulatorComponent {
         this.pathChange.emit(preset.path);
         this.actionChange.emit(preset.action);
     }
+
+    onPathInput(event: Event): void {
+        this.pathChange.emit((event.target as HTMLInputElement).value);
+    }
 }

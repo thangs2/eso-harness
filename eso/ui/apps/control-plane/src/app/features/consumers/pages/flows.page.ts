@@ -181,6 +181,10 @@ export class FlowsPage implements OnInit {
         this.renaming.set(true);
     }
 
+    onRenameInput(event: Event): void {
+        this.renameDraft.set((event.target as HTMLInputElement).value);
+    }
+
     cancelRename(): void {
         this.renaming.set(false);
         this.renameDraft.set('');

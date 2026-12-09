@@ -1,7 +1,8 @@
-import { Component, ChangeDetectionStrategy, OnInit, inject, signal, computed } from '@angular/core';
+import { Component, ChangeDetectionStrategy, ElementRef, OnInit, inject, signal, computed, viewChild } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { ConsumerProfileService } from '../../../core/consumers/consumer-profile.service.js';
+import { ConsumerLifecycleService } from '../../../core/consumers/consumer-lifecycle.service.js';
 import { ReconciliationService } from '../services/reconciliation.service.js';
 import type { ConsumerProfile } from '../../../../../../../libs/api-client/types.js';
 
@@ -15,6 +16,7 @@ import type { ConsumerProfile } from '../../../../../../../libs/api-client/types
 })
 export class ConsumerDetailPage implements OnInit {
     private readonly service = inject(ConsumerProfileService);
+    private readonly lifecycle = inject(ConsumerLifecycleService);
     private readonly route = inject(ActivatedRoute);
     private readonly router = inject(Router);
     private readonly reconciliation = inject(ReconciliationService);
@@ -25,6 +27,9 @@ export class ConsumerDetailPage implements OnInit {
     readonly gapCount = computed(() => this.reconciliation.gaps().filter((g) => g.status === 'open').length);
     readonly actionError = signal('');
     readonly busy = signal(false);
+    readonly pending = signal<'retire' | 'remove' | null>(null);
+    private readonly lifecycleDialog = viewChild<ElementRef<HTMLDialogElement>>('lifecycleDialog');
+    private returnFocus: HTMLElement | null = null;
     readonly stagedCount = computed(() => this.reconciliation.gaps().filter((g) => g.status === 'staged_in_inbox').length);
 
     ngOnInit(): void {
@@ -47,22 +52,33 @@ export class ConsumerDetailPage implements OnInit {
     }
 
 
-    async retire(): Promise<void> {
-        const p = this.profile();
-        if (!p || !globalThis.confirm(`Retire consumer ${p.id}? Data and schema are kept.`)) return;
-        this.busy.set(true); this.actionError.set('');
-        try { await this.service.retire(p.id); await this.router.navigate(['/consumers']); }
-        catch (err) { const e = err as { code?: string; detail?: string; message?: string }; this.actionError.set(`${e?.code || 'RETIRE_FAILED'} — ${e?.detail || e?.message || 'Retire failed'}`); }
-        finally { this.busy.set(false); }
+    openLifecycle(action: 'retire' | 'remove'): void {
+        this.returnFocus = document.activeElement as HTMLElement | null;
+        this.pending.set(action);
+        this.actionError.set('');
+        const dialog = this.lifecycleDialog()?.nativeElement;
+        if (dialog && !dialog.open) dialog.showModal();
     }
 
-    async softDelete(): Promise<void> {
+    closeLifecycle(): void {
+        this.pending.set(null);
+        this.lifecycleDialog()?.nativeElement.close();
+        this.returnFocus?.focus();
+    }
+
+    async confirmLifecycle(): Promise<void> {
         const p = this.profile();
-        if (!p || !globalThis.confirm(`Delete consumer ${p.id}? It is hidden but data is retained; restore from /consumers.`)) return;
+        const action = this.pending();
+        if (!p || !action) return;
         this.busy.set(true); this.actionError.set('');
-        try { await this.service.remove(p.id); await this.router.navigate(['/consumers']); }
-        catch (err) { const e = err as { code?: string; detail?: string; message?: string }; this.actionError.set(`${e?.code || 'DELETE_FAILED'} — ${e?.detail || e?.message || 'Delete failed'}`); }
-        finally { this.busy.set(false); }
+        try {
+            if (action === 'retire') await this.lifecycle.retire(p.id);
+            else await this.lifecycle.remove(p.id);
+            await this.router.navigate(['/consumers']);
+        } catch (err) {
+            const e = err as { code?: string; detail?: string; message?: string };
+            this.actionError.set(`${e?.code || (action === 'retire' ? 'RETIRE_FAILED' : 'DELETE_FAILED')} — ${e?.detail || e?.message || 'Lifecycle action failed'}`);
+        } finally { this.busy.set(false); }
     }
 
     enabled(map: Record<string, unknown>): string {

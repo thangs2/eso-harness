@@ -4,6 +4,7 @@ import { filter } from 'rxjs/operators';
 import { MatMenuModule } from '@angular/material/menu';
 import { AuthService } from '../../core/auth/auth.service.js';
 import { ConsumerProfileService } from '../../core/consumers/consumer-profile.service.js';
+import { ConsumerRegistryStore } from '../../shared/consumer-registry/consumer-registry.store.js';
 import { ShellSummaryStore } from '../../shared/shell-summary/shell-summary.store.js';
 import type { ConsumerListResponse } from '../../../../../../libs/api-client/types.js';
 
@@ -32,6 +33,7 @@ export class ShellComponent {
     readonly auth = inject(AuthService);
     private readonly router = inject(Router);
     private readonly profiles = inject(ConsumerProfileService);
+    private readonly registry = inject(ConsumerRegistryStore);
     private readonly shellSummary = inject(ShellSummaryStore);
     private readonly url = signal(this.router.url);
     readonly menuOpen = signal(false);
@@ -101,7 +103,7 @@ export class ShellComponent {
     constructor() {
         effect(() => {
             if (this.auth.isAuthenticated()) {
-                this.profiles.consumersVersion();
+                this.registry.version();
                 this.loadConsumers();
             }
         });
@@ -128,6 +130,10 @@ export class ShellComponent {
             event.preventDefault();
             this.paletteOpen.set(true);
         }
+    }
+
+    setPaletteQuery(event: Event): void {
+        this.paletteQuery.set((event.target as HTMLInputElement).value);
     }
 
     go(path: string): void {

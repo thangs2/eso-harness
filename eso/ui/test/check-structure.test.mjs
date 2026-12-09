@@ -154,3 +154,28 @@ test('placement: a store outside state/ and shared/ is still rejected', () => {
     assert.equal(r.ok, false, 'a store directly under the feature must fail');
     assert.match(r.out, /\[Placement\]/);
 });
+
+// ── Interaction/template ratchet for the consumer slice: native dialogs and $any() are CRITICAL.
+test('consumer page: native confirm/alert/prompt is rejected', () => {
+    const r = run({
+        'features/consumers/pages/consumers.page.ts': PAGE("export class P { go(): void { globalThis.confirm('x'); } }"),
+    });
+    assert.equal(r.ok, false, 'native confirm must fail the structure gate');
+    assert.match(r.out, /confirm\/alert\/prompt/);
+});
+
+test('consumer template: $any() is rejected', () => {
+    const r = run({
+        'features/consumers/pages/consumers.page.html': '<input (input)="set($any($event.target).value)">\n',
+    });
+    assert.equal(r.ok, false, 'template $any() must fail the structure gate');
+    assert.match(r.out, /\$any\(/);
+});
+
+test('consumer page: typed handler and dialog markup pass', () => {
+    const r = run({
+        'features/consumers/pages/consumers.page.ts': PAGE("export class P { set(e: Event): void { void e; } }"),
+        'features/consumers/pages/consumers.page.html': '<input (input)="set($event)">\n<dialog class="eso-sheet"></dialog>\n',
+    });
+    assert.equal(r.ok, true, `typed handler/dialog must pass\n${r.out}`);
+});

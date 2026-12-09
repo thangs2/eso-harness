@@ -30,7 +30,7 @@
             <input
                 matInput
                 [value]="simPath()"
-                (input)="pathChange.emit($any($event.target).value)"
+                (input)="onPathInput($event)"
                 placeholder="e.g. data-lake/raw/trades.parquet, .env.production, scripts/deploy.sh"
                 aria-label="Simulation target path"
             >

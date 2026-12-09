@@ -1,94 +1,161 @@
-<header class="page-header">
-    <div>
-        <p class="eyebrow">Control Plane</p>
-        <h1>Consumers</h1>
-        <p class="subtitle">Registered consumers, provisioning status and control-plane version.</p>
-    </div>
-    <a mat-flat-button color="primary" routerLink="/setup">Create consumer</a>
-</header>
+<div class="consumers-page">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">Control Plane</p>
+            <h1>Consumers</h1>
+            <p class="subtitle">Registered consumers, provisioning status and control-plane version.</p>
+        </div>
+        <a mat-flat-button color="primary" routerLink="/setup">Create consumer</a>
+    </header>
 
-<div class="filters">
-    <mat-form-field appearance="outline" subscriptSizing="dynamic" density="-4" class="status-filter">
-        <mat-label>Status</mat-label>
-        <mat-select [value]="statusFilter()" (selectionChange)="onFilterChange($event.value)" aria-label="Filter by status">
-            <mat-option value="all">All</mat-option>
-            <mat-option value="ready">Ready</mat-option>
-            <mat-option value="retired">Retired</mat-option>
-            <mat-option value="deleted">Deleted</mat-option>
-        </mat-select>
-    </mat-form-field>
-    <span class="filter-count">{{ visible().length }} / {{ statusFilter() === 'deleted' ? deletedItems().length : items().length }}</span>
-</div>
-
-<div class="stats-row">
-    <div class="stat"><span class="stat-value">{{ items().length }}</span><span class="stat-label">consumers</span></div>
-    <div class="stat"><span class="stat-value">{{ readyCount() }}</span><span class="stat-label">ready</span></div>
-    <div class="stat"><span class="stat-value">{{ latest() || '—' }}</span><span class="stat-label">last update</span></div>
-</div>
-
-@if (error(); as message) {
-    <p class="form-error" role="alert">@if (errorCode()) { <strong>{{ errorCode() }}</strong> — }{{ message }}</p>
-}
-@if (actionError(); as message) {
-    <p class="form-error" role="alert">{{ message }}</p>
-}
-@if (loading() || (statusFilter() === 'deleted' && loadingDeleted())) {
-    <section class="panel"><p class="loading-label">Loading consumers…</p></section>
-} @else if (visible().length === 0) {
-    <section class="panel empty-panel">
-        <h2>{{ items().length === 0 ? 'No consumers yet' : 'No consumers match this filter' }}</h2>
-        <p>{{ items().length === 0 ? 'Start by declaring the consumer repo and harness settings.' : 'Clear the status filter to see all consumers.' }}</p>
-        @if (items().length === 0) { <a class="btn-primary" routerLink="/setup">Create consumer</a> }
+    <section class="filters" aria-label="Consumer filters">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="status-filter">
+            <mat-label>Status</mat-label>
+            <mat-select [value]="statusFilter()" (selectionChange)="onFilterChange($event.value)" aria-label="Filter by status">
+                <mat-option value="all">All</mat-option>
+                <mat-option value="ready">Ready</mat-option>
+                <mat-option value="retired">Retired</mat-option>
+                <mat-option value="deleted">Deleted</mat-option>
+            </mat-select>
+        </mat-form-field>
+        <span class="filter-count">{{ visible().length }} / {{ statusFilter() === 'deleted' ? deletedItems().length : items().length }}</span>
     </section>
-} @else {
-    <section class="panel table-panel">
-        <table class="turns-table" aria-label="Consumer list">
-            <thead><tr><th>Consumer</th><th>Repo</th><th>Status</th><th>Version</th><th>Updated</th><th></th></tr></thead>
-            <tbody>
+
+    <section class="stats-row" aria-label="Registry totals">
+        <div class="stat"><span class="stat-value">{{ items().length }}</span><span class="stat-label">consumers</span></div>
+        <div class="stat"><span class="stat-value">{{ readyCount() }}</span><span class="stat-label">ready</span></div>
+        <div class="stat"><span class="stat-value">{{ latest() || '—' }}</span><span class="stat-label">last update</span></div>
+    </section>
+
+    <p class="sr-only" aria-live="polite">{{ actionNotice() || actionError() }}</p>
+
+    @if (error(); as message) {
+        <p class="form-error" role="alert"><strong>{{ errorCode() }}</strong> — {{ message }}</p>
+        <button mat-stroked-button type="button" (click)="ngOnInit()">Retry</button>
+    }
+    @if (actionError(); as message) {
+        <p class="form-error" role="alert">{{ message }}</p>
+    }
+
+    @if (loading() || (statusFilter() === 'deleted' && loadingDeleted())) {
+        <section class="panel"><p class="loading-label">Loading consumers…</p></section>
+    } @else if (visible().length === 0) {
+        <section class="panel empty-panel">
+            <h2>{{ items().length === 0 ? 'No consumers yet' : 'No consumers match this filter' }}</h2>
+            <p>{{ items().length === 0 ? 'Start by declaring the consumer repo and harness settings.' : 'Clear the status filter to see all consumers.' }}</p>
+            @if (items().length === 0) { <a mat-flat-button color="primary" routerLink="/setup">Create consumer</a> }
+            @else { <button mat-stroked-button type="button" (click)="onFilterChange('all')">Clear filter</button> }
+        </section>
+    } @else {
+        <section class="panel table-panel">
+            <div class="consumer-table-wrap">
+                <table class="turns-table" aria-label="Consumer list">
+                    <thead><tr><th scope="col">Consumer</th><th scope="col">Repo</th><th scope="col">Status</th><th scope="col">Version</th><th scope="col">Updated</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                    <tbody>
+                        @for (item of visible(); track item.id) {
+                            <tr>
+                                <td class="col-work" data-label="Consumer">
+                                    <strong>{{ item.name || item.id }}</strong>
+                                    @if (item.name && item.name !== item.id) { <br><small>{{ item.id }}</small> }
+                                </td>
+                                <td data-label="Repo"><span class="repo-path">{{ item.root }}</span></td>
+                                <td data-label="Status"><span class="pill" [class.pill-warn]="item.status !== 'ready'">{{ item.status }}</span></td>
+                                <td data-label="Version">v{{ item.version }}</td>
+                                <td data-label="Updated">{{ item.updatedAt | date: 'dd/MM/yyyy HH:mm' }}</td>
+                                <td class="consumer-actions" data-label="Actions">
+                                    <div class="consumer-actions-inner">
+                                        @if (item.status === 'ready') {
+                                            <a mat-button [routerLink]="['/consumers', item.id]">Details</a>
+                                            <a mat-button [routerLink]="['/observatory']" [queryParams]="{ consumer: item.id }">Observatory</a>
+                                        }
+                                        @if (item.status === 'retired') {
+                                            <button mat-button type="button" (click)="openConfirm(item, 'reactivate')">Reactivate</button>
+                                        }
+                                        @if (item.status === 'deleted') {
+                                            <button mat-button type="button" (click)="openConfirm(item, 'restore')">Restore</button>
+                                        }
+                                        @if (item.status !== 'purged') {
+                                            <button mat-icon-button [matMenuTriggerFor]="rowMenu" [attr.aria-label]="'More actions for ' + item.id">
+                                                <span aria-hidden="true">⋯</span>
+                                            </button>
+                                            <mat-menu #rowMenu="matMenu">
+                                                @if (item.status === 'ready') {
+                                                    <button mat-menu-item type="button" (click)="openConfirm(item, 'retire')">Retire</button>
+                                                }
+                                                @if (item.status === 'ready' || item.status === 'retired') {
+                                                    <button mat-menu-item type="button" (click)="openConfirm(item, 'remove')">Delete (soft)</button>
+                                                }
+                                                @if (item.status === 'retired' || item.status === 'deleted') {
+                                                    <button mat-menu-item type="button" (click)="openPurge(item)">Purge permanently…</button>
+                                                }
+                                            </mat-menu>
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="consumer-cards" aria-label="Consumer list">
                 @for (item of visible(); track item.id) {
-                    <tr>
-                        <td class="col-work" data-label="Consumer">
+                    <article class="consumer-card">
+                        <header>
                             <strong>{{ item.name || item.id }}</strong>
-                            @if (item.name && item.name !== item.id) { <br><small>{{ item.id }}</small> }
-                        </td>
-                        <td data-label="Repo"><span class="repo-path">{{ item.root }}</span></td>
-                        <td data-label="Status"><span class="pill" [class.pill-warn]="item.status !== 'ready'">{{ item.status }}</span></td>
-                        <td data-label="Version">v{{ item.version }}</td>
-                        <td data-label="Updated">{{ item.updatedAt | date: 'dd/MM/yyyy HH:mm' }}</td>
-                        <td class="col-actions" data-label="Actions">
+                            <span class="pill" [class.pill-warn]="item.status !== 'ready'">{{ item.status }}</span>
+                        </header>
+                        <p class="repo-path">{{ item.root }}</p>
+                        <dl>
+                            <dt>Version</dt><dd>v{{ item.version }}</dd>
+                            <dt>Updated</dt><dd>{{ item.updatedAt | date: 'dd/MM/yyyy HH:mm' }}</dd>
+                        </dl>
+                        <div class="card-actions">
                             @if (item.status === 'ready') {
-                                <a class="btn-why" [routerLink]="['/consumers', item.id]">Details</a>
-                                <a class="btn-why" [routerLink]="['/observatory']" [queryParams]="{ consumer: item.id }">Observatory</a>
-                                <button type="button" class="btn-why" [disabled]="busyId() === item.id" (click)="confirmAndAct(item, 'retire')">Retire</button>
-                                <button type="button" class="btn-danger" [disabled]="busyId() === item.id" (click)="confirmAndAct(item, 'remove')">Delete</button>
-                            } @else if (item.status === 'retired') {
-                                <button type="button" class="btn-why" [disabled]="busyId() === item.id" (click)="confirmAndAct(item, 'reactivate')">Reactivate</button>
-                                <button type="button" class="btn-danger" [disabled]="busyId() === item.id" (click)="confirmAndAct(item, 'remove')">Delete</button>
-                                <button type="button" class="btn-danger" [disabled]="busyId() === item.id" (click)="openPurge(item)">Purge</button>
-                            } @else if (item.status === 'deleted') {
-                                <button type="button" class="btn-why" [disabled]="busyId() === item.id" (click)="confirmAndAct(item, 'restore')">Restore</button>
-                                <button type="button" class="btn-danger" [disabled]="busyId() === item.id" (click)="openPurge(item)">Purge</button>
+                                <a mat-button [routerLink]="['/consumers', item.id]">Details</a>
+                                <a mat-button [routerLink]="['/observatory']" [queryParams]="{ consumer: item.id }">Observatory</a>
                             }
-                        </td>
-                    </tr>
+                            @if (item.status === 'retired') { <button mat-button type="button" (click)="openConfirm(item, 'reactivate')">Reactivate</button> }
+                            @if (item.status === 'deleted') { <button mat-button type="button" (click)="openConfirm(item, 'restore')">Restore</button> }
+                            @if (item.status !== 'purged') {
+                                <button mat-icon-button [matMenuTriggerFor]="cardMenu" [attr.aria-label]="'More actions for ' + item.id"><span aria-hidden="true">⋯</span></button>
+                                <mat-menu #cardMenu="matMenu">
+                                @if (item.status === 'ready') { <button mat-menu-item type="button" (click)="openConfirm(item, 'retire')">Retire</button> }
+                                @if (item.status === 'ready' || item.status === 'retired') { <button mat-menu-item type="button" (click)="openConfirm(item, 'remove')">Delete (soft)</button> }
+                                    @if (item.status === 'retired' || item.status === 'deleted') { <button mat-menu-item type="button" (click)="openPurge(item)">Purge permanently…</button> }
+                                </mat-menu>
+                            }
+                        </div>
+                    </article>
                 }
-            </tbody>
-        </table>
-    </section>
-}
-
-@if (purgeTarget(); as target) {
-    <div class="modal-backdrop" role="presentation">
-        <section class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="purge-title">
-            <h2 id="purge-title">Purge {{ target.id }}</h2>
-            <p>This permanently drops <code>c_{{ target.id }}</code> with <code>CASCADE</code> and removes <code>.harness/config.json</code> only when ESO generated it. The source repository on disk is <strong>not</strong> deleted. The registry keeps a <code>purged</code> audit record.</p>
-            <label for="purge-confirm">Type <strong>{{ target.id }}</strong> to confirm</label>
-            <input id="purge-confirm" [value]="purgeConfirm()" (input)="purgeConfirm.set($any($event.target).value)" autocomplete="off">
-            @if (purgeError(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
-            <div class="modal-actions">
-                <button type="button" mat-stroked-button (click)="closePurge()">Cancel</button>
-                <button type="button" mat-flat-button color="warn" [disabled]="purgeConfirm() !== target.id || busyId() === target.id" (click)="confirmPurge()">Purge permanently</button>
             </div>
         </section>
+    }
+</div>
+
+<dialog #confirmDialog class="eso-sheet" aria-labelledby="confirm-title" aria-describedby="confirm-body" (cancel)="closeConfirm()">
+    <div class="eso-sheet-panel dialog-panel">
+        <h2 id="confirm-title">{{ confirmTitle() }}</h2>
+        <p id="confirm-body">{{ confirmBody() }}</p>
+        <div class="dialog-actions">
+            <button mat-stroked-button type="button" (click)="closeConfirm()">Cancel</button>
+            <button mat-flat-button [color]="pending()?.action === 'remove' ? 'warn' : 'primary'" type="button" [disabled]="busyId() !== null" (click)="runPending()">Confirm</button>
+        </div>
     </div>
-}
+</dialog>
+
+<dialog #purgeDialog class="eso-sheet" aria-labelledby="purge-title" aria-describedby="purge-body" (cancel)="closePurge()">
+    @if (purgeTarget(); as target) {
+        <div class="eso-sheet-panel dialog-panel">
+            <h2 id="purge-title">Purge {{ target.id }}</h2>
+            <p id="purge-body">This permanently drops <code>c_{{ target.id }}</code> with <code>CASCADE</code> and removes <code>.harness/config.json</code> only when ESO generated it. The source repository on disk is <strong>not</strong> deleted. The registry keeps a <code>purged</code> audit record.</p>
+            <label for="purge-confirm">Type <strong>{{ target.id }}</strong> to confirm</label>
+            <input id="purge-confirm" [formControl]="purgeConfirm" autocomplete="off">
+            @if (purgeError(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
+            <div class="dialog-actions">
+                <button mat-stroked-button type="button" (click)="closePurge()">Cancel</button>
+                <button mat-flat-button color="warn" type="button" [disabled]="!purgeMatches(target.id) || busyId() !== null" (click)="confirmPurge()">Purge permanently</button>
+            </div>
+        </div>
+    }
+</dialog>

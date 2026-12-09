@@ -1,6 +1,7 @@
 import type { ConsumerSummary } from '../../../../../../libs/api-client/types.js';
 
 export type LifecycleAction = 'retire' | 'reactivate' | 'remove' | 'restore';
+export type PurgeAction = 'purge';
 
 export function lifecycleActions(status: string): LifecycleAction[] {
     if (status === 'ready') return ['retire', 'remove'];
