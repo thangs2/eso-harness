@@ -1,4 +1,4 @@
-<main class="architecture-page">
+<div class="architecture-page">
     <header class="page-header">
         <div>
             <p class="eyebrow">Consumer · architecture</p>
@@ -7,21 +7,70 @@
         </div>
     </header>
 
-    <section class="impact-form">
-        <mat-form-field appearance="outline"><mat-label>Target</mat-label><input matInput [ngModel]="target()" (ngModelChange)="target.set($event)" placeholder="src/foo.ts"></mat-form-field>
-        <mat-form-field appearance="outline"><mat-label>Kind</mat-label><mat-select [ngModel]="kind()" (ngModelChange)="kind.set($event)"><mat-option value="module">module</mat-option><mat-option value="file">file</mat-option><mat-option value="call">call</mat-option></mat-select></mat-form-field>
-        <mat-form-field appearance="outline"><mat-label>Direction</mat-label><mat-select [ngModel]="direction()" (ngModelChange)="direction.set($event)"><mat-option value="downstream">downstream</mat-option><mat-option value="upstream">upstream</mat-option></mat-select></mat-form-field>
-        <mat-form-field appearance="outline"><mat-label>Depth</mat-label><input matInput type="number" min="1" max="5" [ngModel]="depth()" (ngModelChange)="depth.set($event)"></mat-form-field>
-        <button mat-flat-button color="primary" type="button" [disabled]="loading()" (click)="run()">{{ loading() ? 'Querying…' : 'Run impact' }}</button>
-    </section>
+    <form class="impact-form" [formGroup]="form" (ngSubmit)="submit()" aria-label="Graph impact query">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="field field-target">
+            <mat-label>Target</mat-label>
+            <input matInput formControlName="target" placeholder="src/foo.ts" autocomplete="off">
+            @if (form.controls.target.touched && form.controls.target.invalid) {
+                <mat-error>Target is required.</mat-error>
+            }
+        </mat-form-field>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="field">
+            <mat-label>Kind</mat-label>
+            <mat-select formControlName="kind">
+                <mat-option value="module">module</mat-option>
+                <mat-option value="file">file</mat-option>
+                <mat-option value="call">call</mat-option>
+            </mat-select>
+        </mat-form-field>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="field">
+            <mat-label>Direction</mat-label>
+            <mat-select formControlName="direction">
+                <mat-option value="downstream">downstream</mat-option>
+                <mat-option value="upstream">upstream</mat-option>
+            </mat-select>
+        </mat-form-field>
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="field field-depth">
+            <mat-label>Depth</mat-label>
+            <input matInput type="number" min="1" max="5" formControlName="depth">
+            @if (form.controls.depth.touched && form.controls.depth.invalid) {
+                <mat-error>Depth must be 1–5.</mat-error>
+            }
+        </mat-form-field>
+        <button mat-flat-button color="primary" type="submit" class="run-button" [disabled]="loading()">
+            {{ loading() ? 'Querying…' : 'Run impact' }}
+        </button>
+    </form>
 
-    @if (error(); as message) { <p class="form-error" role="alert">{{ message }}</p> }
+    <p class="sr-only" aria-live="polite">
+        @if (loading()) { Querying graph impact. }
+        @else if (result(); as r) { {{ r.status }} result for {{ r.target }}. }
+        @else if (error()) { Query failed. }
+    </p>
 
-    @if (result(); as result) {
-        <section class="impact-result" [class.impact-unknown]="result.status !== 'ready'">
+    @if (error(); as message) {
+        <div class="state-panel" role="alert">
+            <p class="form-error">{{ message }}</p>
+            <button mat-stroked-button type="button" (click)="retry()">Retry</button>
+        </div>
+    }
+
+    @if (loading()) {
+        <section class="state-panel" aria-busy="true">
+            <div class="skeleton-block" aria-hidden="true"></div>
+            <p class="loading-label">Loading graph impact…</p>
+        </section>
+    } @else if (result(); as result) {
+        <section class="impact-result" [class.impact-unknown]="result.status !== 'ready'" [attr.aria-busy]="loading()">
             <header>
-                <div><p class="eyebrow">{{ result.status }}</p><h2>{{ result.target }}</h2><span>{{ result.direction }} · depth {{ result.depth }} · coverage {{ result.coverage }}</span></div>
-                <span class="badge" [class.badge-warn]="result.status !== 'ready'">{{ result.reason || result.status }}</span>
+                <div>
+                    <p class="eyebrow">{{ result.status }}</p>
+                    <h2>{{ result.target }}</h2>
+                    <span>{{ result.direction }} · depth {{ result.depth }} · coverage {{ coveragePct(result.coverage) }}</span>
+                </div>
+                <span class="impact-badge" [class.badge-ready]="result.status === 'ready'" [class.badge-warn]="result.status === 'unknown'" [class.badge-neutral]="result.status === 'not-found'">
+                    {{ result.reason || result.status }}
+                </span>
             </header>
 
             @if (result.status !== 'ready') {
@@ -29,21 +78,30 @@
             }
 
             @if (result.nodes.length === 0) {
-                <p class="muted">No nodes returned.</p>
+                <p class="muted">No nodes returned for this target.</p>
             } @else {
-                <table class="impact-table">
-                    <thead><tr><th>Node</th><th>Kind</th><th>Path</th></tr></thead>
-                    <tbody>@for (node of result.nodes; track node.node_id) { <tr><td><code>{{ node.node_key }}</code></td><td>{{ node.kind }}</td><td>{{ node.path || '—' }}</td></tr> }</tbody>
-                </table>
+                <div class="table-wrap">
+                    <table class="impact-table" aria-label="Impact nodes">
+                        <thead><tr><th scope="col">Node</th><th scope="col">Kind</th><th scope="col">Path</th></tr></thead>
+                        <tbody>@for (node of result.nodes; track node.node_id) { <tr><td><code>{{ node.node_key }}</code></td><td>{{ node.kind }}</td><td>{{ node.path || '—' }}</td></tr> }</tbody>
+                    </table>
+                </div>
             }
 
             @if (result.edges.length > 0) {
                 <h3>Edges ({{ result.edges.length }}{{ result.capped ? ' · capped' : '' }})</h3>
-                <table class="impact-table">
-                    <thead><tr><th>Edge</th><th>From</th><th>To</th><th>Provenance</th></tr></thead>
-                    <tbody>@for (edge of result.edges; track edge.edge_id) { <tr><td>{{ edge.kind }}</td><td><code>{{ edge.from_node_id }}</code></td><td><code>{{ edge.to_node_id }}</code></td><td>{{ edge.provenance?.authority || '—' }}@if (edge.conflict) { · conflict }</td></tr> }</tbody>
-                </table>
+                <div class="table-wrap">
+                    <table class="impact-table" aria-label="Impact edges">
+                        <thead><tr><th scope="col">Edge</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Provenance</th></tr></thead>
+                        <tbody>@for (edge of result.edges; track edge.edge_id) { <tr><td>{{ edge.kind }}</td><td><code>{{ edge.from_node_id }}</code></td><td><code>{{ edge.to_node_id }}</code></td><td>{{ edge.provenance?.authority || '—' }}@if (edge.conflict) { · conflict }</td></tr> }</tbody>
+                    </table>
+                </div>
             }
         </section>
+    } @else {
+        <section class="state-panel empty-panel">
+            <h2>Enter a target to inspect impact</h2>
+            <p>Use <code>?target=src/foo.ts</code> in the URL or fill the form. No graph query runs until a target is provided.</p>
+        </section>
     }
-</main>
+</div>

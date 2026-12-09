@@ -36,6 +36,8 @@ function validateFile(filePath) {
     const guarded = rel === 'features/consumers/pages/consumers.page.ts'
         || rel === 'features/consumers/pages/consumers.page.html'
         || rel === 'features/consumers/pages/consumer-detail.page.ts'
+        || rel === 'features/consumers/pages/architecture.page.ts'
+        || rel === 'features/consumers/pages/architecture.page.html'
         || rel === 'features/consumers/pages/consumer-detail.page.html'
         || /^core\/consumers\//.test(rel)
         || rel === 'layout/shell/shell.component.html';
