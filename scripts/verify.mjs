@@ -125,7 +125,9 @@ if (runTests) {
         process.stderr.write('\nESO_TEST_DB_URL is required for --full (Postgres test database)\n');
         process.exit(2);
     }
-    run('control-plane tests', 'bun', ['test', ...(coverage ? ['--coverage'] : []), 'test/'], cp);
+    // The wrapper owns the disposable database (and its extensions). Calling `bun test` directly
+    // would use whatever ESO_TEST_DB_URL points at, which may be a shared DB without `pgcrypto`.
+    run('control-plane tests', 'node', ['scripts/test-pg-ephemeral.mjs', 'bun', 'test', ...(coverage ? ['--coverage'] : []), 'test/']);
     run('control-plane build', 'bun', ['run', 'build'], cp);
     run('host-runtime tests', 'bun', ['test'], host);
     run('host-runtime typecheck', 'bun', ['run', 'typecheck'], host);
@@ -138,12 +140,27 @@ if (qc) {
     const qcDir = join(root, 'qc');
     const files = readdirSync(qcDir)
         .filter((file) => file.endsWith('.test.mjs'))
-        .sort()
-        .map((file) => join('qc', file));
+        .sort();
+    // Postgres-backed files import `helpers/test-pg-db.mjs`, which THROWS when no URL is set
+    // (it must not silently skip for someone who meant to run against a DB). The runner is the
+    // layer that knows this is a no-DB invocation, so it excludes them and says why.
+    const isPg = (file) => /test-pg-db/.test(readFileSync(join(qcDir, file), 'utf8'));
+    const pgFiles = files.filter(isPg);
+    const nodeFiles = files.filter((file) => !isPg(file));
 
-    // qc tests are node:test. Postgres-backed files use pg and skip themselves
-    // when ESO_TEST_DB_URL is absent, so one runner is enough.
-    run('qc (node)', 'node', ['--test', ...files]);
+    if (process.env.ESO_TEST_DB_URL) {
+        run('qc (node)', 'node', ['--test', ...files.map((file) => join('qc', file))]);
+    } else {
+        run('qc (node)', 'node', ['--test', ...nodeFiles.map((file) => join('qc', file))]);
+        if (pgFiles.length) {
+            process.stdout.write(
+                `\nSKIP qc (postgres): ${pgFiles.length} files need ESO_TEST_DB_URL\n` +
+                `     ${pgFiles.join(', ')}\n` +
+                '     They would throw TEST_DB_URL_REQUIRED; run them with a database, e.g.\n' +
+                '     node scripts/test-pg-ephemeral.mjs node scripts/verify.mjs --qc\n',
+            );
+        }
+    }
 }
 
 process.stdout.write('\nverify PASS\n');

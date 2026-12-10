@@ -77,7 +77,7 @@ describe('mailbox routes (P2.1)', () => {
         expect([401, 403]).toContain(response.status);
     });
 
-    it("POST /mailbox rejects kind 'JOB' (whitelist runs before insert)", async () => {
+    qcIt("POST /mailbox rejects kind 'JOB' (whitelist runs before insert)", async () => {
         const fx = await fixture();
         const token = await fx.issue(HOST_A);
         const response = await fetch(`${fx.base}/mailbox`, json(token, body({ kind: 'JOB' })));

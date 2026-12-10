@@ -199,7 +199,7 @@ describe('G-78 — over HTTP', () => {
         }
     });
 
-    test('a registered consumer accepts operator auth without an explicit scoped DB', async () => {
+    qcTest('a registered consumer accepts operator auth without an explicit scoped DB', async () => {
         const sql = createTestRunner(dbUrl());
         const store = new PgPlatformStore(sql);
         await new RegistryService(store).initialize();

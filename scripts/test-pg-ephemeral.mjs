@@ -11,8 +11,9 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -81,10 +82,22 @@ function dockerLogs(name) {
     if (result.stderr) console.error(result.stderr.trim());
 }
 
+/**
+ * The wrapper's default cwd is the control plane (where `bun test test/` belongs). A caller that
+ * targets a repo-root path (`node scripts/verify.mjs --qc`) needs the repo root instead, so the cwd
+ * is derived from the command: an existing ROOT-relative target means "run from the repo root".
+ */
+function childCwd(args) {
+    const override = process.env.ESO_TEST_PG_CWD;
+    if (override) return isAbsolute(override) ? override : join(ROOT, override);
+    const first = args[0];
+    return first && existsSync(join(ROOT, first)) ? ROOT : CP;
+}
+
 function runChild(command, args, env) {
     return new Promise((resolve) => {
         child = spawn(command, args, {
-            cwd: CP,
+            cwd: childCwd(args),
             env: { ...process.env, ...env },
             stdio: 'inherit',
         });
